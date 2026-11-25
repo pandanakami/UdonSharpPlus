@@ -22,6 +22,7 @@ namespace UdonSharpPlus
         {
             public string language = "en";                              // "en" / "ja"
             public bool noticesEnabled = true;
+            public bool incrementalCompile = true;                     // 変更分だけ書き換える（#204）。ファイルにないとき（前の版の設定）も、この値になる
             public List<string> enabledNotices = new List<string>();    // 既定では出さないが、出すもの
             public List<string> disabledNotices = new List<string>();   // 既定では出すが、出さないもの
         }
@@ -35,6 +36,9 @@ namespace UdonSharpPlus
 
         /// <summary>テストで言語を差し替える（null なら、ファイルの設定）</summary>
         internal static bool? JapaneseOverride;
+
+        /// <summary>書き換えを、変更したファイルの分だけにするか（false なら、毎回全部。#204）</summary>
+        internal static bool IncrementalCompile => Load().incrementalCompile;
 
         /// <summary>文言を日本語にするか</summary>
         internal static bool Japanese => JapaneseOverride ?? Load().language == "ja";
@@ -124,6 +128,14 @@ namespace UdonSharpPlus
                 "The language of errors, warnings, notices and runtime logs. Used from the next compile."), EditorStyles.wordWrappedMiniLabel);
 
             EditorGUILayout.Space();
+            EditorGUILayout.LabelField(Loc.T("コンパイル", "Compile"), EditorStyles.boldLabel);
+            bool incremental = EditorGUILayout.ToggleLeft(new GUIContent(Loc.T("変更分だけコンパイルする（試験的）", "Compile only what changed (experimental)"),
+                Loc.T("オフ：毎回、全ファイルを書き換えます。オン：変えたファイルと、それに関係するファイルだけを書き換え、ほかは前回の結果を使います。Unity を起動して最初のコンパイルは、全部を書き換えます。うまくいかないときは、メニューの Tools/UdonSharpPlus/Compile All を使ってください",
+                    "Off: every file is lowered each time. On: only the changed files and the files related to them are lowered, and the rest reuse the previous result. The first compile after Unity starts lowers everything. If something looks wrong, use Tools/UdonSharpPlus/Compile All")), data.incrementalCompile);
+            EditorGUILayout.LabelField(Loc.T("UdonSharp Plus の書き換えの時間を減らします。正しくコンパイルされない（直したのに反映されない、身に覚えのないエラーが出る、など）ときは、オフにしてください。",
+                "Reduces the time of the UdonSharp Plus lowering. If something does not compile correctly (a fix is not reflected, an unexpected error appears, ...), turn this off."), EditorStyles.wordWrappedMiniLabel);
+
+            EditorGUILayout.Space();
             EditorGUILayout.LabelField(Loc.T("コンパイル時の注意", "Compile-time notices"), EditorStyles.boldLabel);
             EditorGUILayout.HelpBox(
                 Loc.T("コンパイルエラーにはならないが、C# と動きが違うもの・気付きにくいものを使っているとき、U# のコンパイルのたびに、コンソールに Info のログを出します。", "When your code uses something that compiles but behaves differently from C# or is easy to miss, an Info log is written to the Console on every U# compile. ")
@@ -172,6 +184,7 @@ namespace UdonSharpPlus
                 {
                     language = language == 1 ? "ja" : "en",
                     noticesEnabled = reset || all,
+                    incrementalCompile = incremental,
                     enabledNotices = reset ? new List<string>() : enabled.OrderBy(s => s, StringComparer.Ordinal).ToList(),
                     disabledNotices = reset ? new List<string>() : disabled.OrderBy(s => s, StringComparer.Ordinal).ToList(),
                 });

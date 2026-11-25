@@ -108,13 +108,14 @@ UdonSharp（U#）のコンパイラは、C# のソースを構文解析して、
 
 2. ワールドのプロジェクトの **Manage Project** で、**UdonSharp Plus** を追加します。
 
-これだけで有効になります。ほかに必要な設定はありません。文言の言語とコンパイル時の注意は、Project Settings > Udon Sharp Plus で変えられます。
+これだけで有効になります。ほかに必要な設定はありません。文言の言語・コンパイル時の注意・変更分だけのコンパイルは、Project Settings > Udon Sharp Plus で変えられます。
 
 ## 知っておいてほしいこと
 
 - どの機能も実験的です。思ったとおりに動かないときは、書き換え後のソース（プロジェクトの `Library/UdonSharpPlus/`）を見ると、何に書き換わったか分かります。
 - 対応していない VRChat SDK では、コンソールに `[UdonSharpPlus]` で始まる、UdonSharp の内部が変わっているため無効にした、というエラーが出ます。そのときは UdonSharp Plus を更新してください。
 - 本パッケージが出すエラー・警告・注意の文言は、既定では英語です。Project Settings > Udon Sharp Plus で日本語にできます。詳しいドキュメントは日本語です。
+- コンパイルを速くするため、既定では、直したファイルと、それに関係するファイルだけを書き換えます（変更分だけのコンパイル。試験的）。直したのに反映されない、身に覚えのないエラーが出る、など、正しくコンパイルされないときは、Project Settings > Udon Sharp Plus の「変更分だけコンパイルする」をオフにしてください。メニューの Tools > UdonSharpPlus > Compile All (U# full compile) で、全部をコンパイルし直すこともできます。
 
 ## 対応予定
 

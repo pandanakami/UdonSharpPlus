@@ -662,7 +662,7 @@ namespace UdonSharpPlus
                         {
                             Node = l,
                             Symbol = symbol,
-                            Hoisted = $"__lf_{symbol.Name}__{_treeIndex}_{localCount++}",
+                            Hoisted = $"__lf_{symbol.Name}__{SourceMap.FileTag(_treeIndex)}_{localCount++}",
                             IsStatic = symbol.IsStatic || member.IsStatic,
                         };
                     }
@@ -878,7 +878,7 @@ namespace UdonSharpPlus
                     return node;
                 }
                 int k = _wrapCount++;
-                string[] names = Enumerable.Range(0, info.Invoke.Parameters.Length).Select(i => $"__dp{_treeIndex}_{k}_{i}").ToArray();
+                string[] names = Enumerable.Range(0, info.Invoke.Parameters.Length).Select(i => $"__dp{SourceMap.FileTag(_treeIndex)}_{k}_{i}").ToArray();
                 string receiver = Text(Visit(e));
                 // 呼び出しと同じく、変数・フィールドなら、渡した行で null かを確かめる（そうでなければ、__dlgarg の中で止まる）
                 if (IsPure(e))

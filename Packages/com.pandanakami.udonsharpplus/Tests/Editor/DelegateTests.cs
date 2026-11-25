@@ -422,9 +422,9 @@ public class LocalUser : UdonSharpBehaviour
                 Assert.That(r.Diagnostics, Is.Empty);
                 string lowered = File.ReadAllText(Path.Combine(dir, "Assets", "UdonSharpPlusTests", "LocalUser.cs"));
                 Assert.That(lowered.Split('\n').Length, Is.EqualTo(LocalUser.Split('\n').Length), lowered);
-                Assert.That(lowered, Does.Contain("private int __lf_Add__0_0(object[] __env0, int x)"), "外の変数の環境を引数で受け取る");
-                Assert.That(lowered, Does.Contain("[global::UdonSharp.RecursiveMethod] private int __lf_Fact__0_1(int n)"), "自分を呼ぶローカル関数は [RecursiveMethod]");
-                Assert.That(lowered, Does.Contain("private static int __lf_Twice__0_3(int x)"));
+                Assert.That(lowered, Does.Match(@"private int __lf_Add__\d+_0\(object\[\] __env0, int x\)"), "外の変数の環境を引数で受け取る");
+                Assert.That(lowered, Does.Match(@"\[global::UdonSharp\.RecursiveMethod\] private int __lf_Fact__\d+_1\(int n\)"), "自分を呼ぶローカル関数は [RecursiveMethod]");
+                Assert.That(lowered, Does.Match(@"private static int __lf_Twice__\d+_3\(int x\)"));
                 Assert.That(lowered, Does.Not.Contain("int Add(int x)"));
             }
             finally

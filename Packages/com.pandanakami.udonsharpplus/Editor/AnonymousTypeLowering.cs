@@ -65,7 +65,7 @@ namespace UdonSharpPlus
             if (beforeCopies == null)
                 Prebind.Run(compilation, trees, selected);
 
-            var shared = new Shared(counter);
+            var shared = new Shared(beforeGenerics ? "" : "#2");
             var result = new List<SyntaxTree>(trees.Count);
             for (int i = 0; i < trees.Count; i++)
             {
@@ -103,6 +103,22 @@ namespace UdonSharpPlus
             return result;
         }
 
+        /// <summary>
+        /// 生成するクラスの名前：形（key）から決めた番号。通し番号だと、1 つのファイルを足しただけで、あとの名前がすべて変わるので、
+        /// 形から決める（#204）。ぶつかったら（ほぼない）次の番号にする
+        /// </summary>
+        internal static string StableName(string prefix, string key, ISet<string> taken)
+        {
+            uint h = 2166136261;
+            foreach (char c in key)
+                h = (h ^ c) * 16777619;
+            long n = h % 1000000000L;
+            string name;
+            while (!taken.Add(name = prefix + n))
+                n = (n + 1) % 1000000000L;
+            return name;
+        }
+
         private const string DistinctMarker = "(distinct)";
 
         /// <summary>
@@ -111,7 +127,7 @@ namespace UdonSharpPlus
         /// helpers には、使ったヘルパーの名前を足す（クラスのコードに、使ったものだけを入れる）
         /// </summary>
         internal static string ListComparisonCode(InvocationExpressionSyntax node, IMethodSymbol method, SemanticModel model, string className,
-            ISet<string> helpers, Func<SyntaxNode, string> visit, ref int counter)
+            ISet<string> helpers, Func<SyntaxNode, string> visit, ref int unused)
         {
             if (method.Name == "ToDictionary" || method.Name == "GroupBy")
                 return null;
@@ -145,7 +161,7 @@ namespace UdonSharpPlus
             {
                 // Distinct()：LINQ の段のまま、値で比べる。「x => __Anon_0.__Eq(x, x)」の Where を印にして、List・LINQ の段（CollectionLowering）が
                 // 「見たことのある値と __Eq で比べる」段にする（前の段のラムダを呼ぶ回数・止まり方は、C# の Distinct と同じ）
-                int id = counter++;
+                int id = node.SpanStart;
                 return $"global::System.Linq.Enumerable.Where({list}, __de{id} => {className}.__Eq(__de{id}, __de{id}))";
             }
             bool isList = model.GetTypeInfo(receiver).Type is INamedTypeSymbol rt && rt.Name == "List" && rt.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic";
@@ -153,7 +169,7 @@ namespace UdonSharpPlus
             {
                 // LINQ の結果・配列への Contains：C# と同じく、見つかった所で止める（前の段のラムダを、必要な分だけ呼ぶ）。
                 // 探す値は 1 回だけ評価して（Repeat の引数）、外側のラムダの引数として持つ
-                int id = counter++;
+                int id = node.SpanStart;
                 const string linqName = "global::System.Linq.Enumerable";
                 return $"{linqName}.Any({linqName}.Repeat<{className}>({visit(args[0])}, 1), __ct{id} => {linqName}.Any({list}, __ce{id} => {className}.__Eq(__ce{id}, __ct{id})))";
             }
@@ -277,11 +293,12 @@ namespace UdonSharpPlus
         private sealed class Shared
         {
             public int CurrentTree;
-            private readonly int _start;
+            private readonly string _salt;   // 1 回目と 2 回目で、同じ形でも別の名前にする
 
-            public Shared(int start) { _start = start; }
+            public Shared(string salt) { _salt = salt; }
 
             public readonly List<AnonInfo> Infos = new List<AnonInfo>();
+            private readonly HashSet<string> _taken = new HashSet<string>(StringComparer.Ordinal);
             private readonly Dictionary<string, AnonInfo> _byKey = new Dictionary<string, AnonInfo>(StringComparer.Ordinal);
             private readonly Dictionary<ITypeSymbol, string> _unsupported = new Dictionary<ITypeSymbol, string>(SymbolEqualityComparer.Default);
 
@@ -309,7 +326,7 @@ namespace UdonSharpPlus
                 if (_byKey.TryGetValue(key, out AnonInfo existing))
                     return existing;
 
-                var info = new AnonInfo { Name = GeneratedPrefix + (_start + Infos.Count), HomeTree = CurrentTree };
+                var info = new AnonInfo { Name = StableName(GeneratedPrefix, key + _salt, _taken), HomeTree = CurrentTree };
                 _byKey[key] = info;
                 Infos.Add(info);
                 Generate(info, props, types);

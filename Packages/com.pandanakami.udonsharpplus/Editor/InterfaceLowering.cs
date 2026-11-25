@@ -85,7 +85,10 @@ namespace UdonSharpPlus
                 Compilations.Clear();
                 try
                 {
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
                     ProcessCore(bindings, treeField, sourceTextField, context);
+                    if (IncrementalLowering.LogEnabled)
+                        UnityEngine.Debug.Log($"[UdonSharpPlus] {Loc.T("書き換えの時間", "Lowering time")}: {watch.ElapsedMilliseconds} ms ({bindings.Length} files)");
                 }
                 finally
                 {
@@ -102,7 +105,7 @@ namespace UdonSharpPlus
             InterfaceNaming.ImplementationKeys = new HashSet<string>();
             SourceMap.Clear();
             // 書き換えは毎回すべてのスクリプトが対象なので、前回の出力を消してから書く（消したスクリプトなどの古い出力を残さない。#100）
-            if (DumpEnabled)
+            if (DumpEnabled && !IncrementalLowering.SubsetMode)
                 ClearDump();
 
             // U# はファイルを並列に読むので、binding の並びがコンパイルごとに変わる。生成する名前（匿名型の番号・__p2 など）と、
@@ -113,9 +116,23 @@ namespace UdonSharpPlus
             foreach (object b in bindings)
                 original.Add((SyntaxTree)treeField.GetValue(b));
 
+            // 変更分だけの書き換え（#204）：一部のファイルだけを書き換えられたら、ここで終わり
+            if (IncrementalLowering.TryProcess(bindings, new IncrementalLowering.FieldInfoPair { Tree = treeField, SourceText = sourceTextField }, original,
+                    subset => ProcessCore(subset, treeField, sourceTextField, null), context))
+            {
+                return;
+            }
+            // 一部のファイルだけの書き換えを試して戻ってきたときのために、状態を作り直す
+            InterfaceNaming.ImplementationKeys = new HashSet<string>();
+            SourceMap.Clear();
+
             var diagnostics = new LoweringDiagnostics();
             List<SyntaxTree> current = original;
             SourceMap.RegisterTrees(current);
+            var fileKeys = new string[bindings.Length];
+            for (int i = 0; i < fileKeys.Length; i++)
+                fileKeys[i] = (UdonSharpInternals.BindingFilePath?.GetValue(bindings.GetValue(i)) as string)?.Replace('\\', '/') ?? "#" + i;
+            SourceMap.SetFileKeys(fileKeys);
 
             // コンパイル時の注意（#118）。書き換える前の元のソースから探し、最後にエラーがなければ出す
             Notices.Found notices = Notices.Scan(original, GetMetadataReferences(), UdonSharpPlusSettings.IsEnabled);
@@ -234,6 +251,13 @@ namespace UdonSharpPlus
                 SourceMap.RegisterTrees(current);
             }
 
+            // 一部のファイルだけの書き換え（#204）でエラーが出たら、結果は使わず、呼んだ側が全部を書き換え直す（エラーはそちらで出す）
+            if (IncrementalLowering.SubsetMode && diagnostics.HasErrors)
+            {
+                IncrementalLowering.SubsetHadErrors = true;
+                return;
+            }
+
             // エラーがあれば U# はこの直後でコンパイルを止めるので、書き換えた tree は使われない。
             // 元の tree のままにしておくと、U# が診断の位置からファイル名を引ける（binding.tree と照合するため）
             if (diagnostics.HasErrors && context != null)
@@ -257,6 +281,8 @@ namespace UdonSharpPlus
             }
 
             diagnostics.Report(context, current);
+            if (!diagnostics.HasErrors)
+                IncrementalLowering.Store(bindings, original, current, context);
 
             Notices.AddRewritten(notices, original, current, UdonSharpPlusSettings.IsEnabled);
             if (!diagnostics.HasErrors && !notices.IsEmpty)
@@ -782,7 +808,7 @@ namespace UdonSharpPlus
             }
         }
 
-        private static void Dump(object binding, string text)
+        internal static void Dump(object binding, string text)
         {
             try
             {

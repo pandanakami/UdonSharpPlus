@@ -301,6 +301,8 @@ namespace UdonSharpPlusTests.ConcurrencyDelegate
             });
             bool dump = InterfaceLowering.DumpEnabled;
             InterfaceLowering.DumpEnabled = false;   // 裏の書き換えは Library に出さない（テストのコンパイルの間は、テストが出し先を決める）
+            bool? incremental = IncrementalLowering.EnabledOverride;
+            IncrementalLowering.EnabledOverride = false;   // 裏の書き換えも、本物のキャッシュを使わない（#204）
             thread.Start();
             try
             {
@@ -315,6 +317,7 @@ namespace UdonSharpPlusTests.ConcurrencyDelegate
                 System.Threading.Volatile.Write(ref stop, true);
                 thread.Join();
                 InterfaceLowering.DumpEnabled = dump;
+                IncrementalLowering.EnabledOverride = incremental;
                 if (System.IO.Directory.Exists(dir))
                     System.IO.Directory.Delete(dir, recursive: true);
             }

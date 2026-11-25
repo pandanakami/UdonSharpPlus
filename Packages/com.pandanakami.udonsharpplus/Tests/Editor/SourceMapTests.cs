@@ -39,15 +39,19 @@ class B
                     SyntaxTree origin = CSharpSyntaxTree.ParseText("class O { void M() { int a = 1; int b = 2; int c = 3; int d = 4; } }");
                     var statements = origin.GetRoot().DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax>().ToList();
                     var made = statements.Select((s, i) => SourceMap.Marker(s, "O", "M" + i)).ToList();
-                    Assert.That(made, Is.EqualTo(new[] { "/*cus@0*/", "/*cus@1*/", "/*cus@2*/", "/*cus@3*/" }));
+                    Assert.That(made.Distinct().Count(), Is.EqualTo(4), "別の位置・名前なら、別の番号");
+                    // 番号は、位置と名前から決まる（通し番号ではない。#204）。Generated の 0〜3 の印を、作った番号に置き換える
+                    string generated = Generated;
+                    for (int i = 0; i < made.Count; i++)
+                        generated = generated.Replace("/*cus@" + i + "*/", made[i]);
 
-                    SyntaxTree tree = CSharpSyntaxTree.ParseText(Generated);
+                    SyntaxTree tree = CSharpSyntaxTree.ParseText(generated);
                     Assert.That(tree.GetDiagnostics().Any(), Is.True, "書きかけのコードを含める");
                     int found = 0;
                     for (int position = 0; position < tree.GetRoot().FullSpan.End; position++)
                     {
                         Location location = Location.Create(tree, new Microsoft.CodeAnalysis.Text.TextSpan(position, 0));
-                        SourceMap.Entry expected = Reference(location, made.Count);
+                        SourceMap.Entry expected = Reference(location);
                         SourceMap.Entry actual = SourceMap.Find(location);
                         Assert.That(actual, Is.SameAs(expected), "位置 " + position + "：" + tree.GetRoot().FindToken(position));
                         if (actual != null)
@@ -63,7 +67,7 @@ class B
         }
 
         // 前の作りの Find（#165 より前）
-        private static SourceMap.Entry Reference(Location location, int count)
+        private static SourceMap.Entry Reference(Location location)
         {
             SyntaxNode root = location.SourceTree.GetRoot();
             int position = location.SourceSpan.Start;
@@ -72,22 +76,22 @@ class B
             for (SyntaxNode node = root.FindToken(position).Parent; node != null; node = node.Parent)
             {
                 SyntaxToken first = node.GetFirstToken();
-                SourceMap.Entry found = Last(first.LeadingTrivia, count) ?? Last(first.GetPreviousToken().TrailingTrivia, count);
+                SourceMap.Entry found = Last(first.LeadingTrivia) ?? Last(first.GetPreviousToken().TrailingTrivia);
                 if (found != null)
                     return found;
             }
             return null;
         }
 
-        private static SourceMap.Entry Last(SyntaxTriviaList trivia, int count)
+        private static SourceMap.Entry Last(SyntaxTriviaList trivia)
         {
             for (int i = trivia.Count - 1; i >= 0; i--)
             {
                 if (!SourceMap.IsMarker(trivia[i]))
                     continue;
-                int id = int.Parse(Pattern.Match(trivia[i].ToString()).Groups[1].Value);
+                long id = long.Parse(Pattern.Match(trivia[i].ToString()).Groups[1].Value);
                 // 前の作りと同じく、表にない番号は、その場所に印がないものとして扱う
-                return id < count ? SourceMap.EntryOf(id) : null;
+                return SourceMap.EntryOf(id);
             }
             return null;
         }

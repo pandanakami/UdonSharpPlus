@@ -28,7 +28,13 @@ UdonSharp で書ける C# を増やすパッケージ、UdonSharp Plus の詳し
 - **書き換えはエディタの中だけ**：UdonSharp がコンパイルする前に、C# のソースを UdonSharp が扱える形に書き換えます。出力されるのは通常の Udon プログラムなので、VRChat のクライアント側には何も要りません。
 - **エラーの位置**：書き換えで生成したコードの中で出たコンパイルエラーと実行時例外は、元のソースの位置に表示されます。必要に応じて、どのクラス・メンバーのコピーの中かの補足が付きます（[普通のクラス](class.md)の「注意」）。
 - **コンパイル時の注意**：コンパイルエラーにはならないが C# と動きが違うもの（LINQ の結果を変数に入れる、など）を使っていると、コンパイルのたびにコンソールに `USP001` などの ID 付きの Info のログを出します。Project Settings > Udon Sharp Plus で、注意ごとに出す・出さないを選べます（[コンパイル時の注意](notices.md)）。
-- **書き換え後のソース**：デバッグ用に、プロジェクトの `Library/UdonSharpPlus/` に、元のスクリプトと同じフォルダの形で出力されます（`Assets/Scripts/Enemy.cs` なら `Library/UdonSharpPlus/Assets/Scripts/Enemy.cs`）。思ったとおりに動かないときは、ここを見ると何に書き換わったか分かります。UdonSharp のコンパイルのたびに作り直すので、書き換えのなかったスクリプトは出ません。
+- **書き換え後のソース**：デバッグ用に、プロジェクトの `Library/UdonSharpPlus/` に、元のスクリプトと同じフォルダの形で出力されます（`Assets/Scripts/Enemy.cs` なら `Library/UdonSharpPlus/Assets/Scripts/Enemy.cs`）。思ったとおりに動かないときは、ここを見ると何に書き換わったか分かります。UdonSharp のコンパイルのたびに作り直すので、書き換えのなかったスクリプトは出ません（下の「変更分だけのコンパイル」のときは、書き換えたファイルだけを書き直します）。
+- **変更分だけのコンパイル（試験的）**：Project Settings > Udon Sharp Plus の「変更分だけコンパイルする」がオンのとき、UdonSharp Plus の書き換えを、変えたファイルと、それに関係するファイルだけにします（ほかは前回の書き換えの結果を使います）。1 ファイルを直したときの書き換えが、数十秒から数秒になります（UdonSharp 自体のコンパイルの時間は変わりません）。既定はオンです。直したのに反映されない、身に覚えのないエラーが出る、など、正しくコンパイルされないときは、オフにしてください。
+  - アップロード時のビルド（VRChat SDK の Build & Upload・Build & Test）・Unity を起動して最初のコンパイル・VRChat SDK や UdonSharp Plus などを更新したあとのコンパイルは、いつも全部を書き換えます。前回の結果は `Library/UdonSharpPlusCache/` に置きます。
+  - 関係するファイルが多いとき（全体の 6 割以上）や、書き換えでエラーが出たときは、全部を書き換えます。
+  - 前回の結果を使ったファイルで UdonSharp のエラーが出たときは、前回の結果が合わなくなったとみて、自動で全部をコンパイルし直します（直したファイルのエラーでは、やり直しません）。
+  - 匿名型・タプルなどのために生成するクラスを置くファイルが、全部を書き換えたときと変わることがあります（動きは同じです）。
+  - おかしいと思ったときは、メニューの Tools > UdonSharpPlus > Compile All (U# full compile) で、前回の結果を消して、全部をコンパイルし直せます。Tools > UdonSharpPlus > Log Incremental Compile をオンにすると、コンパイルのたびに、全部か変更分だけかと、書き換えの時間をコンソールに出します。
 - **対応していない SDK**：UdonSharp の内部 API が見つからないときは自動で無効になり、コンソールに `[UdonSharpPlus] この VRChat SDK（…）では UdonSharp の内部が変わっているため、無効にしました` のエラーが出ます。そのときは素の UdonSharp と同じ動きになるので、UdonSharp Plus を更新してください。SDK のバージョンが動作を確かめた範囲の外のときは、`[UdonSharpPlus] この VRChat SDK（…）は、動作を確かめた範囲（…）の外です` の警告が出ます（動きは変わりません）。
 - **アセンブリ（asmdef）**：普通のクラス・インタフェース・ジェネリッククラスは、UdonSharp がコンパイルするアセンブリ（Assembly-CSharp か、U# Assembly Definition を付けた asmdef）に置いてください。その間なら、アセンブリをまたいで使えます。U# Assembly Definition のない asmdef に置くと書き換えの対象にならず、UdonSharp の「`Method is not exposed to Udon: 'new PlainHelper()'`」などのエラーになります
 - **プリプロセッサ指令（`#if` など）**：UdonSharp と同じシンボル（`COMPILER_UDONSHARP`、エディタでのコンパイルでは `UNITY_EDITOR` も）が定義された状態で読むので、`#if UNITY_EDITOR`・`#if !COMPILER_UDONSHARP` は UdonSharp と同じに使えます。普通のクラス・ジェネリッククラス・ラムダの中でも使えます（書き換えでは、有効な側のコードだけを使います）。`#region`・`#pragma` なども、どこに書いても使えます。

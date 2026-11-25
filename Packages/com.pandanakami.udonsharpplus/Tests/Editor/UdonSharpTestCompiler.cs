@@ -205,14 +205,23 @@ namespace UdonSharpPlus.Tests
                 InterfaceLowering.DumpEnabled = dumpDir != null;
                 if (dumpDir != null)
                     InterfaceLowering.DumpDir = dumpDir;
+                // 変更分だけの書き換え（#204）は、そのテスト（EnabledOverride を決めるもの）のほかでは使わない（手元の設定で、本物のキャッシュを使わないように）。
+                // 書き換えの様子のログも出さない（ゴールデンの出力に入るため）
+                bool? incremental = IncrementalLowering.EnabledOverride;
+                if (incremental == null)
+                    IncrementalLowering.EnabledOverride = false;
+                bool log = IncrementalLowering.LogEnabled;
+                IncrementalLowering.LogEnabled = false;
                 try
                 {
                     return CompileInternal(defines, sources);
                 }
                 finally
                 {
-                    InterfaceLowering.DumpEnabled = dump;
+                    IncrementalLowering.EnabledOverride = incremental;
+                    IncrementalLowering.LogEnabled = log;
                     InterfaceLowering.DumpDir = dir;
+                    InterfaceLowering.DumpEnabled = dump;
                     UdonSharpPlusSettings.NoticeOverride = notices;
                     UdonSharpPlusSettings.JapaneseOverride = japanese;
                 }

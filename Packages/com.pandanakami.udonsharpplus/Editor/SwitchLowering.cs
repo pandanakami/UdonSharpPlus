@@ -90,7 +90,7 @@ namespace UdonSharpPlus
             /// 呼ぶ側が __sw_nomatch_N()[0] と添字を読み、その場で実行時例外にして止める（例外の位置が、元の switch 式に出るように。#205）。
             /// partial のクラスのほかのファイルと名前が重ならないよう、ファイルの番号を付ける
             /// </summary>
-            private string NoMatchName => $"__sw_nomatch_{_treeIndex}";
+            private string NoMatchName => $"__sw_nomatch_{SourceMap.FileTag(_treeIndex)}";
 
             public void AddNoMatchMethods()
             {

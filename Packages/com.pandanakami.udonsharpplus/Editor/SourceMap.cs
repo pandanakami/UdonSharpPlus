@@ -19,7 +19,8 @@ namespace UdonSharpPlus
     {
         internal sealed class Entry
         {
-            public int TreeIndex;   // binding の番号
+            public int TreeIndex;   // binding の番号（この実行の中だけ有効）
+            public string FileKey;  // ファイルのパス（実行をまたいで同じ。印の番号の元になる。#204）
             public int Line;        // 0 始まり
             public int Character;   // 0 始まり
             public string ClassName;
@@ -33,7 +34,8 @@ namespace UdonSharpPlus
 
         private static readonly Regex MarkerPattern = new Regex(@"^/\*cus@(\d+)\*/$", RegexOptions.Compiled);
         private static readonly object Gate = new object();
-        private static List<Entry> _entries = new List<Entry>();
+        private static Dictionary<long, Entry> _entries = new Dictionary<long, Entry>();
+        private static IReadOnlyList<string> _fileKeys = new string[0];
         private static Dictionary<SyntaxTree, int> _treeIndex = new Dictionary<SyntaxTree, int>();
 
         /// <summary>
@@ -87,7 +89,8 @@ namespace UdonSharpPlus
         {
             lock (Gate)
             {
-                _entries = new List<Entry>();
+                _entries = new Dictionary<long, Entry>();
+                _fileKeys = new string[0];
                 _treeIndex = new Dictionary<SyntaxTree, int>();
             }
         }
@@ -114,33 +117,27 @@ namespace UdonSharpPlus
             Entry inCopy = Find(original.GetLocation());
             if (inCopy != null)
             {
-                lock (Gate)
+                return Add(new Entry
                 {
-                    _entries.Add(new Entry
-                    {
-                        TreeIndex = inCopy.TreeIndex,
-                        Line = inCopy.Line,
-                        Character = inCopy.Character,
-                        ClassName = inCopy.ClassName ?? className,
-                        MemberName = inCopy.MemberName ?? memberName,
-                    });
-                    return $"/*cus@{_entries.Count - 1}*/";
-                }
+                    TreeIndex = inCopy.TreeIndex,
+                    FileKey = inCopy.FileKey,
+                    Line = inCopy.Line,
+                    Character = inCopy.Character,
+                    ClassName = inCopy.ClassName ?? className,
+                    MemberName = inCopy.MemberName ?? memberName,
+                });
             }
 
             FileLinePositionSpan span = original.GetLocation().GetLineSpan();
-            lock (Gate)
+            return Add(new Entry
             {
-                _entries.Add(new Entry
-                {
-                    TreeIndex = _treeIndex.TryGetValue(original.SyntaxTree, out int index) ? index : -1,
-                    Line = span.StartLinePosition.Line,
-                    Character = span.StartLinePosition.Character,
-                    ClassName = className,
-                    MemberName = memberName,
-                });
-                return $"/*cus@{_entries.Count - 1}*/";
-            }
+                TreeIndex = IndexOf(original.SyntaxTree),
+                FileKey = KeyOf(original.SyntaxTree),
+                Line = span.StartLinePosition.Line,
+                Character = span.StartLinePosition.Character,
+                ClassName = className,
+                MemberName = memberName,
+            });
         }
 
         /// <summary>
@@ -152,18 +149,15 @@ namespace UdonSharpPlus
             Entry inCopy = Find(original.GetLocation());
             if (inCopy == null)
                 return Marker(original, null, null);
-            lock (Gate)
+            return Add(new Entry
             {
-                _entries.Add(new Entry
-                {
-                    TreeIndex = inCopy.TreeIndex,
-                    Line = inCopy.Line,
-                    Character = inCopy.Character,
-                    ClassName = inCopy.ClassName,
-                    MemberName = inCopy.MemberName,
-                });
-                return $"/*cus@{_entries.Count - 1}*/";
-            }
+                TreeIndex = inCopy.TreeIndex,
+                FileKey = inCopy.FileKey,
+                Line = inCopy.Line,
+                Character = inCopy.Character,
+                ClassName = inCopy.ClassName,
+                MemberName = inCopy.MemberName,
+            });
         }
 
         /// <summary>
@@ -172,17 +166,97 @@ namespace UdonSharpPlus
         public static string InPlaceMarker(SyntaxNode original)
         {
             FileLinePositionSpan span = original.GetLocation().GetLineSpan();
+            return Add(new Entry
+            {
+                TreeIndex = IndexOf(original.SyntaxTree),
+                FileKey = KeyOf(original.SyntaxTree),
+                Line = span.StartLinePosition.Line,
+                Character = span.StartLinePosition.Character,
+                InPlace = true,
+            });
+        }
+
+        private static int IndexOf(SyntaxTree tree)
+        {
+            lock (Gate)
+                return tree != null && _treeIndex.TryGetValue(tree, out int index) ? index : -1;
+        }
+
+        private static string KeyOf(SyntaxTree tree)
+        {
+            int index = IndexOf(tree);
+            lock (Gate)
+                return index >= 0 && index < _fileKeys.Count ? _fileKeys[index] : null;
+        }
+
+        /// <summary>
+        /// ファイルのパス（binding の並びと同じ）。印の番号は、通し番号ではなく、パス・位置・名前から決める（#204）。
+        /// 通し番号だと、1 つのファイルを書き換え直しただけで、あとのファイルの印の番号がすべて変わってしまう
+        /// </summary>
+        public static void SetFileKeys(IReadOnlyList<string> paths)
+        {
+            lock (Gate)
+                _fileKeys = paths ?? new string[0];
+        }
+
+        /// <summary>
+        /// 生成する名前に入れる、ファイルの識別（binding の番号の代わり。#204）。番号は、ほかのファイルの増減で変わるが、
+        /// パスから決める数は、そのファイルだけで決まる
+        /// </summary>
+        public static string FileTag(int treeIndex)
+        {
+            string key;
+            lock (Gate)
+                key = treeIndex >= 0 && treeIndex < _fileKeys.Count ? _fileKeys[treeIndex] : null;
+            if (key == null)
+                return treeIndex.ToString();
+            uint h = 2166136261;
+            foreach (char c in key)
+                h = (h ^ c) * 16777619;
+            return (h % 1000000000u).ToString();
+        }
+
+        /// <summary>表に加え、印のコメントを返す。同じ内容なら同じ番号（並びや、ほかのファイルによらない）</summary>
+        private static string Add(Entry entry)
+        {
+            long id = IdOf(entry);
             lock (Gate)
             {
-                _entries.Add(new Entry
-                {
-                    TreeIndex = _treeIndex.TryGetValue(original.SyntaxTree, out int index) ? index : -1,
-                    Line = span.StartLinePosition.Line,
-                    Character = span.StartLinePosition.Character,
-                    InPlace = true,
-                });
-                return $"/*cus@{_entries.Count - 1}*/";
+                // 40 ビットのハッシュなので、ぶつかるのは現実にはほぼない。ぶつかったら、空くまで次の番号を使う
+                while (_entries.TryGetValue(id, out Entry existing) && !SameContent(existing, entry))
+                    id = (id + 1) & IdMask;
+                _entries[id] = entry;
+                return $"/*cus@{id}*/";
             }
+        }
+
+        private const long IdMask = (1L << 40) - 1;
+
+        private static bool SameContent(Entry a, Entry b) =>
+            a.FileKey == b.FileKey && a.Line == b.Line && a.Character == b.Character
+            && a.ClassName == b.ClassName && a.MemberName == b.MemberName && a.InPlace == b.InPlace;
+
+        private static long IdOf(Entry e)
+        {
+            // FNV-1a（64 ビット）。string.GetHashCode は実行ごとに変わるので使わない
+            ulong h = 14695981039346656037UL;
+            void Mix(string text)
+            {
+                if (text != null)
+                    foreach (char c in text)
+                    {
+                        h ^= c;
+                        h *= 1099511628211UL;
+                    }
+                h ^= 0xFF;
+                h *= 1099511628211UL;
+            }
+            Mix(e.FileKey);
+            Mix(e.Line + ":" + e.Character);
+            Mix(e.ClassName);
+            Mix(e.MemberName);
+            Mix(e.InPlace ? "i" : "c");
+            return (long)(h & (ulong)IdMask);
         }
 
         /// <summary>ノードの中に、元のメソッドの中に置いた印（InPlace）があるか</summary>
@@ -192,7 +266,7 @@ namespace UdonSharpPlus
             {
                 if (!IsMarker(trivia))
                     continue;
-                Entry entry = EntryOf(int.Parse(MarkerPattern.Match(trivia.ToString()).Groups[1].Value));
+                Entry entry = EntryOf(long.Parse(MarkerPattern.Match(trivia.ToString()).Groups[1].Value));
                 if (entry != null && entry.InPlace)
                     return true;
             }
@@ -249,8 +323,8 @@ namespace UdonSharpPlus
         /// <summary>トークンの直前にある印の番号（なければ -1）</summary>
         private struct TokenMarkers
         {
-            public int Leading;            // トークンの先頭のトリビアの最後の印
-            public int PreviousTrailing;   // 直前のトークン（GetPreviousToken）の末尾のトリビアの最後の印
+            public long Leading;            // トークンの先頭のトリビアの最後の印
+            public long PreviousTrailing;   // 直前のトークン（GetPreviousToken）の末尾のトリビアの最後の印
         }
 
         /// <summary>
@@ -267,13 +341,13 @@ namespace UdonSharpPlus
         private static Dictionary<int, TokenMarkers> BuildMarkers(SyntaxTree tree)
         {
             var map = new Dictionary<int, TokenMarkers>();
-            int previousTrailing = -1;
+            long previousTrailing = -1;
             foreach (SyntaxToken token in tree.GetRoot().DescendantTokens())
             {
                 // GetFirstToken・GetPreviousToken は幅 0 のトークンを飛ばすので、ここでも飛ばす
                 if (token.Span.Length == 0)
                     continue;
-                int leading = LastMarkerId(token.LeadingTrivia);
+                long leading = LastMarkerId(token.LeadingTrivia);
                 if (leading >= 0 || previousTrailing >= 0)
                     map[token.SpanStart] = new TokenMarkers { Leading = leading, PreviousTrailing = previousTrailing };
                 previousTrailing = LastMarkerId(token.TrailingTrivia);
@@ -282,12 +356,50 @@ namespace UdonSharpPlus
         }
 
         /// <summary>番号の印の元の位置（表にない番号なら null）</summary>
-        internal static Entry EntryOf(int id)
+        internal static Entry EntryOf(long id)
         {
             if (id < 0)
                 return null;
             lock (Gate)
-                return id < _entries.Count ? _entries[id] : null;
+                return _entries.TryGetValue(id, out Entry found) ? found : null;
+        }
+
+
+        // ---- 変更分だけの書き換え用（#204）：キャッシュした出力の印の表を、保存・復元する ----
+
+        /// <summary>テキストの中の印（重複なし）と、その元の位置</summary>
+        internal static List<KeyValuePair<long, Entry>> EntriesIn(string text)
+        {
+            var result = new List<KeyValuePair<long, Entry>>();
+            var seen = new HashSet<long>();
+            foreach (Match m in AnyMarker.Matches(text))
+            {
+                long id = long.Parse(m.Groups[1].Value);
+                if (!seen.Add(id))
+                    continue;
+                Entry entry = EntryOf(id);
+                if (entry != null)
+                    result.Add(new KeyValuePair<long, Entry>(id, entry));
+            }
+            return result;
+        }
+
+        private static readonly Regex AnyMarker = new Regex(@"/\*cus@(\d+)\*/", RegexOptions.Compiled);
+
+        /// <summary>キャッシュから戻した印を、表に足す（同じ番号が先にあれば、そのまま）</summary>
+        internal static void AddRestored(long id, Entry entry)
+        {
+            lock (Gate)
+                if (!_entries.ContainsKey(id))
+                    _entries[id] = entry;
+        }
+
+        /// <summary>表のすべての印の、binding の番号を、ファイルのパス（FileKey）から引き直す。一部のファイルだけで書き換えたあとに使う</summary>
+        internal static void RemapTreeIndices(System.Func<string, int> indexOf)
+        {
+            lock (Gate)
+                foreach (Entry entry in _entries.Values)
+                    entry.TreeIndex = entry.FileKey != null ? indexOf(entry.FileKey) : -1;
         }
 
         /// <summary>ノードの中の最初の印（生成コードでなければ null）。元のメソッドの中に置いた印（InPlace）は数えない</summary>
@@ -297,10 +409,8 @@ namespace UdonSharpPlus
             {
                 if (!IsMarker(trivia))
                     continue;
-                int id = int.Parse(MarkerPattern.Match(trivia.ToString()).Groups[1].Value);
-                Entry entry;
-                lock (Gate)
-                    entry = id < _entries.Count ? _entries[id] : null;
+                long id = long.Parse(MarkerPattern.Match(trivia.ToString()).Groups[1].Value);
+                Entry entry = EntryOf(id);
                 if (entry != null && entry.InPlace)
                     continue;
                 return entry;
@@ -308,12 +418,12 @@ namespace UdonSharpPlus
             return null;
         }
 
-        private static int LastMarkerId(SyntaxTriviaList trivia)
+        private static long LastMarkerId(SyntaxTriviaList trivia)
         {
             for (int i = trivia.Count - 1; i >= 0; i--)
             {
                 if (IsMarker(trivia[i]))
-                    return int.Parse(MarkerPattern.Match(trivia[i].ToString()).Groups[1].Value);
+                    return long.Parse(MarkerPattern.Match(trivia[i].ToString()).Groups[1].Value);
             }
             return -1;
         }

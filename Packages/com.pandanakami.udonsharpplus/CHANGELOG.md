@@ -3,6 +3,20 @@
 Changes in each version of UdonSharp Plus. Each section is used as the body of the GitHub release.
 UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリリースの本文になります。
 
+## [0.1.8]
+
+### English
+
+New
+
+- Incremental compile (experimental). With "Compile only what changed" in Project Settings > Udon Sharp Plus, UdonSharp Plus lowers only the files you changed and the files related to them, reusing the previous result for the rest. Lowering after editing one file goes from tens of seconds to a few seconds (UdonSharp's own compile time does not change). It is on by default; if something does not compile correctly (a fix is not reflected, an unexpected error appears, ...), turn it off. Builds for upload (Build & Upload / Build & Test in the VRChat SDK), the first compile after Unity starts, and the compile after updating the VRChat SDK or UdonSharp Plus always lower everything. If UdonSharp reports an error in a file that reused a previous result, everything is compiled again automatically. Tools > UdonSharpPlus > Compile All (U# full compile) clears the previous results and compiles everything. See "変更分だけのコンパイル" in Documentation~/README.md.
+
+### 日本語
+
+新しく使えるもの
+
+- 変更分だけのコンパイル（試験的）。Project Settings > Udon Sharp Plus の「変更分だけコンパイルする」で、UdonSharp Plus の書き換えを、変えたファイルと、それに関係するファイルだけにし、ほかは前回の結果を使います。1 ファイルを直したときの書き換えが、数十秒から数秒になります（UdonSharp 自体のコンパイルの時間は変わりません）。既定はオンです。直したのに反映されない、身に覚えのないエラーが出る、など、正しくコンパイルされないときは、オフにしてください。アップロード時のビルド（VRChat SDK の Build & Upload・Build & Test）・Unity を起動して最初のコンパイル・VRChat SDK や UdonSharp Plus を更新したあとのコンパイルは、いつも全部を書き換えます。前回の結果を使ったファイルで UdonSharp のエラーが出たときは、自動で全部をコンパイルし直します。メニューの Tools > UdonSharpPlus > Compile All (U# full compile) で、前回の結果を消して、全部をコンパイルし直せます。詳しくは Documentation~/README.md の「変更分だけのコンパイル」を見てください。
+
 ## [0.1.7]
 
 ### English

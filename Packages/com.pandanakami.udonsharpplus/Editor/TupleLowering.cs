@@ -117,6 +117,7 @@ namespace UdonSharpPlus
             public Shared(int start) { _start = start; }
 
             public readonly List<TupleInfo> Infos = new List<TupleInfo>();
+            private readonly HashSet<string> _taken = new HashSet<string>(StringComparer.Ordinal);
             private readonly Dictionary<string, TupleInfo> _byKey = new Dictionary<string, TupleInfo>(StringComparer.Ordinal);
 
             private static readonly SymbolDisplayFormat Qualified = SymbolDisplayFormat.FullyQualifiedFormat;
@@ -147,7 +148,7 @@ namespace UdonSharpPlus
                 if (_byKey.TryGetValue(key, out TupleInfo existing))
                     return existing;
 
-                var info = new TupleInfo { Name = GeneratedPrefix + (_start + Infos.Count), HomeTree = CurrentTree };
+                var info = new TupleInfo { Name = AnonymousTypeLowering.StableName(GeneratedPrefix, key, _taken), HomeTree = CurrentTree };
                 _byKey[key] = info;
                 Infos.Add(info);
                 Generate(info, elements.Select(e => e.Type).ToList(), types);

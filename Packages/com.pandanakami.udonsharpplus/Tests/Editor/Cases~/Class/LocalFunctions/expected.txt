@@ -136,8 +136,8 @@
         PUSH, __1__intnlparam
         PUSH, __12__intnlparam
         COPY
-# Calling UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Add__0_0(object[])
-        JUMP, <__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Add__0_0(object[])>
+# Calling UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Add__276784718_0(object[])
+        JUMP, <__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Add__276784718_0(object[])>
     L0:
         PUSH, __gintnl_SystemUInt32_8  ; -> L1
         PUSH, __1__intnlparam
@@ -153,8 +153,8 @@
         PUSH, __intnl_SystemInt32_0
         PUSH, __15__intnlparam
         COPY
-# Calling UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Twice__0_1__int(object[], int)
-        JUMP, <__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Twice__0_1__int(object[], int)>
+# Calling UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Twice__276784718_1__int(object[], int)
+        JUMP, <__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Twice__276784718_1__int(object[], int)>
     L1:
         PUSH, __13__intnlparam
         PUSH, __0__intnlparam
@@ -217,8 +217,8 @@
         PUSH, __lcl___env0_SystemObjectArray_0
         PUSH, __18__intnlparam
         COPY
-# Calling UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Util____lf_Plus__0_2__objectArray(object[])
-        JUMP, <__cls_UdonSharpPlusTests_LocalFunctions_Util____lf_Plus__0_2__objectArray(object[])>
+# Calling UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Util____lf_Plus__276784718_2__objectArray(object[])
+        JUMP, <__cls_UdonSharpPlusTests_LocalFunctions_Util____lf_Plus__276784718_2__objectArray(object[])>
     L0:
         PUSH, __17__intnlparam
         PUSH, __3__intnlparam
@@ -236,8 +236,8 @@
         PUSH, __7__intnlparam
         PUSH, __20__intnlparam
         COPY
-# Calling UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Box__int____lf_Inner__0_3(object[])
-        JUMP, <__cls_UdonSharpPlusTests_LocalFunctions_Box__int____lf_Inner__0_3(object[])>
+# Calling UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Box__int____lf_Inner__276784718_3(object[])
+        JUMP, <__cls_UdonSharpPlusTests_LocalFunctions_Box__int____lf_Inner__276784718_3(object[])>
     L0:
         PUSH, __19__intnlparam
         PUSH, __6__intnlparam
@@ -289,8 +289,8 @@
         PUSH, __10__intnlparam
         PUSH, __23__intnlparam
         COPY
-# Calling UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Box__string____lf_Inner__0_4(object[])
-        JUMP, <__cls_UdonSharpPlusTests_LocalFunctions_Box__string____lf_Inner__0_4(object[])>
+# Calling UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Box__string____lf_Inner__276784718_4(object[])
+        JUMP, <__cls_UdonSharpPlusTests_LocalFunctions_Box__string____lf_Inner__276784718_4(object[])>
     L0:
         PUSH, __22__intnlparam
         PUSH, __9__intnlparam
@@ -332,7 +332,7 @@
         COPY
         JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
 #
-# UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Add__0_0(object[])
+# UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Add__276784718_0(object[])
 #
         PUSH, __12__intnlparam
         PUSH, __const_SystemInt32_1  ; 2
@@ -353,7 +353,7 @@
         COPY
         JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
 #
-# UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Twice__0_1__int(object[], int)
+# UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Counter____lf_Twice__276784718_1__int(object[], int)
 #
         PUSH, __15__intnlparam
         PUSH, __const_SystemInt32_1  ; 2
@@ -372,7 +372,7 @@
         COPY
         JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
 #
-# UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Util____lf_Plus__0_2__objectArray(object[])
+# UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Util____lf_Plus__276784718_2__objectArray(object[])
 #
         PUSH, __18__intnlparam
         PUSH, __const_SystemInt32_3  ; 0
@@ -399,7 +399,7 @@
         COPY
         JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
 #
-# UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Box__int____lf_Inner__0_3(object[])
+# UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Box__int____lf_Inner__276784718_3(object[])
 #
         PUSH, __20__intnlparam
         PUSH, __const_SystemInt32_1  ; 2
@@ -421,7 +421,7 @@
         COPY
         JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
 #
-# UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Box__string____lf_Inner__0_4(object[])
+# UdonSharpPlusTests.LocalFunctions.User.__cls_UdonSharpPlusTests_LocalFunctions_Box__string____lf_Inner__276784718_4(object[])
 #
         PUSH, __23__intnlparam
         PUSH, __const_SystemInt32_1  ; 2
