@@ -31,7 +31,6 @@ namespace UdonSharpPlus
 
         /// <summary>書き換え 1 回分の、変更分だけの書き換えの様子（ログ・テスト用）</summary>
         internal static string LastSummary;
-        internal static string RoundLog = "";
 
         /// <summary>書き換えの様子（全部か、変更分だけか）をコンソールに出す（確認用。メニューの Verbose で切り替える）</summary>
 internal static volatile bool LogEnabled;
@@ -426,7 +425,6 @@ internal static volatile bool LogEnabled;
                 }
                 saved.Clear();
             }
-            RoundLog = "";
             for (int round = 0; ; round++)
             {
                 HashSet<int> closure = Closure(dirty, current, index, cache.pins);
@@ -474,11 +472,21 @@ internal static volatile bool LogEnabled;
 
                 var outputs = dirty.ToDictionary(i => i, i => ((SyntaxTree)fields.Tree.GetValue(bindings.GetValue(i))).GetText().ToString());
                 HashSet<int> stale = StaleCopyHolders(dirty, outputs, current, oldByPath, copies);
-                int staleCopies = stale.Count;
                 // 書き換え直したファイルが、新しく使い始めた生成クラスを、前回の結果で使っているファイル
                 stale.UnionWith(families.HoldersOf(dirty.SelectMany(i => families.NamesIn(outputs[i])).ToList(), dirty));
-                RoundLog += $" r{round + 1}:closure={closure.Count},copies={staleCopies},families={stale.Count - staleCopies}"
-                            + (stale.Count > 0 ? "(" + string.Join(",", stale.Take(3).Select(i => Path.GetFileName(current[i].path))) + ")" : "");
+                // 材料として書き換えに入れただけのファイル（dirty でない）の出力が、前回の結果と変わったら、そのファイルも書き換え直す。
+                // 前回の結果を使うと、古いままになる（呼ぶ側が新しい型引数を使い始めたジェネリックメソッドの写し Max__float など）
+                // 見るのは、前回の結果にない宣言が増えたかだけ。材料のファイルは、周りのファイルが揃っていないので、
+                // 写し（ほかのファイルが使う型引数の分など）が減ることがあるが、それは前回の結果のほうが揃っている。
+                // 生成した型（__Anon_・__dlg_ など）の定義は、最初に使うファイルに置くので、材料のファイルに移ることがある。それは除く（上の families で扱う）
+                foreach (int k in order)
+                {
+                    if (dirty.Contains(k) || !oldByPath.TryGetValue(current[k].path, out Record was))
+                        continue;
+                    string now = ((SyntaxTree)fields.Tree.GetValue(bindings.GetValue(k))).GetText().ToString();
+                    if (now != was.output && DeclaredNames(now).Except(DeclaredNames(was.output)).Any())
+                        stale.Add(k);
+                }
                 if (stale.Count == 0)
                 {
                     // 書き換えを変えたファイル（dirty）の出力を、記録する。それ以外は、キャッシュのとおり
@@ -538,6 +546,39 @@ internal static volatile bool LogEnabled;
 
         private static readonly System.Text.RegularExpressions.Regex GeneratedShape =
             new System.Text.RegularExpressions.Regex(@"\b(__Anon_\d+|__Tuple_\d+)\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// 書き換えた結果で宣言している型・メンバーの名前（型の名前.メンバーの名前）。
+        /// 生成した型（名前が __ で始まるもの）の中と、書き換えで作るメンバー（__lambda_FindAll_92 など。名前に行の位置が入るので、
+        /// 生成した型の定義が上に入るとずれる）は見ない。普通のクラスのメソッドの写し（__cls_）は、位置によらない名前なので見る</summary>
+        private static HashSet<string> DeclaredNames(string text)
+        {
+            bool Generated(string name) => name.StartsWith("__", StringComparison.Ordinal) && !name.StartsWith("__cls_", StringComparison.Ordinal);
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            SyntaxNode root = CSharpSyntaxTree.ParseText(text ?? "").GetRoot();
+            foreach (SyntaxNode n in root.DescendantNodes(n => !(n is BaseTypeDeclarationSyntax t) || !t.Identifier.ValueText.StartsWith("__", StringComparison.Ordinal)))
+            {
+                string owner = (n.Parent as BaseTypeDeclarationSyntax)?.Identifier.ValueText;
+                switch (n)
+                {
+                    case BaseTypeDeclarationSyntax t when !t.Identifier.ValueText.StartsWith("__", StringComparison.Ordinal):
+                        names.Add(t.Identifier.ValueText);
+                        break;
+                    case MethodDeclarationSyntax m when owner != null && !Generated(m.Identifier.ValueText):
+                        names.Add(owner + "." + m.Identifier.ValueText + m.ParameterList.Parameters.Count);
+                        break;
+                    case PropertyDeclarationSyntax p when owner != null && !Generated(p.Identifier.ValueText):
+                        names.Add(owner + "." + p.Identifier.ValueText);
+                        break;
+                    case FieldDeclarationSyntax f when owner != null:
+                        foreach (VariableDeclaratorSyntax v in f.Declaration.Variables)
+                            if (!Generated(v.Identifier.ValueText))
+                                names.Add(owner + "." + v.Identifier.ValueText);
+                        break;
+                }
+            }
+            return names;
+        }
 
         /// <summary>
         /// 生成した型（名前が __ で始まるもの）の定義が 2 つ以上あるか、匿名型・タプルのクラスを使っているのに定義がなければ、その理由（なければ null）。

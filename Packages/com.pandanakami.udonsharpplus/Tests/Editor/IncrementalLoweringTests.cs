@@ -134,6 +134,84 @@ public class IncOther : UdonSharpBehaviour
             Assert.That(IncrementalLowering.LastRelowered, Is.EquivalentTo(new[] { "Assets/UdonSharpPlusTests/IncUser.cs" }));
         }
 
+        /// <summary>
+        /// 本文の値を変える以外の編集（メンバーを足す・シグネチャを変える・クラスを使わなくする・使い始める など）でも、
+        /// 変更分だけの結果は、全部のときと同じになる（全部に切り替わってもよい）
+        /// </summary>
+        [TestCase("Counter", "public void Add(int n) { Value += n; }", "public int Bonus = 2; public void Add(int n) { Value += n; } public int Twice() { return Value * 2 + Bonus; }", TestName = "PlainClass_AddMembers")]
+        [TestCase("Counter", "public void Add(int n) { Value += n; }", "public void Add(int n, int m = 1) { Value += n * m; }", TestName = "PlainClass_ChangeSignature")]
+        [TestCase("User", "private void Start()", "public int extra = 4; public int Extra(int k) { return k + extra; } private void Start()", TestName = "Behaviour_AddMembers")]
+        [TestCase("User", "_counter.Add(1);", "_counter.Add(1); Debug.Log(new Counter().Value);", TestName = "Behaviour_NewUseOfAClass")]
+        [TestCase("User", "private Counter _counter = new Counter();", "private int _counterGone;", TestName = "Behaviour_StopUsingAClass")]
+        [TestCase("Other", "Debug.Log(p.Name + p.Score);", "System.Func<int, int> f = x => x + p.Score; Debug.Log(p.Name + f(2));", TestName = "Behaviour_AddLambda")]
+        [TestCase("Other", "Debug.Log(p.Name + p.Score);", "var q = (p.Score, 1.5f); Debug.Log(p.Name + q.Item2);", TestName = "Behaviour_AddTuple")]
+        [TestCase("User", @"var pair = (_counter.Value, ""a"");", @"var pair = new { Item1 = _counter.Value, Item2 = ""a"" };", TestName = "Behaviour_TupleToAnonymous")]
+        public void OtherKindsOfEditsMatchTheFullLowering(string file, string from, string to)
+        {
+            // クラスを使わなくする編集は、フィールドの宣言だけで使うようにしておく（宣言を消すと、使わなくなる）
+            string user = file == "User" && from == "private Counter _counter = new Counter();"
+                ? User.Replace("_counter.Add(1);", "").Replace("_counter.Value", "1")
+                : User;
+            Lower("base", Sources(user, Other, CounterSource));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            string Edit(string name, string text) => name == file ? Replace(text) : text;
+            string Replace(string text)
+            {
+                Assert.That(text, Does.Contain(from), "編集する場所がない");
+                return text.Replace(from, to);
+            }
+            TestSource[] edited = Sources(Edit("User", user), Edit("Other", Other), Edit("Counter", CounterSource));
+            var (texts, summary) = Lower("inc", edited);
+            TestContext.WriteLine(summary);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+        }
+
+        /// <summary>
+        /// ジェネリックメソッドの写し（Same__float など）は、宣言したクラスに作る。呼ぶ側で新しい型引数を使い始めたら、宣言したファイルも書き換える。
+        /// 拡張メソッド（1.5f.Same()）・型引数の推論では、呼ぶ側にクラスの名前が出てこない
+        /// </summary>
+        [TestCase("float f = 1.5f.Same();", TestName = "GenericMethod_ExtensionWithInference")]
+        [TestCase("float f = GenUtil.Max<float>(1f, 2f);", TestName = "GenericMethod_StaticWithTypeArgument")]
+        [TestCase("float f = GenUtil.Max(1f, 2f);", TestName = "GenericMethod_StaticWithInference")]
+        public void NewTypeArgumentsOfAGenericMethodAreLowered(string added)
+        {
+            const string util = @"public static class GenUtil
+{
+    public static T Same<T>(this T v) { return v; }
+    public static T Max<T>(T a, T b) { return b; }
+}";
+            const string caller = @"using UdonSharp;
+using UnityEngine;
+public class GenCaller : UdonSharpBehaviour
+{
+    private void Start()
+    {
+        int i = 3.Same() + GenUtil.Max<int>(1, 2);
+        // ADD
+        Debug.Log(i);
+    }
+}";
+            const string other = @"using UdonSharp;
+using UnityEngine;
+public class GenOther : UdonSharpBehaviour
+{
+    private void Start() { Debug.Log(""x"".Same() + GenUtil.Max(1.0, 2.0)); }
+}";
+            TestSource[] Files(string c) => new[]
+            {
+                new TestSource("GenUtil.cs", util), new TestSource("GenCaller.cs", c), new TestSource("GenOther.cs", other),
+            }.Concat(Enumerable.Range(0, 6).Select(i => new TestSource($"Pad{i}.cs",
+                $"using UdonSharp;\npublic class Pad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
+            Lower("base", Files(caller));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = Files(caller.Replace("// ADD", added + " i += (int)f;"));
+            var (texts, summary) = Lower("inc", edited);
+            TestContext.WriteLine(summary);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+        }
+
         [Test]
         public void EditingAPlainClassAlsoLowersTheFilesThatUseIt()
         {
