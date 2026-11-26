@@ -125,6 +125,8 @@ namespace UdonSharpPlus
             // 一部のファイルだけの書き換えを試して戻ってきたときのために、状態を作り直す
             InterfaceNaming.ImplementationKeys = new HashSet<string>();
             SourceMap.Clear();
+            // 全部の書き換えで決めた、全体で決めるもの（型番号など）を記録する（一部のファイルだけのときは、覚えた値を使うので記録しない）
+            IncrementalLowering.CollectedPins = IncrementalLowering.SubsetMode ? null : new IncrementalLowering.Pins();
 
             var diagnostics = new LoweringDiagnostics();
             List<SyntaxTree> current = original;
@@ -218,12 +220,28 @@ namespace UdonSharpPlus
                 SourceMap.RegisterTrees(current);
             }
 
+            // 変更分だけの書き換え（#204）：インタフェースの段に入らなかった（その段が動かなかった）クラスも、全部のときの型番号にする
+            if (IncrementalLowering.ActivePins != null)
+                for (int k = 0; k < IncrementalLowering.ActivePins.classTags.Count; k++)
+                    classNumbers[IncrementalLowering.ActivePins.classTags[k]] = IncrementalLowering.ActivePins.classNumbers[k];
+
             var usedClasses = new HashSet<string>();
             if (ClassLowering.MayHaveClasses(current))
             {
                 current = ClassLowering.Run(current, diagnostics, GetMetadataReferences(), usedClasses, classNumbers);
                 SourceMap.RegisterTrees(current);
             }
+            // 変更分だけの書き換え（#204）：使われている普通のクラスの組は、書き換えに入れなかったファイルからの分も含め、全部のときの組にする
+            if (IncrementalLowering.ActivePins != null)
+            {
+                var pinnedUsed = new HashSet<string>(IncrementalLowering.ActivePins.usedClasses);
+                string newly = usedClasses.FirstOrDefault(u => !pinnedUsed.Contains(u));
+                if (newly != null)
+                    IncrementalLowering.Miss("newly used class: " + newly);
+                usedClasses.UnionWith(pinnedUsed);
+            }
+            else if (IncrementalLowering.CollectedPins != null)
+                IncrementalLowering.CollectedPins.usedClasses.AddRange(usedClasses.OrderBy(u => u, StringComparer.Ordinal));
 
             // 汎用クラスの中で出たインタフェースのエラーは、UdonSharpBehaviour から使われるクラスのものだけ残す
             // （使われないクラスは書き換えず、検査もしない。#49 と同じ）
@@ -280,18 +298,27 @@ namespace UdonSharpPlus
                     Dump(binding, newText);
             }
 
-            diagnostics.Report(context, current);
-            if (!diagnostics.HasErrors)
-                IncrementalLowering.Store(bindings, original, current, context);
+            // 警告・注意は、変更分だけの書き換え（#204）のために、ファイルごとに記録する。その書き換えの途中（SubsetMode）では出さず、
+            // 呼んだ側が、前回の結果を使ったファイルの分と合わせて出す
+            bool emit = !IncrementalLowering.SubsetMode;
+            var warnings = new List<(int Tree, int Line, int Character, string Text)>();
+            diagnostics.Report(context, current, warnings, emit);
 
             Notices.AddRewritten(notices, original, current, UdonSharpPlusSettings.IsEnabled);
-            if (!diagnostics.HasErrors && !notices.IsEmpty)
-            {
-                var paths = new List<string>(bindings.Length);
-                foreach (object b in bindings)
-                    paths.Add(UdonSharpInternals.BindingFilePath?.GetValue(b) as string);
-                notices.Report(paths, usedClasses);
-            }
+            var paths = new List<string>(bindings.Length);
+            foreach (object b in bindings)
+                paths.Add(UdonSharpInternals.BindingFilePath?.GetValue(b) as string);
+            List<Notices.Candidate> candidates = !diagnostics.HasErrors && !notices.IsEmpty
+                ? notices.Candidates(paths, usedClasses)
+                : new List<Notices.Candidate>();
+            if (emit)
+                Notices.Emit(candidates);
+            IncrementalLowering.RecordDiagnostics(paths, warnings, candidates);
+            if (IncrementalLowering.CollectedPins != null)
+                IncrementalLowering.CollectedPins.implementationKeys = InterfaceNaming.ImplementationKeys.OrderBy(k => k, StringComparer.Ordinal).ToList();
+
+            if (!diagnostics.HasErrors)
+                IncrementalLowering.Store(bindings, original, current, context);
         }
 
         /// <summary>binding の配列を、その場でファイルのパスの順に並べ替える（パスが取れなければ、そのまま）</summary>
@@ -403,7 +430,24 @@ namespace UdonSharpPlus
             {
                 var returns = same.Select(m => m.Symbol.ReturnType.ToDisplayString()).Distinct().OrderBy(r => r, StringComparer.Ordinal).ToList();
                 foreach (MethodInfo m in same)
+                {
                     m.HelperKey = returns.Count > 1 ? m.Signature + "__r" + returns.IndexOf(m.Symbol.ReturnType.ToDisplayString()) : m.Signature;
+                    // 変更分だけの書き換え（#204）：番号は、見えるインタフェースの組で変わるので、全部のときの名前を使う
+                    string key = IncrementalLowering.MethodKey(m.Symbol);
+                    if (IncrementalLowering.ActivePins != null)
+                    {
+                        string pinned = IncrementalLowering.ActivePins.HelperKey(key);
+                        if (pinned == null)
+                            IncrementalLowering.Miss("new interface method: " + key);
+                        else
+                            m.HelperKey = pinned;
+                    }
+                    else if (IncrementalLowering.CollectedPins != null)
+                    {
+                        IncrementalLowering.CollectedPins.methodKeys.Add(key);
+                        IncrementalLowering.CollectedPins.helperKeys.Add(m.HelperKey);
+                    }
+                }
             }
             var classImpls = new Dictionary<string, List<INamedTypeSymbol>>();
             foreach (InterfaceInfo info in interfaces.Values)
@@ -419,6 +463,25 @@ namespace UdonSharpPlus
                 list.Sort((a, b) => string.CompareOrdinal(a.ToDisplayString(), b.ToDisplayString()));
 
             AssignClassNumbers(classImpls.Values, classNumbers);
+            // 変更分だけの書き換え（#204）：型番号は、見えるクラスの組で変わるので、全部のときの番号を使う
+            if (IncrementalLowering.ActivePins != null)
+            {
+                foreach (string tag in classNumbers.Keys.ToList())
+                {
+                    if (IncrementalLowering.ActivePins.TryNumber(tag, out int pinned))
+                        classNumbers[tag] = pinned;
+                    else
+                        IncrementalLowering.Miss("new class number: " + tag);
+                }
+            }
+            else if (IncrementalLowering.CollectedPins != null)
+            {
+                foreach (var pair in classNumbers)
+                {
+                    IncrementalLowering.CollectedPins.classTags.Add(pair.Key);
+                    IncrementalLowering.CollectedPins.classNumbers.Add(pair.Value);
+                }
+            }
 
             var result = new List<SyntaxTree>(trees.Count);
             foreach (SyntaxTree tree in trees)
@@ -466,7 +529,9 @@ namespace UdonSharpPlus
 
             /// <param name="context">U# の CompilationContext（null ならログに出す）</param>
             /// <param name="targets">U# に渡す tree（binding と同じ並び）。位置を同じ binding のこの tree に移す</param>
-            public void Report(object context, IReadOnlyList<SyntaxTree> targets)
+            /// <param name="warnings">渡すと、出した警告を足す（binding の番号・行・列・文。変更分だけの書き換えのキャッシュ用。#204）</param>
+            /// <param name="emit">false なら出さない（記録だけ）</param>
+            public void Report(object context, IReadOnlyList<SyntaxTree> targets, List<(int Tree, int Line, int Character, string Text)> warnings = null, bool emit = true)
             {
                 System.Reflection.MethodInfo add = null;
                 Type severityType = null;
@@ -493,6 +558,18 @@ namespace UdonSharpPlus
                     // ジェネリッククラスのコピーが複数あると、同じ位置に同じエラーが「どのコピーの中か」だけ違って並ぶので、
                     // 末尾の説明を除いた内容で比べて 1 つにする（#81）
                     if (!seen.Add($"{entry.IsError}|{At(location, entry.Message)}"))
+                        continue;
+
+                    if (warnings != null && !entry.IsError && location != null && location.IsInSource)
+                    {
+                        int tree = -1;
+                        for (int t = 0; t < targets.Count; t++)
+                            if (ReferenceEquals(targets[t], location.SourceTree))
+                                tree = t;
+                        var start = location.GetLineSpan().StartLinePosition;
+                        warnings.Add((tree, start.Line, start.Character, Prefix + message));
+                    }
+                    if (!emit)
                         continue;
 
                     if (add != null)

@@ -32,7 +32,6 @@ namespace UdonSharpPlus
                 return trees;
             var compilation = Compilations.For(trees, references);
             var result = new List<SyntaxTree>(trees.Count);
-            int temp = 0;
             // 待つ型の using の別名（どのファイルのものも）。クラスと型の名前を、文字で選ぶのに使う（#203）
             var waitNames = new HashSet<string>(System.StringComparer.Ordinal) { "WaitUntil", "WaitWhile", "WaitForSecondsRealtime", "WaitForSeconds" };
             foreach (SyntaxTree tree in trees)
@@ -42,6 +41,7 @@ namespace UdonSharpPlus
             string[] words = waitNames.Concat(new[] { "yield", "??" }).ToArray();
             foreach (SyntaxTree tree in trees)
             {
+                int temp = 0;   // 一時変数（メソッドの中のローカル変数）の番号は、ファイルごとに数える（変更分だけのコンパイルで結果が変わらないように。#204）
                 SemanticModel model = compilation.Model(tree);
                 Edits edits = null;
                 foreach (ClassDeclarationSyntax cls in TypeDeclarations.Of<ClassDeclarationSyntax>(tree.GetRoot()))

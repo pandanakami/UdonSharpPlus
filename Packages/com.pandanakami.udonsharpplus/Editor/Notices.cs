@@ -118,25 +118,29 @@ namespace UdonSharpPlus
             /// ID ごとに最初の 1 つを出す。paths は binding の並びのファイルのパス。
             /// usedClasses は UdonSharpBehaviour から使われた普通のクラスの型タグ（ClassLowering.TagOf）
             /// </summary>
-            internal void Report(IReadOnlyList<string> paths, HashSet<string> usedClasses)
+            internal void Report(IReadOnlyList<string> paths, HashSet<string> usedClasses) => Emit(Candidates(paths, usedClasses));
+
+            /// <summary>
+            /// 出す候補（使われないクラス・パッケージのものを除いた全部。ID ごとに 1 つに絞る前）。
+            /// 変更分だけの書き換え（#204）は、これをファイルごとにキャッシュし、前回の結果を使ったファイルの分と合わせて Emit する
+            /// </summary>
+            internal List<Candidate> Candidates(IReadOnlyList<string> paths, HashSet<string> usedClasses)
             {
-                foreach (var group in _items
-                             .Where(i => i.Owner == null || IsUsed(i.Owner, usedClasses))
-                             .Where(i => !IsPackage(i.Tree, paths))
-                             // U# のファイルの並びはコンパイルごとに変わりうるので、パスの順で選ぶ（毎回同じ位置に出すため）
-                             .OrderBy(i => i.Tree >= 0 && i.Tree < paths.Count ? ProjectRelative(paths[i.Tree]) ?? "" : "", StringComparer.Ordinal)
-                             .ThenBy(i => i.Tree).ThenBy(i => i.Position)
-                             .GroupBy(i => i.Rule.Id)
-                             .OrderBy(g => g.Key, StringComparer.Ordinal))
+                var result = new List<Candidate>();
+                foreach (var i in _items.Where(i => i.Owner == null || IsUsed(i.Owner, usedClasses)).Where(i => !IsPackage(i.Tree, paths)))
                 {
-                    var first = group.First();
-                    string path = first.Tree >= 0 && first.Tree < paths.Count ? ProjectRelative(paths[first.Tree]) : null;
-                    string text = Text(first.Rule, path, first.Location);
-                    if (Output != null)
-                        Output(text);
-                    else
-                        Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "{0}", text);
+                    string raw = i.Tree >= 0 && i.Tree < paths.Count ? paths[i.Tree] : null;
+                    string path = ProjectRelative(raw);
+                    result.Add(new Candidate
+                    {
+                        RuleId = i.Rule.Id,
+                        FilePath = raw?.Replace('\\', '/'),
+                        SortPath = path ?? "",
+                        Position = i.Position,
+                        Text = Text(i.Rule, path, i.Location),
+                    });
                 }
+                return result;
             }
 
             /// <summary>パッケージ（Packages/ の下）のファイル。使う人には直せないので出さない</summary>
@@ -154,6 +158,36 @@ namespace UdonSharpPlus
                     return usedClasses.Any(u => u.StartsWith(head, StringComparison.Ordinal) || u.Contains("." + head));
                 }
                 return usedClasses.Contains(ClassLowering.TagOf(owner));
+            }
+        }
+
+        /// <summary>出す候補 1 つ。FilePath は binding のパス（キャッシュの、ファイルの見分けに使う）</summary>
+        [Serializable]
+        internal sealed class Candidate
+        {
+            public string RuleId;
+            public string FilePath;
+            public string SortPath;
+            public int Position;
+            public string Text;
+        }
+
+        /// <summary>
+        /// ID ごとに最初の 1 つを出す。U# のファイルの並びはコンパイルごとに変わりうるので、パスの順で選ぶ（毎回同じ位置に出すため）
+        /// </summary>
+        internal static void Emit(IEnumerable<Candidate> candidates)
+        {
+            foreach (var group in candidates
+                         .OrderBy(c => c.SortPath, StringComparer.Ordinal)
+                         .ThenBy(c => c.Position)
+                         .GroupBy(c => c.RuleId)
+                         .OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                string text = group.First().Text;
+                if (Output != null)
+                    Output(text);
+                else
+                    Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "{0}", text);
             }
         }
 

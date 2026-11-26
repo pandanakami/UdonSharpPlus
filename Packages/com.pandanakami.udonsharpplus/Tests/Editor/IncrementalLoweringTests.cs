@@ -205,6 +205,392 @@ public class IncOther : UdonSharpBehaviour
             }
         }
 
+        // ---- 警告・注意（前回の結果を使ったファイルの分も、出し直す） ----
+
+        /// <summary>警告の出るファイル（インタフェースのプロパティは未対応の警告）</summary>
+        private const string Warned = @"using UdonSharp;
+public interface IWarned
+{
+    int Value { get; }
+    void Run();
+}
+public class WarnedImpl : UdonSharpBehaviour, IWarned
+{
+    public int Value => 1;
+    public void Run() { }
+}";
+
+        /// <summary>注意（USP001：LINQ の結果を変数に入れる）の出るファイル</summary>
+        private const string Noticed = @"using System.Collections.Generic;
+using System.Linq;
+using UdonSharp;
+public class Noticed : UdonSharpBehaviour
+{
+    private List<int> list = new List<int>();
+    private void Start()
+    {
+        var q = list.Where(x => x > 1);
+    }
+}";
+
+        private CompileResult CompileWithNotices(string name, params TestSource[] sources)
+        {
+            UdonSharpPlusSettings.NoticeOverride = r => r.Id == "USP001";
+            try
+            {
+                return UdonSharpTestCompiler.Compile(UdonSharpTestCompiler.EditorDefines, Path.Combine(_root, name), sources);
+            }
+            finally
+            {
+                UdonSharpPlusSettings.NoticeOverride = null;
+            }
+        }
+
+        private static int Count(CompileResult r, string text) => r.Diagnostics.Concat(r.Logs).Count(l => l.Contains(text));
+
+        [Test]
+        public void WarningsAndNoticesOfReusedFilesAreReportedAgain()
+        {
+            TestSource[] Files(string user) => new[]
+            {
+                new TestSource("IncUser.cs", user), new TestSource("Counter.cs", CounterSource),
+                new TestSource("IWarned.cs", Warned), new TestSource("Noticed.cs", Noticed),
+            };
+            const string warning = "インタフェースはメソッドのみ対応しています";
+            const string notice = ": USP001: ";
+
+            CompileResult full = CompileWithNotices("base", Files(User));
+            Assert.That(Count(full, warning), Is.EqualTo(1), string.Join("\n", full.Diagnostics.Concat(full.Logs)));
+            Assert.That(Count(full, notice), Is.EqualTo(1), string.Join("\n", full.Diagnostics.Concat(full.Logs)));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            // 警告・注意のないファイルだけを直す：前回の結果を使ったファイルの警告・注意も、1 回ずつ出る
+            CompileResult inc = CompileWithNotices("inc", Files(User.Replace("_counter.Add(1);", "_counter.Add(5);")));
+            Assert.That(IncrementalLowering.LastSummary, Does.StartWith("incremental (changed 1, rewritten 1,"));
+            Assert.That(Count(inc, warning), Is.EqualTo(1), string.Join("\n", inc.Diagnostics.Concat(inc.Logs)));
+            Assert.That(Count(inc, notice), Is.EqualTo(1), string.Join("\n", inc.Diagnostics.Concat(inc.Logs)));
+            Assert.That(inc.Diagnostics.Where(d => d.Contains(warning)), Is.EqualTo(full.Diagnostics.Where(d => d.Contains(warning))), "同じ位置・文");
+
+            // 何も変えずにもう一度（U# は 1 回のコンパイルで書き換えを何度か呼ぶ）
+            CompileResult again = CompileWithNotices("again", Files(User.Replace("_counter.Add(1);", "_counter.Add(5);")));
+            Assert.That(IncrementalLowering.LastSummary, Does.StartWith("incremental (nothing to rewrite)"));
+            Assert.That(Count(again, warning), Is.EqualTo(1));
+            Assert.That(Count(again, notice), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void FixingTheNoticedCodeRemovesTheNotice()
+        {
+            TestSource[] Files(string noticed) => new[] { new TestSource("IncUser.cs", User), new TestSource("Counter.cs", CounterSource), new TestSource("Noticed.cs", noticed) };
+            CompileWithNotices("base", Files(Noticed));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            CompileResult inc = CompileWithNotices("inc", Files(Noticed.Replace("var q = list.Where(x => x > 1);", "int c = list.Count;")));
+            Assert.That(IncrementalLowering.LastSummary, Does.StartWith("incremental"));
+            Assert.That(Count(inc, ": USP001: "), Is.EqualTo(0), "直したファイルの古い注意は出ない");
+        }
+
+        /// <summary>前回の結果を使ったファイルの位置の印（SourceMap）が、表に戻り、そのファイルを指す（エラー・例外の位置のため）</summary>
+        [Test]
+        public void MarkersOfReusedFilesPointToTheirFiles()
+        {
+            var (before, _) = Lower("base", Sources(User, Other, CounterSource));
+            IncrementalLowering.LaunchDoneOverride = true;
+            var (texts, summary) = Lower("inc", Sources(User, Other.Replace("Score = 1", "Score = 2"), CounterSource));
+            Assert.That(summary, Does.StartWith("incremental"));
+
+            // IncUser（前回の結果を使った）の印
+            var ids = System.Text.RegularExpressions.Regex.Matches(texts[0], @"/\*cus@(\d+)\*/").Cast<System.Text.RegularExpressions.Match>()
+                .Select(m => long.Parse(m.Groups[1].Value)).Distinct().ToList();
+            Assert.That(ids, Is.Not.Empty, texts[0]);
+            foreach (long id in ids)
+            {
+                SourceMap.Entry entry = SourceMap.EntryOf(id);
+                Assert.That(entry, Is.Not.Null, "印 " + id);
+                Assert.That(entry.FileKey, Is.EqualTo("Assets/UdonSharpPlusTests/IncUser.cs").Or.EqualTo("Assets/UdonSharpPlusTests/Counter.cs"));
+            }
+        }
+
+        // ---- 間接の依存・後ろ向きの依存 ----
+
+        private const string Chain = @"using UdonSharp;
+using UnityEngine;
+public class ChainUser : UdonSharpBehaviour
+{
+    private Middle _m = new Middle();
+    private void Start() { Debug.Log(_m.Get()); }
+}";
+        private const string MiddleSource = @"public class Middle
+{
+    private Box<int> _box = new Box<int>();
+    public int Get() { _box.Put(3); return _box.Take(); }
+}";
+        private const string BoxSource = @"public class Box<T>
+{
+    private T _v;
+    public void Put(T v) { _v = v; }
+    public T Take() { return _v; }
+}";
+
+        /// <summary>Behaviour → 普通のクラス → ジェネリッククラスの末端だけを直すと、間に挟まった使う側も書き換え直して、全部のときと同じになる</summary>
+        [Test]
+        public void EditingTheEndOfAChainRelowersTheBehaviour()
+        {
+            TestSource[] Files(string box) => new[] { new TestSource("ChainUser.cs", Chain), new TestSource("Middle.cs", MiddleSource), new TestSource("Box.cs", box) };
+            Lower("base", Files(BoxSource));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            string edited = BoxSource.Replace("_v = v;", "_v = v; _v = v;");
+            var (texts, summary) = Lower("inc", Files(edited));
+            Assert.That(summary, Does.StartWith("incremental"));
+            Assert.That(texts, Is.EqualTo(Full("full", Files(edited))));
+        }
+
+        private const string Shape = @"public interface IShape { int Area(); }";
+        private const string Square = @"using UdonSharp;
+public class Square : UdonSharpBehaviour, IShape { public int Area() { return 4; } }";
+        private const string Circle = @"using UdonSharp;
+public class Circle : UdonSharpBehaviour, IShape { public int Area() { return 3; } }";
+        private const string ShapeUser = @"using UdonSharp;
+using UnityEngine;
+public class ShapeUser : UdonSharpBehaviour
+{
+    public UdonSharpBehaviour target;
+    private void Start() { IShape s = (IShape)(object)target; Debug.Log(s.Area()); }
+}";
+
+        /// <summary>インタフェースの実装を足す・消すと、直していない呼び出し側も、全部のときと同じになる</summary>
+        [Test]
+        public void AddingAndRemovingAnImplementationKeepsTheCallersUpToDate()
+        {
+            var two = new[] { new TestSource("IShape.cs", Shape), new TestSource("Square.cs", Square), new TestSource("ShapeUser.cs", ShapeUser) };
+            var three = two.Concat(new[] { new TestSource("Circle.cs", Circle) }).ToArray();
+            Lower("base", two);
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            var (added, s1) = Lower("added", three);
+            Assert.That(s1, Does.StartWith("full (file added"));
+            Assert.That(added, Is.EqualTo(Full("full-added", three)));
+
+            var (removed, s2) = Lower("removed", two);
+            Assert.That(s2, Does.StartWith("full (file removed"));
+            Assert.That(removed, Is.EqualTo(Full("full-removed", two)));
+        }
+
+        /// <summary>
+        /// 生成するクラス（匿名型・タプル）は、最初に使ったファイルに置く。パスの順で先頭のファイルに足してから、そのファイルを消しても、
+        /// ほかのファイルが、なくなった定義を使ったままにならない（コンパイルが通る）
+        /// </summary>
+        [Test]
+        public void MovingTheFirstUserOfAGeneratedClassStillCompiles()
+        {
+            const string first = @"using UdonSharp;
+using UnityEngine;
+public class AaaFirst : UdonSharpBehaviour
+{
+    private void Start() { var p = new { Name = ""x"", Score = 1 }; var t = (1, ""a""); Debug.Log(p.Name + t.Item2); }
+}";
+            const string later = @"using UdonSharp;
+using UnityEngine;
+public class ZzzLater : UdonSharpBehaviour
+{
+    private void Start() { var p = new { Name = ""y"", Score = 2 }; var t = (2, ""b""); Debug.Log(p.Name + t.Item2); }
+}";
+            var withFirst = new[] { new TestSource("AaaFirst.cs", first), new TestSource("ZzzLater.cs", later) };
+            var withoutFirst = new[] { new TestSource("ZzzLater.cs", later) };
+            Lower("base", new[] { new TestSource("ZzzLater.cs", later) });
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            // 先頭に足すと、生成するクラスが新しいファイルにもでき、前回の結果（ZzzLater の中）と重なる → 全部に切り替える
+            var (added, s1) = Lower("added", withFirst);   // Lower の中で、エラーがないことを確かめる
+            Assert.That(s1, Does.StartWith("full ("));
+            Assert.That(added, Is.EqualTo(Full("full-added", withFirst)));
+
+            // 先頭のファイルを消す。前回の結果（ZzzLater）に定義がなければ全部に切り替え、あればそのまま使う。どちらでも、全部のときと同じ
+            var (removed, _) = Lower("removed", withoutFirst);
+            Assert.That(removed, Is.EqualTo(Full("full-removed", withoutFirst)));
+        }
+
+        [Test]
+        public void CheckGeneratedClassesFindsDuplicatesAndMissingDefinitions()
+        {
+            const string def = "public class __Anon_12 { public int A; }";
+            const string use = "class U { void M() { var p = new __Anon_12(); } }";
+            Assert.That(IncrementalLowering.CheckGeneratedClasses(new[] { def, use }), Is.Null);
+            Assert.That(IncrementalLowering.CheckGeneratedClasses(new[] { def, use + " " + def }), Does.StartWith("generated class declared twice: __Anon_12"));
+            Assert.That(IncrementalLowering.CheckGeneratedClasses(new[] { use }), Does.StartWith("generated class missing: __Anon_12"));
+            // partial でないユーザーのクラスは見ない（__ で始まらない）
+            Assert.That(IncrementalLowering.CheckGeneratedClasses(new[] { "class Foo { }", "class Foo { }" }), Is.Null);
+        }
+
+        // ---- 全体で決めるもの（型番号・補助メソッドの名前）は、全部のときの値を使う ----
+
+        private const string Hit = @"public interface IHit { int Power(); }";
+        private static string Shot(string name, int power) => "public class " + name + " : IHit { public int Power() { return " + power + "; } }";
+        private const string HitUser = @"using UdonSharp;
+using UnityEngine;
+public class HitUser : UdonSharpBehaviour
+{
+    private IHit[] _all;
+    private void Start()
+    {
+        _all = new IHit[] { new ShotA(), new ShotB(), new ShotC(), new ShotD(), new ShotE() };
+        int sum = 0;
+        foreach (IHit h in _all) sum += h.Power();
+        Debug.Log(sum);
+    }
+}";
+
+        private static TestSource[] HitFiles(string shotC) => new[]
+        {
+            new TestSource("IHit.cs", Hit), new TestSource("HitUser.cs", HitUser),
+            new TestSource("ShotA.cs", Shot("ShotA", 1)), new TestSource("ShotB.cs", Shot("ShotB", 2)), new TestSource("ShotC.cs", shotC),
+            new TestSource("ShotD.cs", Shot("ShotD", 4)), new TestSource("ShotE.cs", Shot("ShotE", 5)),
+        }.Concat(Enumerable.Range(0, 10).Select(i => new TestSource($"Pad{i}.cs",
+            $"using UdonSharp;\npublic class Pad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
+
+        /// <summary>
+        /// インタフェースを実装する普通のクラス（5 つ。型番号の switch で振り分ける）の 1 つの本文だけを直すと、変更分だけで書き換え、
+        /// 型番号・補助メソッドの名前は全部のときと同じになる（一部のファイルだけで決め直すと、番号がずれて、別のクラスに振り分けられる）
+        /// </summary>
+        [Test]
+        public void EditingAnImplementationKeepsTheClassNumbers()
+        {
+            Lower("base", HitFiles(Shot("ShotC", 3)));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            string edited = Shot("ShotC", 30);
+            var (texts, summary) = Lower("inc", HitFiles(edited));
+            Assert.That(summary, Does.StartWith("incremental"));
+            Assert.That(texts, Is.EqualTo(Full("full", HitFiles(edited))));
+            Assert.That(string.Join("\n", texts), Does.Contain("case "), "型番号の switch で振り分けている");
+        }
+
+        /// <summary>
+        /// 補助メソッドを共有する別のインタフェース（同じシグネチャ）を、ジェネリックのクラスが実装していると、その写し（Box__int）も振り分けに入る。
+        /// 写しは使う側が書いた型引数ごとに作るので、型引数を書いたファイル（BoxMaker）も書き換えに入れる（入れないと、写しが抜ける）
+        /// </summary>
+        [Test]
+        public void GenericImplementationsOfAPartnerInterfaceAreKept()
+        {
+            TestSource[] Files(string user) => HitFiles(Shot("ShotC", 3)).Select(f => f.FileName == "HitUser.cs" ? new TestSource("HitUser.cs", user) : f)
+                .Concat(new[]
+                {
+                    new TestSource("IBox.cs", "public interface IBox { int Power(); }"),
+                    new TestSource("Box.cs", "public class Box<T> : IBox { private T _v; public Box(T v) { _v = v; } public int Power() { return 7; } }"),
+                    new TestSource("BoxMaker.cs", @"using UdonSharp;
+using UnityEngine;
+public class BoxMaker : UdonSharpBehaviour { private IBox _b; private void Start() { _b = new Box<int>(1); Debug.Log(_b.Power()); } }"),
+                }).ToArray();
+            Lower("base", Files(HitUser));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = Files(HitUser.Replace("int sum = 0;", "int sum = 1;"));
+            var (texts, summary) = Lower("inc", edited);
+            Assert.That(summary, Does.StartWith("incremental"));
+            var full = Full("full", edited);
+            Assert.That(full.Single(t => t.Contains("class HitUser")), Does.Contain("Box__int"), "共有した振り分けに、ジェネリックの写しが入る");
+            Assert.That(texts, Is.EqualTo(full));
+        }
+
+        /// <summary>
+        /// U# がプログラムを作るときに使う、インタフェースを実装するメソッドの一覧（InterfaceNaming.ImplementationKeys）に、
+        /// 前回の結果を使ったファイルの実装メソッドも入る（入らないと、インタフェースから呼べなくなる）
+        /// </summary>
+        [Test]
+        public void ImplementationKeysOfReusedFilesAreKept()
+        {
+            const string impl = @"using UdonSharp;
+public class BehaviourShot : UdonSharpBehaviour, IHit { public int Power() { return 9; } }";
+            TestSource[] Files(string user) => HitFiles(Shot("ShotC", 3)).Select(f => f.FileName == "HitUser.cs" ? new TestSource("HitUser.cs", user) : f)
+                .Concat(new[] { new TestSource("BehaviourShot.cs", impl) }).ToArray();
+            Lower("base", Files(HitUser));
+            var before = new System.Collections.Generic.HashSet<string>(InterfaceNaming.ImplementationKeys);
+            Assert.That(before.Any(k => k.Contains("BehaviourShot")), string.Join("\n", before));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            var (_, summary) = Lower("inc", Files(HitUser.Replace("int sum = 0;", "int sum = 1;")));
+            Assert.That(summary, Does.StartWith("incremental"));
+            Assert.That(InterfaceNaming.ImplementationKeys, Is.SupersetOf(before));
+        }
+
+        /// <summary>クラスの実装するインタフェースを変えたら、全部を書き換える（振り分けの組と型番号が変わるため）</summary>
+        [Test]
+        public void ChangingTheBaseTypesLowersEverything()
+        {
+            Lower("base", HitFiles(Shot("ShotC", 3)));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            var (texts, summary) = Lower("inc", HitFiles("public class ShotC { public int Power() { return 3; } }").Where(f => true).ToArray()
+                .Select(f => f.FileName == "HitUser.cs" ? new TestSource("HitUser.cs", HitUser.Replace("new ShotC(), ", "")) : f).ToArray());
+            Assert.That(summary, Does.StartWith("full (base types changed"));
+        }
+
+        /// <summary>インタフェースの宣言を変えたら、全部を書き換える（補助メソッドの名前が変わりうるため）</summary>
+        [Test]
+        public void ChangingAnInterfaceLowersEverything()
+        {
+            Lower("base", HitFiles(Shot("ShotC", 3)));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] files = HitFiles(Shot("ShotC", 3)).Select(f => f.FileName == "IHit.cs" ? new TestSource("IHit.cs", "public interface IHit { int Power(); void Reset(); }") : f).ToArray();
+            CompileResult r = UdonSharpTestCompiler.Compile(UdonSharpTestCompiler.EditorDefines, Path.Combine(_root, "iface"), files);
+            Assert.That(IncrementalLowering.LastSummary, Does.StartWith("full (interface changed"));
+        }
+
+        // ---- キャッシュが使えないとき ----
+
+        [TestCase("missing")]
+        [TestCase("truncated")]
+        [TestCase("garbage")]
+        public void ABrokenCacheFallsBackToFullAndIsRebuilt(string how)
+        {
+            Lower("base", Sources(User, Other, CounterSource));
+            IncrementalLowering.LaunchDoneOverride = true;
+            string cache = IncrementalLowering.CachePathOverride;
+            if (how == "missing")
+                File.Delete(cache);
+            else if (how == "truncated")
+                File.WriteAllText(cache, File.ReadAllText(cache).Substring(0, 200));
+            else
+                File.WriteAllText(cache, "not json");
+
+            string edited = User.Replace("_counter.Add(1);", "_counter.Add(5);");
+            var (texts, summary) = Lower("broken", Sources(edited, Other, CounterSource));
+            Assert.That(summary, Does.StartWith("full (no cache"));
+            Assert.That(texts, Is.EqualTo(Full("full", Sources(edited, Other, CounterSource))));
+
+            // 全部を書き換えたので、キャッシュは作り直され、次は変更分だけになる
+            var (_, next) = Lower("next", Sources(edited.Replace("Add(5)", "Add(6)"), Other, CounterSource));
+            Assert.That(next, Does.StartWith("incremental"));
+        }
+
+        /// <summary>プリプロセッサのシンボル（UNITY_EDITOR など）が変わったら、全部を書き換える</summary>
+        [Test]
+        public void ChangingThePreprocessorSymbolsLowersEverything()
+        {
+            Lower("base", Sources(User, Other, CounterSource));
+            IncrementalLowering.LaunchDoneOverride = true;
+            CompileResult r = UdonSharpTestCompiler.Compile(UdonSharpTestCompiler.EditorDefines.Concat(new[] { "MY_SYMBOL" }).ToArray(),
+                Path.Combine(_root, "defines"), Sources(User, Other, CounterSource));
+            Assert.That(r.Diagnostics.Where(d => d.StartsWith("Error")), Is.Empty, string.Join("\n", r.Diagnostics));
+            Assert.That(IncrementalLowering.LastSummary, Does.StartWith("full (version changed"));
+        }
+
+        /// <summary>ファイルを消したら、全部を書き換える（型番号などの前提が変わるため）</summary>
+        [Test]
+        public void RemovingAFileLowersEverything()
+        {
+            Lower("base", Sources(User, Other, CounterSource));
+            IncrementalLowering.LaunchDoneOverride = true;
+            // Counter を IncUser の中に移す（Counter.cs を消す）
+            string merged = User + "\n" + CounterSource;
+            var sources = new[] { new TestSource("IncUser.cs", merged), new TestSource("IncOther.cs", Other) };
+            var (texts, summary) = Lower("removed", sources);
+            Assert.That(summary, Does.StartWith("full (file removed"));
+            Assert.That(texts, Is.EqualTo(Full("full", sources)));
+        }
+
         // U# の CompilationContext・UdonSharpCompileOptions の代わり（Options.IsEditorBuild だけを見る）
         private sealed class FakeOptions { public bool IsEditorBuild { get; set; } }
         private sealed class FakeContext { public FakeOptions Options { get; set; } }

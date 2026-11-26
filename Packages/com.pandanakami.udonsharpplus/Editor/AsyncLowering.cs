@@ -163,9 +163,11 @@ namespace UdonSharpPlus
             // 2) ファイルごとに書き換える。async・UniTask の文字か、async メソッドの名前（呼ぶだけのクラス）を含むクラスだけを見る
             string[] words = Words.Concat(TokenWords).Concat(methods.Values.Select(m => m.Symbol.Name)).Distinct().ToArray();
             var result = new List<SyntaxTree>(trees.Count);
-            int temp = 0;
             foreach (SyntaxTree tree in trees)
             {
+                // 一時変数の番号は、ファイルごとに数える（メソッドの中のローカル変数なので、ほかのファイルと重なってよい。
+                // 全体で数えると、前のファイルで番号が変わり、変更分だけのコンパイルで、前回の結果と合わなくなる。#204）
+                int temp = 0;
                 SemanticModel model = compilation.Model(tree);
                 Edits edits = null;
                 foreach (ClassDeclarationSyntax cls in TypeDeclarations.Of<ClassDeclarationSyntax>(tree.GetRoot()))

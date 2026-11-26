@@ -25,12 +25,13 @@ namespace UdonSharpPlus
     /// </summary>
     internal static class IncrementalLowering
     {
-        private const int CacheVersion = 1;
+        private const int CacheVersion = 5;   // キャッシュの形を変えたら上げる（2：警告・注意、3：覚えた型番号など、5：ジェネリックの型）
         internal const string CachePath = "Library/UdonSharpPlusCache/lowering-cache.json";
         private const string LaunchKey = "UdonSharpPlus.IncrementalLowering.Compiled";
 
         /// <summary>書き換え 1 回分の、変更分だけの書き換えの様子（ログ・テスト用）</summary>
         internal static string LastSummary;
+        internal static string RoundLog = "";
 
         /// <summary>書き換えの様子（全部か、変更分だけか）をコンソールに出す（確認用。メニューの Verbose で切り替える）</summary>
 internal static volatile bool LogEnabled;
@@ -65,6 +66,14 @@ internal static volatile bool LogEnabled;
         }
 
         [Serializable]
+        private sealed class WarningData
+        {
+            public int line;
+            public int character;
+            public string text;
+        }
+
+        [Serializable]
         private sealed class Record
         {
             public string path;
@@ -72,11 +81,15 @@ internal static volatile bool LogEnabled;
             public string surface;    // 元のソースの、メンバーの宣言だけ（本文・初期値を除く）のハッシュ
             public string output;     // 書き換えたあとのソース
             public string[] declared; // 宣言した型の名前
+            public string[] generics; // そのうち、ジェネリックの型（写しは、使う側が書いた型引数ごとに作る）
             public string[] used;     // 使っている名前
             public string[] bases;    // 基底の型の名前
             public bool behavioursOnly;
+            public bool declaresInterface;   // インタフェースを宣言している
             public bool relowered;    // 最後の全部の書き換えのあと、変更分だけで書き換え直した（U# のエラーは、本当のエラー）
             public List<EntryData> entries = new List<EntryData>();
+            public List<WarningData> warnings = new List<WarningData>();       // 書き換えの警告（前回の結果を使うときも、出し直す）
+            public List<Notices.Candidate> notices = new List<Notices.Candidate>();   // コンパイル時の注意の候補（同上）
         }
 
         [Serializable]
@@ -86,6 +99,7 @@ internal static volatile bool LogEnabled;
             public string signature;
             public string signatureRaw;   // 署名の元（版が合わなかったとき、どこが違うかを出すため）
             public List<Record> files = new List<Record>();
+            public Pins pins = new Pins();   // 全部のときに決めた、全体で決めるもの（変更分だけのときは、これを使う）
         }
 
         // ---- 使うか ----------------------------------------------------------------------
@@ -129,6 +143,85 @@ internal static volatile bool LogEnabled;
             {
                 Debug.LogWarning("[UdonSharpPlus] " + e.Message);
             }
+        }
+
+        // ---- 全体で決めるもの（全部のときに覚え、変更分だけのときに使う） ----------------------------
+
+        [Serializable]
+        internal sealed class Pins
+        {
+            public List<string> classTags = new List<string>();     // 普通のクラスの型タグ（ClassLowering.TagOf）
+            public List<int> classNumbers = new List<int>();        // その型番号（インスタンスの [1]。#65）
+            public List<string> methodKeys = new List<string>();    // インタフェースのメソッド（MethodKey）
+            public List<string> helperKeys = new List<string>();    // その呼び出しの補助メソッドの名前（__if_…__call の …）
+            public List<string> usedClasses = new List<string>();   // UdonSharpBehaviour から使われる普通のクラスの型タグ
+            public List<string> implementationKeys = new List<string>();   // インタフェースを実装するメソッド（InterfaceNaming.ImplementationKeys。U# がプログラムを作るときに使う）
+
+            public bool TryNumber(string tag, out int number)
+            {
+                int i = classTags.IndexOf(tag);
+                number = i >= 0 ? classNumbers[i] : 0;
+                return i >= 0;
+            }
+
+            public string HelperKey(string methodKey)
+            {
+                int i = methodKeys.IndexOf(methodKey);
+                return i >= 0 ? helperKeys[i] : null;
+            }
+        }
+
+        /// <summary>
+        /// U# がプログラムを作るときに使う、インタフェースを実装するメソッドの一覧を、全部のときの一覧と、今回書き換えたファイルの分を合わせたものにする。
+        /// 書き換えたファイルの分しかないと、前回の結果を使ったファイルの実装メソッドが、インタフェースから呼べなくなる
+        /// </summary>
+        private static void RestoreImplementationKeys(Pins pins)
+        {
+            var keys = new HashSet<string>(InterfaceNaming.ImplementationKeys);
+            if (pins?.implementationKeys != null)
+                keys.UnionWith(pins.implementationKeys);
+            InterfaceNaming.ImplementationKeys = keys;
+        }
+
+        /// <summary>変更分だけの書き換えの間、書き換えの段が使う、覚えた値（null なら、全体から決める）</summary>
+        internal static Pins ActivePins;
+
+        /// <summary>覚えた値にないものが出た理由（出たら、全部を書き換える）</summary>
+        internal static string PinMiss;
+
+        /// <summary>全部の書き換えで決めた値（Store がキャッシュに入れる）</summary>
+        internal static Pins CollectedPins;
+
+        /// <summary>インタフェースのメソッドの見分け（覚えた補助メソッドの名前を引く）</summary>
+        internal static string MethodKey(IMethodSymbol method) => method.ToDisplayString() + "->" + method.ReturnType.ToDisplayString();
+
+        internal static void Miss(string what)
+        {
+            if (PinMiss == null)
+                PinMiss = what;
+        }
+
+        /// <summary>
+        /// 全体で決めるものの前提が変わる編集か（その理由。なければ null）：ファイル・クラスの追加・削除・名前の変更、
+        /// クラスの実装するインタフェース（基底）の変更、インタフェースの宣言の変更
+        /// </summary>
+        private static string Reshaped(List<Record> current, List<int> changed, List<Record> removed, Dictionary<string, Record> oldByPath)
+        {
+            if (removed.Count > 0)
+                return "file removed: " + removed[0].path;
+            foreach (int i in changed)
+            {
+                Record now = current[i];
+                if (!oldByPath.TryGetValue(now.path, out Record old))
+                    return "file added: " + now.path;
+                if (!old.declared.SequenceEqual(now.declared))
+                    return "types added or removed: " + now.path;
+                if (!old.bases.SequenceEqual(now.bases))
+                    return "base types changed: " + now.path;
+                if ((old.declaresInterface || now.declaresInterface) && old.surface != now.surface)
+                    return "interface changed: " + now.path;
+            }
+            return null;
         }
 
         // ---- U# のコンパイルのエラーで、全部をやり直す -------------------------------------------
@@ -220,7 +313,7 @@ internal static volatile bool LogEnabled;
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 _rewritten = null;
-                bool done = TryProcessCore(bindings, fields, original, runSubset);
+                bool done = TryProcessCore(bindings, fields, original, runSubset, context);
                 // このあとの U# のコンパイルで、書き換えなかったファイルにエラーが出たら、全部でやり直す（OnLog）
                 // テスト（設定を差し替えているとき）では見張らない（ほかのテストのエラーで、本物のコンパイルを始めないように）
                 if (done && EnabledOverride == null)
@@ -243,7 +336,7 @@ internal static volatile bool LogEnabled;
             public System.Reflection.FieldInfo SourceText;
         }
 
-        private static bool TryProcessCore(Array bindings, FieldInfoPair fields, List<SyntaxTree> original, Action<Array> runSubset)
+        private static bool TryProcessCore(Array bindings, FieldInfoPair fields, List<SyntaxTree> original, Action<Array> runSubset, object context)
         {
             if (!LaunchDone)
             {
@@ -273,11 +366,25 @@ internal static volatile bool LogEnabled;
             var removed = cache.files.Where(r => !currentByPath.ContainsKey(r.path)).ToList();
 
             Indexes index = Indexes.Build(current);
+            // 全体で決めるもの（型番号・補助メソッドの名前・振り分けの組）の前提が変わる編集は、全部を書き換える
+            string reshaped = Reshaped(current, changed, removed, oldByPath);
+            if (reshaped != null)
+            {
+                LastSummary = "full (" + reshaped + ")";
+                return false;
+            }
+
             HashSet<int> dirty = DirtySet(current, changed, removed, oldByPath, index);
 
             if (dirty.Count == 0)
             {
-                // 何も変わっていない。全部、キャッシュのまま
+                // 書き換え直すファイルがない。全部、キャッシュのまま（ファイルを消しただけのときは、生成したクラスの定義も消えていないか見る）
+                string missing = removed.Count > 0 ? CheckGeneratedClasses(current.Select(r => oldByPath[r.path].output)) : null;
+                if (missing != null)
+                {
+                    LastSummary = "full (" + missing + ")";
+                    return false;
+                }
                 ApplyCached(bindings, fields, original, current, oldByPath, dirty);
                 SourceMap.Clear();
                 SourceMap.SetFileKeys(Enumerable.Range(0, n).Select(i => KeyOf(bindings, i)).ToList());
@@ -288,59 +395,121 @@ internal static volatile bool LogEnabled;
                 for (int i = 0; i < n; i++)
                     RestoreEntries(current[i], keys);
                 if (removed.Count > 0)
-                    Write(new Cache { version = CacheVersion, signature = signature, signatureRaw = signatureText, files = current });
+                    Write(new Cache { version = CacheVersion, signature = signature, signatureRaw = signatureText, files = current, pins = cache.pins });
                 LastSummary = "incremental (nothing to rewrite)";
                 _rewritten = Relowered(bindings, current);
+                RestoreImplementationKeys(cache.pins);
+                EmitDiagnostics(bindings, fields, current, context);
                 return true;
             }
 
-            HashSet<int> closure = Closure(dirty, current, index);
-            if (closure.Count * 10 > n * 6)
+            // 一部のファイルだけを書き換える。bindings の tree・sourceText は、そのファイルのものを書き換える。
+            // 書き換えた結果、生成したクラス（匿名型・タプルなど）の定義が変わったら、そのコピーを持つファイルも足して、やり直す
+            Dictionary<string, List<int>> copies = CopiesByClass(current, oldByPath);
+            // 生成したクラス（匿名型・タプル・デリゲート）の中身と置き場所は、それを使う全ファイルで決まるので、
+            // 書き換え直すファイルが使う生成クラスを、前回の結果で使っているファイルも、まとめて書き換え直す
+            GeneratedFamilies families = GeneratedFamilies.Build(current, oldByPath);
+            // 足したファイルが使うほかの生成クラスも同じなので、増えなくなるまで繰り返す（書き換えてから足すと、その回が無駄になる）
+            for (var added = dirty.ToList(); added.Count > 0;)
             {
-                LastSummary = $"full (closure {closure.Count}/{n} is too large)";
-                return false;
+                added = families.HoldersOf(added.SelectMany(i => families.NamesIn(oldByPath.TryGetValue(current[i].path, out Record o) ? o.output : null)).ToList(), dirty).ToList();
+                dirty.UnionWith(added);
             }
-
-            // 一部のファイルだけを書き換える。bindings の tree・sourceText は、そのファイルのものを書き換える
-            int[] order = closure.OrderBy(i => i).ToArray();
-            Array sub = Array.CreateInstance(bindings.GetType().GetElementType(), order.Length);
+            int[] order = null;
             var saved = new List<(object Binding, object Tree, object Text)>();
-            for (int k = 0; k < order.Length; k++)
-            {
-                object b = bindings.GetValue(order[k]);
-                sub.SetValue(b, k);
-                saved.Add((b, fields.Tree.GetValue(b), fields.SourceText?.GetValue(b)));
-            }
-
-            SubsetMode = true;
-            SubsetHadErrors = false;
-            try
-            {
-                runSubset(sub);
-            }
-            finally
-            {
-                SubsetMode = false;
-            }
-            if (SubsetHadErrors)
+            void Restore()
             {
                 foreach (var s in saved)
                 {
                     fields.Tree.SetValue(s.Binding, s.Tree);
                     fields.SourceText?.SetValue(s.Binding, s.Text);
                 }
-                LastSummary = "full (errors in the subset)";
+                saved.Clear();
+            }
+            RoundLog = "";
+            for (int round = 0; ; round++)
+            {
+                HashSet<int> closure = Closure(dirty, current, index, cache.pins);
+                if (closure.Count * 10 > n * 6)
+                {
+                    LastSummary = $"full (closure {closure.Count}/{n} is too large{(round > 0 ? $", round {round + 1}" : "")})";
+                    return false;
+                }
+                order = closure.OrderBy(i => i).ToArray();
+                Array sub = Array.CreateInstance(bindings.GetType().GetElementType(), order.Length);
+                for (int k = 0; k < order.Length; k++)
+                {
+                    object b = bindings.GetValue(order[k]);
+                    sub.SetValue(b, k);
+                    saved.Add((b, fields.Tree.GetValue(b), fields.SourceText?.GetValue(b)));
+                }
+
+                SubsetMode = true;
+                SubsetHadErrors = false;
+                try
+                {
+                    _runWarnings = null;
+                    _runNotices = null;
+                    ActivePins = cache.pins ?? new Pins();
+                    PinMiss = null;
+                    runSubset(sub);
+                }
+                finally
+                {
+                    SubsetMode = false;
+                    ActivePins = null;
+                }
+                if (SubsetHadErrors)
+                {
+                    Restore();
+                    LastSummary = "full (errors in the subset)";
+                    return false;
+                }
+                if (PinMiss != null)
+                {
+                    Restore();
+                    LastSummary = "full (" + PinMiss + ")";
+                    return false;
+                }
+
+                var outputs = dirty.ToDictionary(i => i, i => ((SyntaxTree)fields.Tree.GetValue(bindings.GetValue(i))).GetText().ToString());
+                HashSet<int> stale = StaleCopyHolders(dirty, outputs, current, oldByPath, copies);
+                int staleCopies = stale.Count;
+                // 書き換え直したファイルが、新しく使い始めた生成クラスを、前回の結果で使っているファイル
+                stale.UnionWith(families.HoldersOf(dirty.SelectMany(i => families.NamesIn(outputs[i])).ToList(), dirty));
+                RoundLog += $" r{round + 1}:closure={closure.Count},copies={staleCopies},families={stale.Count - staleCopies}"
+                            + (stale.Count > 0 ? "(" + string.Join(",", stale.Take(3).Select(i => Path.GetFileName(current[i].path))) + ")" : "");
+                if (stale.Count == 0)
+                {
+                    // 書き換えを変えたファイル（dirty）の出力を、記録する。それ以外は、キャッシュのとおり
+                    foreach (int i in dirty)
+                    {
+                        current[i].output = outputs[i];
+                        current[i].entries = EntriesOf(current[i].output);
+                        current[i].relowered = true;
+                        current[i].warnings = RunWarnings(KeyOf(bindings, i));
+                        current[i].notices = RunNotices(KeyOf(bindings, i));
+                    }
+                    break;
+                }
+                Restore();
+                if (round >= 2)
+                {
+                    LastSummary = "full (generated classes keep changing)";
+                    return false;
+                }
+                dirty.UnionWith(stale);
+            }
+
+            // 合わせた結果で、生成したクラスの定義が重なっていたり、なくなっていたりしたら（最初に使ったファイルが変わった、など）、全部を書き換える
+            string broken = CheckGeneratedClasses(Enumerable.Range(0, n).Select(i => dirty.Contains(i) ? current[i].output : oldByPath[current[i].path].output));
+            if (broken != null)
+            {
+                Restore();
+                LastSummary = "full (" + broken + ")";
                 return false;
             }
 
-            // 書き換えを変えたファイル（dirty）の出力を、記録する。それ以外は、キャッシュのとおり
-            foreach (int i in dirty)
-            {
-                object b = bindings.GetValue(i);
-                current[i].output = ((SyntaxTree)fields.Tree.GetValue(b)).GetText().ToString();
-                current[i].entries = EntriesOf(current[i].output);
-                current[i].relowered = true;
-            }
             ApplyCached(bindings, fields, original, current, oldByPath, dirty);
 
             // 印の表：書き換えなかったファイルの分を戻し、binding の番号を全体のものにする
@@ -356,10 +525,45 @@ internal static volatile bool LogEnabled;
                 if (!dirty.Contains(i))
                     RestoreEntries(current[i], keyIndex);
 
-            Write(new Cache { version = CacheVersion, signature = signature, signatureRaw = signatureText, files = current });
+            Write(new Cache { version = CacheVersion, signature = signature, signatureRaw = signatureText, files = current, pins = cache.pins });
             LastSummary = $"incremental (changed {changed.Count}, rewritten {dirty.Count}, run {order.Length}/{n})";
             _rewritten = Relowered(bindings, current);
+            RestoreImplementationKeys(cache.pins);
+            EmitDiagnostics(bindings, fields, current, context);
             return true;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex GeneratedDeclaration =
+            new System.Text.RegularExpressions.Regex(@"\b(?:class|struct|interface|enum|delegate\s+\w+)\s+(__\w+)\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private static readonly System.Text.RegularExpressions.Regex GeneratedShape =
+            new System.Text.RegularExpressions.Regex(@"\b(__Anon_\d+|__Tuple_\d+)\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// 生成した型（名前が __ で始まるもの）の定義が 2 つ以上あるか、匿名型・タプルのクラスを使っているのに定義がなければ、その理由（なければ null）。
+        /// 匿名型・タプルのクラスは、最初に使ったファイルに置くので、変更分だけの書き換えで、置き場所がずれることがある
+        /// </summary>
+        internal static string CheckGeneratedClasses(IEnumerable<string> outputs)
+        {
+            var declared = new Dictionary<string, int>(StringComparer.Ordinal);
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string text in outputs)
+            {
+                if (text == null || text.IndexOf("__", StringComparison.Ordinal) < 0)
+                    continue;
+                foreach (System.Text.RegularExpressions.Match m in GeneratedDeclaration.Matches(text))
+                {
+                    declared.TryGetValue(m.Groups[1].Value, out int count);
+                    declared[m.Groups[1].Value] = count + 1;
+                }
+                foreach (System.Text.RegularExpressions.Match m in GeneratedShape.Matches(text))
+                    used.Add(m.Groups[1].Value);
+            }
+            string twice = declared.Where(p => p.Value > 1).Select(p => p.Key).FirstOrDefault();
+            if (twice != null)
+                return "generated class declared twice: " + twice;
+            string missing = used.FirstOrDefault(u => !declared.ContainsKey(u));
+            return missing != null ? "generated class missing: " + missing : null;
         }
 
         /// <summary>最後の全部の書き換えのあと、変更分だけで書き換え直したファイル（パス）</summary>
@@ -378,6 +582,8 @@ internal static volatile bool LogEnabled;
                 current[i].output = old.output;
                 current[i].entries = old.entries;
                 current[i].relowered = old.relowered;
+                current[i].warnings = old.warnings ?? new List<WarningData>();
+                current[i].notices = old.notices ?? new List<Notices.Candidate>();
                 object b = bindings.GetValue(i);
                 string text = old.output;
                 // 前の書き換えで変わらなかったファイルは、元の tree のまま
@@ -465,14 +671,197 @@ internal static volatile bool LogEnabled;
             }
             foreach (Record r in removed)
                 AddNames(r.declared, users: true);
+
+            // 書き換え直すファイルから、さらに先へたどる：
+            // - 派生クラス（基底と派生の、同じ名前の生成メソッドの名前を変えるため。#111）
+            // - UdonSharpBehaviour 以外の型（普通のクラス・ジェネリッククラスなど）のファイルなら、それを使うファイルと、
+            //   前回の書き換えの結果に、そのクラスのコピー（__cls_…_クラス名__…）を持つファイル
+            //   （中身が使う側にコピーされる。デリゲートやインタフェースを通して、名前を書いていないファイルにも入る）
+            Dictionary<string, List<int>> copies = CopiesByClass(current, oldByPath);
+            var queue = new Queue<int>(dirty);
+            while (queue.Count > 0)
+            {
+                Record r = current[queue.Dequeue()];
+                foreach (string name in r.declared)
+                {
+                    foreach (int k in index.Basers(name))
+                        if (dirty.Add(k))
+                            queue.Enqueue(k);
+                    if (r.behavioursOnly)
+                        continue;
+                    foreach (int k in index.Users(name))
+                        if (dirty.Add(k))
+                            queue.Enqueue(k);
+                    if (copies.TryGetValue(name, out List<int> holders))
+                        foreach (int k in holders)
+                            if (dirty.Add(k))
+                                queue.Enqueue(k);
+                }
+            }
             return dirty;
+        }
+
+        /// <summary>
+        /// 生成したクラスのうち、それを使う全ファイルで中身・置き場所が決まるもの（匿名型 __Anon_・タプル __Tuple_・デリゲート __dlg_）と、
+        /// それを前回の結果で使っているファイル
+        /// </summary>
+        private sealed class GeneratedFamilies
+        {
+            private static readonly string[] Prefixes = { "__Anon_", "__Tuple_", "__dlg_" };
+            private static readonly System.Text.RegularExpressions.Regex Token =
+                new System.Text.RegularExpressions.Regex(@"__\w+", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+            private readonly HashSet<string> _names = new HashSet<string>(StringComparer.Ordinal);
+            private readonly Dictionary<string, List<int>> _holders = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+
+            public static GeneratedFamilies Build(List<Record> current, Dictionary<string, Record> oldByPath)
+            {
+                var f = new GeneratedFamilies();
+                var outputs = current.Select(r => oldByPath.TryGetValue(r.path, out Record o) ? o.output : null).ToList();
+                foreach (string text in outputs)
+                {
+                    if (string.IsNullOrEmpty(text))
+                        continue;
+                    foreach (System.Text.RegularExpressions.Match m in GeneratedDeclaration.Matches(text))
+                        if (Prefixes.Any(p => m.Groups[1].Value.StartsWith(p, StringComparison.Ordinal)))
+                            f._names.Add(m.Groups[1].Value);
+                }
+                if (f._names.Count == 0)
+                    return f;
+                for (int i = 0; i < outputs.Count; i++)
+                    foreach (string name in f.NamesIn(outputs[i]))
+                    {
+                        if (!f._holders.TryGetValue(name, out List<int> list))
+                            f._holders[name] = list = new List<int>();
+                        list.Add(i);
+                    }
+                return f;
+            }
+
+            /// <summary>テキストが使っている（定義・参照・コピーの名前の中）生成クラスの名前</summary>
+            public HashSet<string> NamesIn(string text)
+            {
+                var found = new HashSet<string>(StringComparer.Ordinal);
+                if (string.IsNullOrEmpty(text) || _names.Count == 0)
+                    return found;
+                foreach (System.Text.RegularExpressions.Match m in Token.Matches(text))
+                {
+                    string token = m.Value;
+                    Collect(token, found);
+                    if (token.StartsWith("__cls_", StringComparison.Ordinal))
+                        Collect(token.Substring("__cls_".Length), found);
+                }
+                return found;
+            }
+
+            // 名前は「__」で区切ってつなぐので、トークン全体と、「__」の前までの各部分を候補にする
+            private void Collect(string token, HashSet<string> found)
+            {
+                if (_names.Contains(token))
+                    found.Add(token);
+                for (int at = token.IndexOf("__", 2, StringComparison.Ordinal); at > 0; at = token.IndexOf("__", at + 1, StringComparison.Ordinal))
+                {
+                    string head = token.Substring(0, at);
+                    if (_names.Contains(head))
+                        found.Add(head);
+                }
+            }
+
+            /// <summary>names を前回の結果で使っているファイルのうち、except にないもの</summary>
+            public HashSet<int> HoldersOf(IEnumerable<string> names, HashSet<int> except)
+            {
+                var result = new HashSet<int>();
+                foreach (string name in names)
+                    if (_holders.TryGetValue(name, out List<int> list))
+                        foreach (int k in list)
+                            if (!except.Contains(k))
+                                result.Add(k);
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// 書き換え直したファイル（dirty）の中の、生成したクラス（名前が __ で始まるもの）の定義が、前回と変わったものについて、
+        /// そのコピー（__cls_クラス名__…）を、前回の結果に持つファイル（dirty 以外）。生成したクラスの中身は、ほかのファイルでの使われ方
+        /// （値で比べる補助メソッドなど）で変わり、コピーは使う側の Behaviour の中に入るため
+        /// </summary>
+        private static HashSet<int> StaleCopyHolders(HashSet<int> dirty, Dictionary<int, string> outputs, List<Record> current,
+            Dictionary<string, Record> oldByPath, Dictionary<string, List<int>> copies)
+        {
+            var before = new Dictionary<string, string>(StringComparer.Ordinal);
+            var after = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (int i in dirty)
+            {
+                if (oldByPath.TryGetValue(current[i].path, out Record old))
+                    GeneratedDefinitions(old.output, before);
+                GeneratedDefinitions(outputs[i], after);
+            }
+            var stale = new HashSet<int>();
+            foreach (string name in before.Keys.Union(after.Keys))
+            {
+                if (before.TryGetValue(name, out string x) && after.TryGetValue(name, out string y) && x == y)
+                    continue;
+                if (copies.TryGetValue(name, out List<int> holders))
+                    foreach (int k in holders)
+                        if (!dirty.Contains(k))
+                            stale.Add(k);
+            }
+            return stale;
+        }
+
+        /// <summary>テキストの中の、生成したクラスの定義（宣言から、次の生成したクラスの宣言か、行の終わりまで。生成したクラスは 1 行に並べて置く）</summary>
+        private static void GeneratedDefinitions(string text, Dictionary<string, string> into)
+        {
+            if (string.IsNullOrEmpty(text) || text.IndexOf("class __", StringComparison.Ordinal) < 0)
+                return;
+            var matches = GeneratedDeclaration.Matches(text);
+            for (int m = 0; m < matches.Count; m++)
+            {
+                int start = matches[m].Index;
+                int end = m + 1 < matches.Count ? matches[m + 1].Index : text.Length;
+                int newline = text.IndexOf('\n', start);
+                if (newline >= 0 && newline < end)
+                    end = newline;
+                into[matches[m].Groups[1].Value] = text.Substring(start, end - start);
+            }
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex CopyName =
+            new System.Text.RegularExpressions.Regex(@"__cls_(\w+?)__", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// クラスの名前 → 前回の書き換えの結果に、そのクラスのコピーを持つファイル。コピーの名前は __cls_名前空間_クラス名__メソッド
+        /// （ClassLowering）なので、「_」で区切った末尾のどの部分も、クラスの名前の候補にする（名前空間やクラス名の「_」のため。多めに拾う側）
+        /// </summary>
+        private static Dictionary<string, List<int>> CopiesByClass(List<Record> current, Dictionary<string, Record> oldByPath)
+        {
+            var map = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            for (int i = 0; i < current.Count; i++)
+            {
+                if (!oldByPath.TryGetValue(current[i].path, out Record old) || old.output == null || old.output.IndexOf("__cls_", StringComparison.Ordinal) < 0)
+                    continue;
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                foreach (System.Text.RegularExpressions.Match m in CopyName.Matches(old.output))
+                {
+                    string[] parts = m.Groups[1].Value.Split('_');
+                    for (int j = 0; j < parts.Length; j++)
+                        names.Add(string.Join("_", parts, j, parts.Length - j));
+                }
+                foreach (string name in names)
+                {
+                    if (!map.TryGetValue(name, out List<int> list))
+                        map[name] = list = new List<int>();
+                    list.Add(i);
+                }
+            }
+            return map;
         }
 
         /// <summary>
         /// 書き換えに必要なファイル：dirty が使う型を宣言するファイル・部分クラス・基底に使う派生（前向き）と、
         /// それらの型を使うファイル（後ろ向き。使われ方で出力が変わるものがあるため）と、そのファイルの前向き
         /// </summary>
-        private static HashSet<int> Closure(HashSet<int> dirty, List<Record> files, Indexes index)
+        private static HashSet<int> Closure(HashSet<int> dirty, List<Record> files, Indexes index, Pins pins = null)
         {
             HashSet<int> Forward(IEnumerable<int> seeds)
             {
@@ -507,7 +896,78 @@ internal static volatile bool LogEnabled;
                     foreach (int k in index.Users(d))
                         users.Add(k);
             set1.UnionWith(users);
-            return Forward(set1);
+            HashSet<int> set2 = Forward(set1);
+
+            // 呼び出しの補助メソッドは、同じシグネチャの、別のインタフェースのメソッドとも共有し、その実装クラスにも振り分ける。
+            // 入れたインタフェースと補助メソッドを共有するインタフェースのファイルも入れる（実装クラスは、前向きでたどる）
+            // ジェネリックの型の写しは、使う側が書いた型引数ごとに作るので、入れたファイルが宣言するジェネリックの型を使うファイルも入れる
+            Dictionary<string, HashSet<string>> partners = SharedHelperPartners(pins);
+            while (true)
+            {
+                var more = new List<int>();
+                foreach (int i in set2)
+                {
+                    foreach (string d in files[i].declared)
+                        if (partners.TryGetValue(d, out HashSet<string> others))
+                            foreach (string other in others)
+                                foreach (int k in index.Declarers(other))
+                                    if (!set2.Contains(k))
+                                        more.Add(k);
+                    foreach (string g in files[i].generics ?? Array.Empty<string>())
+                        foreach (int k in index.Users(g))
+                            if (!set2.Contains(k))
+                                more.Add(k);
+                }
+                if (more.Count == 0)
+                    return set2;
+                set2 = Forward(set2.Concat(more));
+            }
+        }
+
+        /// <summary>インタフェースの名前 → 補助メソッドを共有する、ほかのインタフェースの名前（覚えた補助メソッドの名前から）</summary>
+        private static Dictionary<string, HashSet<string>> SharedHelperPartners(Pins pins)
+        {
+            var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            if (pins == null)
+                return result;
+            var byHelper = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            for (int i = 0; i < pins.methodKeys.Count && i < pins.helperKeys.Count; i++)
+            {
+                string owner = InterfaceNameOf(pins.methodKeys[i]);
+                if (owner == null)
+                    continue;
+                if (!byHelper.TryGetValue(pins.helperKeys[i], out HashSet<string> set))
+                    byHelper[pins.helperKeys[i]] = set = new HashSet<string>(StringComparer.Ordinal);
+                set.Add(owner);
+            }
+            foreach (HashSet<string> group in byHelper.Values)
+            {
+                if (group.Count < 2)
+                    continue;
+                foreach (string a in group)
+                {
+                    if (!result.TryGetValue(a, out HashSet<string> set))
+                        result[a] = set = new HashSet<string>(StringComparer.Ordinal);
+                    set.UnionWith(group.Where(b => b != a));
+                }
+            }
+            return result;
+        }
+
+        /// <summary>MethodKey（「名前空間.IFoo.Bar(int)->int」）から、インタフェースの名前（IFoo）。ジェネリックの型引数は除く</summary>
+        private static string InterfaceNameOf(string methodKey)
+        {
+            int paren = methodKey.IndexOf('(');
+            string head = paren >= 0 ? methodKey.Substring(0, paren) : methodKey;
+            int lastDot = head.LastIndexOf('.');
+            if (lastDot <= 0)
+                return null;
+            string type = head.Substring(0, lastDot);
+            int lt = type.IndexOf('<');
+            if (lt >= 0)
+                type = type.Substring(0, lt);
+            int dot = type.LastIndexOf('.');
+            return dot >= 0 ? type.Substring(dot + 1) : type;
         }
 
         // ---- ファイルの下調べ -----------------------------------------------------------------
@@ -525,7 +985,7 @@ internal static volatile bool LogEnabled;
                 // 内容が同じなら、前回の下調べを使い回す（書き換えたあとの出力は、あとで入れる）
                 if (oldByPath != null && oldByPath.TryGetValue(path, out Record old) && old.hash == hash)
                 {
-                    result.Add(new Record { path = path, hash = hash, surface = old.surface, declared = old.declared, used = old.used, bases = old.bases, behavioursOnly = old.behavioursOnly });
+                    result.Add(new Record { path = path, hash = hash, surface = old.surface, declared = old.declared, generics = old.generics, used = old.used, bases = old.bases, behavioursOnly = old.behavioursOnly, declaresInterface = old.declaresInterface });
                     continue;
                 }
                 result.Add(Describe(path, hash, original[i]));
@@ -566,6 +1026,9 @@ internal static volatile bool LogEnabled;
                 declared = declared.OrderBy(s => s, StringComparer.Ordinal).ToArray(),
                 used = used.OrderBy(s => s, StringComparer.Ordinal).ToArray(),
                 bases = bases.OrderBy(s => s, StringComparer.Ordinal).ToArray(),
+                declaresInterface = tree.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>().Any(),
+                generics = tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>().Where(t => t.TypeParameterList != null)
+                    .Select(t => t.Identifier.ValueText).Distinct().OrderBy(s => s, StringComparer.Ordinal).ToArray(),
             };
         }
 
@@ -643,15 +1106,86 @@ internal static volatile bool LogEnabled;
                 {
                     files[i].output = lowered[i].GetText().ToString();
                     files[i].entries = EntriesOf(files[i].output);
+                    files[i].warnings = RunWarnings(KeyOf(bindings, i));
+                    files[i].notices = RunNotices(KeyOf(bindings, i));
                 }
                 string rawSignature = Signature(original);
-                Write(new Cache { version = CacheVersion, signature = Hash(rawSignature), signatureRaw = rawSignature, files = files });
+                Write(new Cache { version = CacheVersion, signature = Hash(rawSignature), signatureRaw = rawSignature, files = files, pins = CollectedPins ?? new Pins() });
                 MarkLaunchDone();
             }
             catch (Exception e)
             {
                 Debug.LogWarning("[UdonSharpPlus] " + Loc.T("書き換えのキャッシュを作れませんでした：", "Could not write the lowering cache: ") + e.Message);
             }
+        }
+
+        // ---- 警告・注意 ------------------------------------------------------------------------
+
+        // 直前の書き換え（全部か、一部のファイルだけ）で出した（出すはずの）警告・注意。ファイルのパスごと
+        private static Dictionary<string, List<WarningData>> _runWarnings;
+        private static Dictionary<string, List<Notices.Candidate>> _runNotices;
+
+        /// <summary>書き換え（InterfaceLowering.ProcessCore）が、出した（一部のファイルだけのときは、出すはずの）警告と注意を知らせる</summary>
+        internal static void RecordDiagnostics(IReadOnlyList<string> paths, List<(int Tree, int Line, int Character, string Text)> warnings, List<Notices.Candidate> notices)
+        {
+            string PathAt(int i) => i >= 0 && i < paths.Count ? (paths[i] ?? "#" + i).Replace('\\', '/') : "";
+            var w = new Dictionary<string, List<WarningData>>(StringComparer.Ordinal);
+            foreach (var x in warnings)
+            {
+                string key = PathAt(x.Tree);
+                if (!w.TryGetValue(key, out var list))
+                    w[key] = list = new List<WarningData>();
+                list.Add(new WarningData { line = x.Line, character = x.Character, text = x.Text });
+            }
+            var n = new Dictionary<string, List<Notices.Candidate>>(StringComparer.Ordinal);
+            foreach (Notices.Candidate c in notices)
+            {
+                string key = c.FilePath ?? "";
+                if (!n.TryGetValue(key, out var list))
+                    n[key] = list = new List<Notices.Candidate>();
+                list.Add(c);
+            }
+            _runWarnings = w;
+            _runNotices = n;
+        }
+
+        private static List<WarningData> RunWarnings(string path) =>
+            _runWarnings != null && _runWarnings.TryGetValue(path, out var list) ? list : new List<WarningData>();
+
+        private static List<Notices.Candidate> RunNotices(string path) =>
+            _runNotices != null && _runNotices.TryGetValue(path, out var list) ? list : new List<Notices.Candidate>();
+
+        /// <summary>
+        /// 変更分だけで書き換えたとき、全部のときと同じ警告・注意を出す（書き換えたファイルは今回の分、前回の結果を使ったファイルはキャッシュの分）。
+        /// 出さないと、コンパイルのたびにコンソールが消える設定で、前回の結果を使ったファイルの警告・注意が見えなくなる
+        /// </summary>
+        private static void EmitDiagnostics(Array bindings, FieldInfoPair fields, List<Record> current, object context)
+        {
+            System.Reflection.MethodInfo add = context != null ? UdonSharpInternals.AddDiagnosticWithLocation : null;
+            object warning = add != null ? Enum.Parse(UdonSharpInternals.DiagnosticSeverity, "Warning") : null;
+            for (int i = 0; i < current.Count; i++)
+            {
+                if (current[i].warnings == null || current[i].warnings.Count == 0)
+                    continue;
+                var tree = (SyntaxTree)fields.Tree.GetValue(bindings.GetValue(i));
+                foreach (WarningData w in current[i].warnings)
+                {
+                    if (add != null)
+                        add.Invoke(context, new[] { warning, LocationAt(tree, w.line, w.character), w.text });
+                    else
+                        Debug.LogWarning(w.text);
+                }
+            }
+            Notices.Emit(current.Where(r => r.notices != null).SelectMany(r => r.notices));
+        }
+
+        private static Location LocationAt(SyntaxTree tree, int line, int character)
+        {
+            var lines = tree.GetText().Lines;
+            if (line < 0 || line >= lines.Count)
+                return Location.Create(tree, new Microsoft.CodeAnalysis.Text.TextSpan(0, 0));
+            var l = lines[line];
+            return Location.Create(tree, new Microsoft.CodeAnalysis.Text.TextSpan(l.Start + Math.Min(character, l.End - l.Start), 0));
         }
 
         // ---- 印の表 ---------------------------------------------------------------------------
