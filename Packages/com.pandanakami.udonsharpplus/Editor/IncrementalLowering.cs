@@ -487,6 +487,22 @@ internal static volatile bool LogEnabled;
                     if (now != was.output && DeclaredNames(now).Except(DeclaredNames(was.output)).Any())
                         stale.Add(k);
                 }
+                // ジェネリックの型の写し（SwBox__int など）の組が変わったら（型引数を使い始めた・使わなくなった）、全部を書き換える。
+                // 写しは、それを振り分けで呼ぶファイルにもあり、そのすべてを入れるのは難しい（一度なくして戻すと、戻らないファイルが残っていた）。
+                // 宣言したファイルが入るときは、その型を使うファイルもすべて入れる（Closure）ので、ここでの組は全体のものと同じ
+                foreach (int k in order)
+                {
+                    if (current[k].generics == null || current[k].generics.Length == 0 || !oldByPath.TryGetValue(current[k].path, out Record was))
+                        continue;
+                    string now = ((SyntaxTree)fields.Tree.GetValue(bindings.GetValue(k))).GetText().ToString();
+                    if (now != was.output && !new HashSet<string>(DeclaredNames(now).Where(x => x.IndexOf('.') < 0))
+                            .SetEquals(DeclaredNames(was.output).Where(x => x.IndexOf('.') < 0)))
+                    {
+                        Restore();
+                        LastSummary = "full (generic copies changed: " + current[k].path + ")";
+                        return false;
+                    }
+                }
                 if (stale.Count == 0)
                 {
                     // 書き換えを変えたファイル（dirty）の出力を、記録する。それ以外は、キャッシュのとおり

@@ -572,6 +572,45 @@ public class BoxMaker : UdonSharpBehaviour { private IBox _b; private void Start
         }
 
         /// <summary>
+        /// ジェネリックのクラスの型引数をなくし、あとで戻す（変更分だけのコンパイルを続ける）。写し（Box__string）は振り分けで呼ぶファイルにもあるので、
+        /// 戻したときに、写しのないまま前回の結果を使うファイルが残っていた。写しの組が変わったら全部を書き換える
+        /// </summary>
+        [Test]
+        public void RemovingAndRestoringATypeArgumentMatchesTheFullLowering()
+        {
+            const string maker = @"using UdonSharp;
+using UnityEngine;
+public class BoxMaker : UdonSharpBehaviour { private IBox[] _b; private void Start() { _b = new IBox[] { new Box<int>(1), new Box<string>(""s"") }; Debug.Log(_b[1].Power()); } }";
+            TestSource[] Files(string user, string m) => HitFiles(Shot("ShotC", 3)).Select(f => f.FileName == "HitUser.cs" ? new TestSource("HitUser.cs", user) : f)
+                .Concat(new[]
+                {
+                    new TestSource("IBox.cs", "public interface IBox { int Power(); }"),
+                    new TestSource("Box.cs", "public class Box<T> : IBox { private T _v; public Box(T v) { _v = v; } public int Power() { return 7; } }"),
+                    new TestSource("BoxMaker.cs", m),
+                }).ToArray();
+            string removed = maker.Replace(", new Box<string>(\"s\")", "").Replace("_b[1]", "_b[0]");
+            Lower("base", Files(HitUser, maker));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            // 型引数をなくす → 別のファイルを変える（変更分だけ）→ 型引数を戻す。毎回、全部のときと同じ
+            var steps = new[]
+            {
+                Files(HitUser, removed),
+                Files(HitUser.Replace("int sum = 0;", "int sum = 1;"), removed),
+                Files(HitUser.Replace("int sum = 0;", "int sum = 1;"), maker),
+            };
+            for (int i = 0; i < steps.Length; i++)
+            {
+                var (texts, summary) = Lower("inc" + i, steps[i]);
+                string cache = File.ReadAllText(IncrementalLowering.CachePathOverride);   // 次の回は、変更分だけの回のキャッシュを使う
+                string[] full = Full("full" + i, steps[i]);
+                File.WriteAllText(IncrementalLowering.CachePathOverride, cache);
+                Assert.That(texts, Is.EqualTo(full), $"#{i + 1} {summary}");
+                TestContext.WriteLine($"#{i + 1} {summary}");
+            }
+        }
+
+        /// <summary>
         /// U# がプログラムを作るときに使う、インタフェースを実装するメソッドの一覧（InterfaceNaming.ImplementationKeys）に、
         /// 前回の結果を使ったファイルの実装メソッドも入る（入らないと、インタフェースから呼べなくなる）
         /// </summary>
