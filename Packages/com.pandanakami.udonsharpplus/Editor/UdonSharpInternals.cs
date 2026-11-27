@@ -132,7 +132,24 @@ namespace UdonSharpPlus
             return _missing.Count == 0;
         }
 
-        private static Type T(string name) => Need(AccessTools.TypeByName(name), name);
+        private static Type T(string name) => Need(TypeByName(name), name);
+
+        /// <summary>
+        /// 完全名で型を引く。AccessTools.TypeByName は見つからないと全部のアセンブリの型を数え上げるので遅い
+        /// （ドメインの再読み込みのたびに 17 回で約 2 秒。#245）。アセンブリごとに名前で引けば、すぐ見つかる
+        /// </summary>
+        private static Type TypeByName(string name)
+        {
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (assembly.IsDynamic)
+                    continue;
+                Type type = assembly.GetType(name, false);
+                if (type != null)
+                    return type;
+            }
+            return null;
+        }
 
         private static MethodInfo M(Type type, string name, params Type[] parameters)
         {
