@@ -405,15 +405,12 @@ internal static volatile bool LogEnabled;
             // 一部のファイルだけを書き換える。bindings の tree・sourceText は、そのファイルのものを書き換える。
             // 書き換えた結果、生成したクラス（匿名型・タプルなど）の定義が変わったら、そのコピーを持つファイルも足して、やり直す
             Dictionary<string, List<int>> copies = CopiesByClass(current, oldByPath);
-            // 生成したクラス（匿名型・タプル・デリゲート）の中身と置き場所は、それを使う全ファイルで決まるので、
-            // 書き換え直すファイルが使う生成クラスを、前回の結果で使っているファイルも、まとめて書き換え直す
+            // 生成したクラス（匿名型・タプル・デリゲート）の中身と置き場所は、それを使う全ファイルで決まる。
+            // 書き換え直すファイルが使う生成クラスは、定義を置いているファイル（前回）を材料に入れて置き場所を揃え、
+            // 書き換えた結果で定義（中身・置き場所）が前回と変わったときだけ、それを使うファイルを足して、やり直す（#241）
             GeneratedFamilies families = GeneratedFamilies.Build(current, oldByPath);
-            // 足したファイルが使うほかの生成クラスも同じなので、増えなくなるまで繰り返す（書き換えてから足すと、その回が無駄になる）
-            for (var added = dirty.ToList(); added.Count > 0;)
-            {
-                added = families.HoldersOf(added.SelectMany(i => families.NamesIn(oldByPath.TryGetValue(current[i].path, out Record o) ? o.output : null)).ToList(), dirty).ToList();
-                dirty.UnionWith(added);
-            }
+            string OldOutput(int i) => oldByPath.TryGetValue(current[i].path, out Record o) ? o.output : null;
+            var changedGenerated = new HashSet<string>(StringComparer.Ordinal);
             int[] order = null;
             var saved = new List<(object Binding, object Tree, object Text)>();
             void Restore()
@@ -427,7 +424,12 @@ internal static volatile bool LogEnabled;
             }
             for (int round = 0; ; round++)
             {
-                HashSet<int> closure = Closure(dirty, current, index, cache.pins);
+                var seeds = new HashSet<int>(dirty);
+                foreach (int i in dirty)
+                    foreach (string g in families.NamesIn(OldOutput(i)))
+                        if (families.HomeOf(g) >= 0)
+                            seeds.Add(families.HomeOf(g));
+                HashSet<int> closure = Closure(seeds, current, index, cache.pins);
                 if (closure.Count * 10 > n * 6)
                 {
                     LastSummary = $"full (closure {closure.Count}/{n} is too large{(round > 0 ? $", round {round + 1}" : "")})";
@@ -472,8 +474,20 @@ internal static volatile bool LogEnabled;
 
                 var outputs = dirty.ToDictionary(i => i, i => ((SyntaxTree)fields.Tree.GetValue(bindings.GetValue(i))).GetText().ToString());
                 HashSet<int> stale = StaleCopyHolders(dirty, outputs, current, oldByPath, copies);
-                // 書き換え直したファイルが、新しく使い始めた生成クラスを、前回の結果で使っているファイル
-                stale.UnionWith(families.HoldersOf(dirty.SelectMany(i => families.NamesIn(outputs[i])).ToList(), dirty));
+                // 書き換え直したファイルが使う（使っていた）生成クラスのうち、定義（中身・置き場所）が前回と変わったものを、使うファイル
+                var touched = new HashSet<string>(dirty.SelectMany(i => families.NamesIn(OldOutput(i)).Concat(families.NamesIn(outputs[i]))), StringComparer.Ordinal);
+                var subsetTexts = order.Select(k => (k, ((SyntaxTree)fields.Tree.GetValue(bindings.GetValue(k))).GetText().ToString())).ToList();
+                changedGenerated = families.ChangedDefinitions(touched, subsetTexts);
+                var inOrder = new HashSet<int>(order);
+                foreach (string g in changedGenerated)
+                {
+                    // 前回の置き場所のファイルが材料に入っていなかった（新しく使い始めた生成クラス）ときは、まずそのファイルだけを足す
+                    int home = families.HomeOf(g);
+                    if (home >= 0 && !inOrder.Contains(home))
+                        stale.Add(home);
+                    else
+                        stale.UnionWith(families.HoldersOf(new[] { g }, dirty));
+                }
                 // 材料として書き換えに入れただけのファイル（dirty でない）の出力が、前回の結果と変わったら、そのファイルも書き換え直す。
                 // 前回の結果を使うと、古いままになる（呼ぶ側が新しい型引数を使い始めたジェネリックメソッドの写し Max__float など）
                 // 見るのは、前回の結果にない宣言が増えたかだけ。材料のファイルは、周りのファイルが揃っていないので、
@@ -518,7 +532,7 @@ internal static volatile bool LogEnabled;
                             HashSet<string> local = LocalMembers(outputs[i]);
                             local.UnionWith(LocalMembers(was.output));
                             bool Local(string name) => IsLocalFootprint(name, local, families) || IsKnownGenericCopy(name, oldByPath.Values)
-                                || families.AllHoldersIn(name, dirty);
+                                || families.AllHoldersIn(name, dirty) || families.Unchanged(name, changedGenerated);
                             now.RemoveWhere(Local);
                             before.RemoveWhere(Local);
                         }
@@ -873,18 +887,27 @@ internal static volatile bool LogEnabled;
 
             private readonly HashSet<string> _names = new HashSet<string>(StringComparer.Ordinal);
             private readonly Dictionary<string, List<int>> _holders = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            /// <summary>前回の結果で、定義を置いているファイルの番号</summary>
+            private readonly Dictionary<string, int> _home = new Dictionary<string, int>(StringComparer.Ordinal);
+            private List<string> _outputs;
 
             public static GeneratedFamilies Build(List<Record> current, Dictionary<string, Record> oldByPath)
             {
                 var f = new GeneratedFamilies();
                 var outputs = current.Select(r => oldByPath.TryGetValue(r.path, out Record o) ? o.output : null).ToList();
-                foreach (string text in outputs)
+                f._outputs = outputs;
+                for (int i = 0; i < outputs.Count; i++)
                 {
+                    string text = outputs[i];
                     if (string.IsNullOrEmpty(text))
                         continue;
                     foreach (System.Text.RegularExpressions.Match m in GeneratedDeclaration.Matches(text))
                         if (Prefixes.Any(p => m.Groups[1].Value.StartsWith(p, StringComparison.Ordinal)))
+                        {
                             f._names.Add(m.Groups[1].Value);
+                            if (!f._home.ContainsKey(m.Groups[1].Value))
+                                f._home[m.Groups[1].Value] = i;
+                        }
                 }
                 if (f._names.Count == 0)
                     return f;
@@ -949,6 +972,47 @@ internal static volatile bool LogEnabled;
                 HashSet<string> names = NamesIn(name);
                 return names.Count > 0 && HoldersOf(names, rewritten).Count == 0;
             }
+
+            /// <summary>前回の結果で、name の定義を置いているファイルの番号（なければ -1）</summary>
+            public int HomeOf(string name) => _home.TryGetValue(name, out int i) ? i : -1;
+
+            /// <summary>名前が前回の結果にある生成クラスを指していて、そのどれも定義（中身・置き場所）が変わっていないか（#241）</summary>
+            public bool Unchanged(string name, HashSet<string> changed)
+            {
+                HashSet<string> names = NamesIn(name);
+                return names.Count > 0 && !names.Overlaps(changed);
+            }
+
+            /// <summary>
+            /// names のうち、書き換えた結果（subset：番号の順の、ファイルの番号と出力）での定義（中身・置き場所）が、前回と違うもの（#241）。
+            /// 置き場所は、それを使うファイルのうち番号のいちばん小さいファイル（U# に渡す順の最初）。前回の置き場所のファイルを材料に入れておけば、
+            /// 使うファイルを全部入れなくても、置き場所は全部のときと同じになる（入っていないときは、違うとみなす）
+            /// </summary>
+            public HashSet<string> ChangedDefinitions(IEnumerable<string> names, List<(int Index, string Text)> subset)
+            {
+                var changed = new HashSet<string>(StringComparer.Ordinal);
+                var parsed = new Dictionary<int, SyntaxNode>();
+                SyntaxNode Root(int i, string text)
+                {
+                    if (!parsed.TryGetValue(i, out SyntaxNode root))
+                        parsed[i] = root = CSharpSyntaxTree.ParseText(text ?? "").GetRoot();
+                    return root;
+                }
+                foreach (string name in names)
+                {
+                    int home = HomeOf(name);
+                    string before = home >= 0 ? Definition(Root(-1 - home, _outputs[home]), name) : null;
+                    (int Index, string Text) now = subset.FirstOrDefault(s => s.Text != null && s.Text.IndexOf(name, StringComparison.Ordinal) >= 0
+                        && Definition(Root(s.Index, s.Text), name) != null);
+                    string after = now.Text != null ? Definition(Root(now.Index, now.Text), name) : null;
+                    if (before == null || after == null || now.Index != home || before != after)
+                        changed.Add(name);
+                }
+                return changed;
+            }
+
+            private static string Definition(SyntaxNode root, string name) =>
+                root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().FirstOrDefault(t => t.Identifier.ValueText == name)?.ToString();
         }
 
         /// <summary>

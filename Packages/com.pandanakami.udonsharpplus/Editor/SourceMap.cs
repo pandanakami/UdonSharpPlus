@@ -134,10 +134,24 @@ namespace UdonSharpPlus
                 TreeIndex = IndexOf(original.SyntaxTree),
                 FileKey = KeyOf(original.SyntaxTree),
                 Line = span.StartLinePosition.Line,
-                Character = span.StartLinePosition.Character,
+                Character = CharacterOf(original, span),
                 ClassName = className,
                 MemberName = memberName,
             });
+        }
+
+        /// <summary>
+        /// 印に記録する列。生成したクラス（名前が __ で始まる型。デリゲートの呼び出し・匿名型・タプルなど）の中は、その型の先頭からの位置にする（#241）。
+        /// 生成したクラスは、ファイルの閉じ括弧の行にほかの生成したクラスと並べて置くので、行の先頭からの列は、同じ行のほかのクラスの中身でずれる
+        /// （変更分だけの書き換えでは、ほかのクラスの中身が違うことがあり、印の番号が全部のときと変わっていた）。利用者のソースの位置ではないので、列はどちらでもよい
+        /// </summary>
+        private static int CharacterOf(SyntaxNode original, FileLinePositionSpan span)
+        {
+            foreach (SyntaxNode node in original.AncestorsAndSelf())
+                if (node is Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax type
+                    && type.Identifier.ValueText.StartsWith("__", System.StringComparison.Ordinal))
+                    return original.SpanStart - type.SpanStart;
+            return span.StartLinePosition.Character;
         }
 
         /// <summary>
