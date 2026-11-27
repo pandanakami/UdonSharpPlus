@@ -52,7 +52,12 @@ namespace UdonSharpPlus.Tests
         /// 材料のファイル。並びは U# に渡す順（生成したクラスは、使うファイルのうち最初のものに置く）。
         /// FzB0 は、生成したクラスを多く使う「置き場所」になる（1 つのファイルに複数の生成したクラスが並ぶ形。#241 の印の件）
         /// </summary>
-        private static List<(string File, string Text)> Corpus() => new List<(string, string)>
+        private static List<(string File, string Text)> Corpus() => CorpusFiles()
+            // ほかとつながらないビヘイビア。実際のプロジェクトにも多く、関係するファイルの割合（6 割で全部にする）を実際に近くし、比べる段を増やす
+            .Concat(Enumerable.Range(0, 8).Select(i => ($"FzPad{i}.cs", Behaviour($"FzPad{i}", $"        v += {i};\n"))))
+            .ToList();
+
+        private static List<(string File, string Text)> CorpusFiles() => new List<(string, string)>
         {
             ("FzB0.cs", Behaviour("FzB0",
                 "        var p = new { A = v, B = \"b\" }; v += p.A;\n" +
@@ -85,8 +90,17 @@ namespace UdonSharpPlus.Tests
             ("FzB8.cs", Behaviour("FzB8", "        v += V();\n        v += FzUtil.Pick<int>(v, 1, true);\n        v += v.Same();\n", "    public override int V() { return base.V() + 1; }\n").Replace(": UdonSharpBehaviour", ": FzBaseB")),
             ("FzB9a.cs", Head + "public partial class FzB9 : UdonSharpBehaviour\n{\n    public int count = 9;\n    /*MEMBERS*/\n    private void Start() { Run(); }\n}\n"),
             ("FzB9b.cs", Head + "public partial class FzB9\n{\n    public void Run()\n    {\n        int v = count;\n        var c = new FzCounter(); c.Add(v);\n        /*EDIT*/\n        Debug.Log(v + c.Value);\n    }\n}\n"),
-            ("FzB10.cs", Behaviour("FzB10", "        System.Func<int, int> h = x => x + v; h += x => x * 2; v = h(1);\n")),
-            ("FzB11.cs", Behaviour("FzB11", "        if (peer != null) peer.Run();\n        v += FzUtil.Twice(v);\n", "    public FzB1 peer;\n")),
+            ("FzB10.cs", Behaviour("FzB10", "        System.Func<int, int> h = x => x + v; h += x => x * 2; v = h(1);\n        if (other != null) { other.fn = x => x + 3; v += other.fn(v); }\n", "    public FzB11 other;\n")),
+            ("FzB11.cs", Behaviour("FzB11", "        if (peer != null) peer.Run();\n        v += FzUtil.Twice(v);\n        if (fn != null) v = fn(v);\n", "    public FzB1 peer;\n    public System.Func<int, int> fn;\n")),
+            // 生成したメンバー（写し・インタフェースの補助メソッド・中継メソッド・コルーチン）が、1 つのビヘイビアの閉じ括弧の行に並ぶ形
+            ("FzB12.cs", Behaviour("FzB12",
+                "        var c = new FzCounter(); c.Add(v);\n        IFzShape s = new FzCircle(); v += s.Area();\n        System.Func<int, int> f = x => x + c.Value; v = f(v);\n" +
+                "        System.Func<int, int> m = Twice; v = m(v);\n        var t = (v, \"t\"); v += t.Item1;\n        StartCoroutine(Co());\n" +
+                "        var l = new System.Collections.Generic.List<int> { v, 1 }; var q = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Select(l, x => x * 2)); v += q.Count;\n" +
+                "        var p = new { A = v, B = \"b\" }; Debug.Log($\"{p}\");\n",
+                "    private int Twice(int x) { return x * 2; }\n    private IEnumerator Co() { yield return null; Debug.Log(count); }\n")),
+            // 呼ぶ側に、宣言したクラスの名前が出ない形（using static・using の別名）
+            ("FzB13.cs", "using static FzUtil;\nusing Sq = FzSquare;\n" + Behaviour("FzB13", "        v += Twice(v);\n        var sq = new Sq(); v += sq.Area();\n        /*EDITX*/\n")),
         };
 
         // ---- 編集 ----------------------------------------------------------------------------------
@@ -132,8 +146,23 @@ namespace UdonSharpPlus.Tests
                 ($"var zP{n} = GetComponent<FzBaseB>(); if (zP{n} != null) v += zP{n}.V();", false),
                 ($"v += new FzCalc().Apply(v);", false),
                 ($"Debug.Log({k} + {n});", false),
+                ($"var zR{n} = new FzCounter[] {{ new FzCounter(), new FzCounter() }}; zR{n}[0].Add(v); v += zR{n}[0].Value;", false),
+                ($"var zV{n} = new System.Collections.Generic.List<IFzShape> {{ new FzSquare(), new FzBox<int>(1, {k}) }}; foreach (var e in zV{n}) v += e.Area();", false),
+                ($"var zD{n} = new System.Collections.Generic.Dictionary<string, int>(); zD{n}[\"a\"] = v; v += zD{n}[\"a\"];", false),
+                ($"v += v switch {{ 1 => {k}, 2 => 3, _ => 0 }};", false),
+                ($"var zI{n} = new {{ A = v, B = \"b\" }}; Debug.Log($\"{{zI{n}}} {{v}}\");", true),
+                ($"var zM{n} = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(new System.Collections.Generic.List<int> {{ v, {k} }}, x => x > 1)); v += zM{n}.Count;", true),
             };
         }
+
+        /// <summary>using static・using の別名があるファイル（FzB13）だけで書ける文</summary>
+        private static string[] AliasStatements(int n, int k) => new[]
+        {
+            $"v += Twice({k});",
+            $"Debug.Log(Pick(\"a\", \"b\", true));",
+            $"var zq{n} = new Sq(); zq{n}.S = {k}; v += zq{n}.Area();",
+            $"v += Pick<int>(v, {k}, false);",
+        };
 
         /// <summary>編集を 1 つ当てて、その説明を返す</summary>
         private static string Edit(Fuzz z)
@@ -168,7 +197,14 @@ namespace UdonSharpPlus.Tests
             }
             string slot, ins;
             var candidates = new List<int>();
-            if (roll < 80)
+            if (roll < 80 && r.Next(8) == 0)
+            {
+                // using static・using の別名を使う文（呼ぶ側に、宣言したクラスの名前が出ない）
+                string[] alias = AliasStatements(n, k);
+                slot = "/*EDITX*/";
+                ins = alias[r.Next(alias.Length)] + " ";
+            }
+            else if (roll < 80)
             {
                 // Run の中に文を足す（生成したクラスを作る文は 4 割）
                 var made = Statements(r, n, k);

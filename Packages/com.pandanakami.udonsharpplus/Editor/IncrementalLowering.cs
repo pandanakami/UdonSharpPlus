@@ -503,20 +503,16 @@ internal static volatile bool LogEnabled;
                     HashSet<string> declaredNow = DeclaredNames(now), declaredBefore = DeclaredNames(was.output);
                     if (declaredNow.Except(declaredBefore).Any())
                         stale.Add(k);
-                    // ジェネリックメソッドの写し（Pick__string など。名前の途中に __）が減ったら（最後の使う側がその型引数をやめた）、全部を書き換える（#248）。
-                    // 材料のファイルは周りが揃っていないことがあり（拡張メソッドで呼ぶ側にクラスの名前が出ない など）、減ったのが本当かは分からない
-                    // 写し（__cls_…）は、材料では周りが揃わず減ることがあり、前回の結果のほうが揃っているので見ない
-                    string lost = declaredBefore.Except(declaredNow).FirstOrDefault(d =>
+                    // ジェネリックメソッドの写し（Pick__string など。名前の途中に __）が減ったら、そのファイルも書き換え直す（#248）。
+                    // 材料のファイルは、使う側が揃っていないと写しが減って見える。書き換え直すファイルにすると、それを使うファイル
+                    // （拡張メソッドを呼ぶファイルも。名前を宣言に入れている）がすべて材料に入るので、次の回の写しの組は全部のときと同じになる。
+                    // 最後の使う側がやめたときに、前回の写しが残っていた。写し（__cls_…）は、前回の結果のほうが揃っているので見ない
+                    if (declaredBefore.Except(declaredNow).Any(d =>
                     {
                         string member = d.Substring(d.IndexOf('.') + 1);
                         return !member.StartsWith("__", StringComparison.Ordinal) && member.IndexOf("__", StringComparison.Ordinal) > 0;
-                    });
-                    if (lost != null)
-                    {
-                        Restore();
-                        LastSummary = $"full (generic method copies changed: {current[k].path} -{lost})";
-                        return false;
-                    }
+                    }))
+                        stale.Add(k);
                 }
                 // ジェネリックの型の写し（SwBox__int など）の組が変わったら（型引数を使い始めた・使わなくなった）、全部を書き換える。
                 // 写しは、それを振り分けで呼ぶファイルにもあり、そのすべてを入れるのは難しい（一度なくして戻すと、戻らないファイルが残っていた）。
