@@ -48,6 +48,9 @@ namespace UdonSharpPlus
         /// <summary>書き換え後のソースを DumpDir に出すか（テストでは止める）</summary>
         internal static bool DumpEnabled = true;
 
+        /// <summary>直前の書き換えでエラーが出たか（変更分だけのコンパイルの確かめ用。#204）</summary>
+        internal static bool LastHadErrors;
+
         internal sealed class InterfaceInfo
         {
             public INamedTypeSymbol Symbol;
@@ -269,6 +272,7 @@ namespace UdonSharpPlus
                 SourceMap.RegisterTrees(current);
             }
 
+            LastHadErrors = diagnostics.HasErrors;
             // 一部のファイルだけの書き換え（#204）でエラーが出たら、結果は使わず、呼んだ側が全部を書き換え直す（エラーはそちらで出す）
             if (IncrementalLowering.SubsetMode && diagnostics.HasErrors)
             {

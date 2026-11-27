@@ -505,6 +505,21 @@ internal static volatile bool LogEnabled;
                 }
                 if (stale.Count == 0)
                 {
+                    // 足あと：書き換え直したファイルの出力で、ほかのファイルとつながる名前（写し・生成クラス・補助メソッドなど）の組が、
+                    // 前回と変わったら、全部を書き換える。足りないファイルを推測して足す仕組み（上の Closure・families など）の取りこぼしへの安全策
+                    foreach (int i in dirty)
+                    {
+                        if (!oldByPath.TryGetValue(current[i].path, out Record was) || outputs[i] == was.output)
+                            continue;
+                        HashSet<string> now = Footprint(outputs[i]), before = Footprint(was.output);
+                        if (!now.SetEquals(before))
+                        {
+                            Restore();
+                            string plus = now.Except(before).FirstOrDefault(), minus = before.Except(now).FirstOrDefault();
+                            LastSummary = $"full (footprint changed: {current[i].path}{(plus != null ? " +" + plus : "")}{(minus != null ? " -" + minus : "")})";
+                            return false;
+                        }
+                    }
                     // 書き換えを変えたファイル（dirty）の出力を、記録する。それ以外は、キャッシュのとおり
                     foreach (int i in dirty)
                     {
@@ -562,6 +577,24 @@ internal static volatile bool LogEnabled;
 
         private static readonly System.Text.RegularExpressions.Regex GeneratedShape =
             new System.Text.RegularExpressions.Regex(@"\b(__Anon_\d+|__Tuple_\d+)\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// 足あと：書き換えた結果に出てくる、ほかのファイルとつながる名前の組。
+        /// 普通のクラスの写し（__cls_）・匿名型とタプルのクラス（__Anon_・__Tuple_）・デリゲート（__dlg_・__dlgw_）・インタフェースの補助メソッド（__if_）と、
+        /// ジェネリックの写し（SwBox__int・Max__float など、途中に __ を含む名前）。
+        /// そのファイルの中だけの名前（__lambda_・__linq_・__co_ など。行の位置や、ファイルの中の番号が入る）は見ない
+        /// </summary>
+        private static readonly System.Text.RegularExpressions.Regex FootprintToken = new System.Text.RegularExpressions.Regex(
+            @"\b(?:__(?:cls|Anon|Tuple|dlg|dlgw|if)_\w+|[A-Za-z]\w*?__\w+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        private static HashSet<string> Footprint(string text)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            if (text != null)
+                foreach (System.Text.RegularExpressions.Match m in FootprintToken.Matches(text))
+                    set.Add(m.Value);
+            return set;
+        }
 
         /// <summary>
         /// 書き換えた結果で宣言している型・メンバーの名前（型の名前.メンバーの名前）。
