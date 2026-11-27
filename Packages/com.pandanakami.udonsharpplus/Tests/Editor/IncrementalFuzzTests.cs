@@ -1,0 +1,311 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using NUnit.Framework;
+
+namespace UdonSharpPlus.Tests
+{
+    /// <summary>
+    /// 変更分だけの書き換え（#204）の自動の比べ（#248）。ほかのファイルに左右されるもの（型番号・補助メソッド・普通のクラスの写し・
+    /// ジェネリックの写し・生成したクラスの置き場所と中身 など）を狙って入れた小さな材料に、ランダムな編集を重ね、
+    /// 毎回、変更分だけの結果が全部のときと 1 文字も違わないことを確かめる。
+    ///
+    /// 見つかった形は材料・編集に足す。そのとき、同じ仕組みで起きうるほかの形がないかも考えて、それも足す。
+    /// FeatureTests の自動の比べ（実験用のコード）は、push の前に 1 回だけ通す
+    /// </summary>
+    public class IncrementalFuzzTests
+    {
+        private const string Head = "using System.Collections;\nusing Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\n";
+
+        private string _root;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _root = Path.Combine("Temp", "UdonSharpPlusTests", "IncFuzz-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_root);
+            IncrementalLowering.CachePathOverride = Path.Combine(_root, "cache.json");
+            IncrementalLowering.EnabledOverride = true;
+            IncrementalLowering.LaunchDoneOverride = false;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            IncrementalLowering.CachePathOverride = null;
+            IncrementalLowering.EnabledOverride = null;
+            IncrementalLowering.LaunchDoneOverride = null;
+            if (Directory.Exists(_root))
+                Directory.Delete(_root, recursive: true);
+        }
+
+        // ---- 材料 ----------------------------------------------------------------------------------
+
+        private static string Behaviour(string name, string features, string extra = "") =>
+            Head + $"public class {name} : UdonSharpBehaviour\n{{\n    public int count = 3;\n    /*MEMBERS*/\n    private void Start() {{ Run(); }}\n" +
+            $"    public void Run()\n    {{\n        int v = count;\n{features}        /*EDIT*/\n        Debug.Log(v);\n    }}\n{extra}}}\n";
+
+        /// <summary>
+        /// 材料のファイル。並びは U# に渡す順（生成したクラスは、使うファイルのうち最初のものに置く）。
+        /// FzB0 は、生成したクラスを多く使う「置き場所」になる（1 つのファイルに複数の生成したクラスが並ぶ形。#241 の印の件）
+        /// </summary>
+        private static List<(string File, string Text)> Corpus() => new List<(string, string)>
+        {
+            ("FzB0.cs", Behaviour("FzB0",
+                "        var p = new { A = v, B = \"b\" }; v += p.A;\n" +
+                "        var t = (v, 1.5f); v += (int)t.Item2;\n" +
+                "        System.Func<int, int> f = x => x + 1; v = f(v);\n" +
+                "        System.Func<string, int> g = s => s.Length; v += g(\"ab\");\n" +
+                "        var l = new System.Collections.Generic.List<int> { v, 2 }; v += System.Linq.Enumerable.Count(l, x => x > 1);\n")),
+            ("FzIfaces.cs", "public interface IFzShape { int Area(); }\npublic interface IFzHit { int Power(); }\npublic interface IFzHit2 { int Power(); }\n"),
+            ("FzCounter.cs", "public class FzCounter\n{\n    public int Value = 1;\n    public void Add(int n) { Value += n; }\n    /*COUNTER*/\n}\n"),
+            ("FzWrap.cs", "public class FzWrap\n{\n    private FzCounter _c = new FzCounter();\n    public int Bump(int n) { _c.Add(n); return _c.Value; }\n}\n"),
+            ("FzShapes.cs", "public class FzSquare : IFzShape { public int S = 2; public int Area() { return S * S; } }\n" +
+                "public class FzCircle : IFzShape { public int R = 3; public int Area() { return R * R * 3; } }\n" +
+                "public class FzBox<T> : IFzShape\n{\n    private T _v; private int _n;\n    public FzBox(T v, int n) { _v = v; _n = n; }\n    public T Get() { return _v; }\n    public int Area() { return _n; }\n}\n"),
+            ("FzHits.cs", "public class FzHitA : IFzHit { public int Power() { return 1; } }\npublic class FzHitB : IFzHit2 { public int Power() { return 2; } }\n" +
+                "public class FzHitBox<T> : IFzHit { private T _v; public FzHitBox(T v) { _v = v; } public T Get() { return _v; } public int Power() { return 3; } }\n"),
+            // ジェネリックメソッドの写しは、宣言したこのファイルに置く。拡張メソッド（v.Same()）は、呼ぶ側にクラスの名前が出ない
+            ("FzUtil.cs", "public static class FzUtil\n{\n    public static T Pick<T>(T a, T b, bool first) { return first ? a : b; }\n    public static T Same<T>(this T v) { return v; }\n" +
+                "    public static int Twice(int x) { return x * 2; }\n    /*UTIL*/\n}\n"),
+            ("FzCalc.cs", "public class FzCalc\n{\n    public int Apply(int v)\n    {\n        System.Func<int, int> f = x => x + 1;\n        /*CALC*/\n        return f(v);\n    }\n}\n"),
+            ("FzBaseB.cs", Head + "public abstract class FzBaseB : UdonSharpBehaviour\n{\n    public int baseCount = 4;\n    public virtual int V() { return baseCount; }\n}\n"),
+            ("FzB1.cs", Behaviour("FzB1", "        var c = new FzCounter(); c.Add(v); v = c.Value;\n        IFzShape s = new FzSquare(); v += s.Area();\n")),
+            ("FzB2.cs", Behaviour("FzB2", "        var w = new FzWrap(); v = w.Bump(v);\n        IFzShape b = new FzBox<int>(1, 2); v += b.Area();\n")),
+            ("FzB3.cs", Behaviour("FzB3", "        var p = new { A = v, B = \"b\" }; v += p.Equals(new { A = 1, B = \"b\" }) ? 1 : 0;\n        v += new FzCalc().Apply(v);\n")),
+            ("FzB4.cs", Behaviour("FzB4", "        var t = (v, 1.5f); v += t == (1, 1.5f) ? 1 : 0;\n        IFzHit h = new FzHitA(); v += h.Power();\n")),
+            ("FzB5.cs", Behaviour("FzB5", "        IFzHit2 h = new FzHitB(); v += h.Power();\n        IFzHit g = new FzHitBox<int>(v); v += g.Power();\n")),
+            ("FzB6.cs", Behaviour("FzB6", "        StartCoroutine(Co());\n",
+                "    private IEnumerator Co() { yield return null; Debug.Log(count); yield return new WaitForSeconds(0.5f); }\n")),
+            ("FzB7.cs", Behaviour("FzB7", "        Later().Forget();\n",
+                "    private async UniTaskVoid Later() { await UniTask.Yield(); Debug.Log(count); await UniTask.DelayFrame(2); }\n")),
+            ("FzB8.cs", Behaviour("FzB8", "        v += V();\n        v += FzUtil.Pick<int>(v, 1, true);\n        v += v.Same();\n", "    public override int V() { return base.V() + 1; }\n").Replace(": UdonSharpBehaviour", ": FzBaseB")),
+            ("FzB9a.cs", Head + "public partial class FzB9 : UdonSharpBehaviour\n{\n    public int count = 9;\n    /*MEMBERS*/\n    private void Start() { Run(); }\n}\n"),
+            ("FzB9b.cs", Head + "public partial class FzB9\n{\n    public void Run()\n    {\n        int v = count;\n        var c = new FzCounter(); c.Add(v);\n        /*EDIT*/\n        Debug.Log(v + c.Value);\n    }\n}\n"),
+            ("FzB10.cs", Behaviour("FzB10", "        System.Func<int, int> h = x => x + v; h += x => x * 2; v = h(1);\n")),
+            ("FzB11.cs", Behaviour("FzB11", "        if (peer != null) peer.Run();\n        v += FzUtil.Twice(v);\n", "    public FzB1 peer;\n")),
+        };
+
+        // ---- 編集 ----------------------------------------------------------------------------------
+
+        private sealed class Fuzz
+        {
+            public System.Random Rng;
+            public List<(string File, string Text)> Files;
+            public readonly List<(string File, string Inserted)> Applied = new List<(string, string)>();
+            public int Counter;
+        }
+
+        private static readonly string[] Types = { "int", "string", "float" };
+        private static readonly string[] Values = { "3", "\"s\"", "1.5f" };
+
+        /// <summary>Run の中に足す文（生成したクラスを作る文か）</summary>
+        private static (string Stmt, bool Generated)[] Statements(System.Random r, int n, int k)
+        {
+            int ti = r.Next(Types.Length);
+            string t = Types[ti], val = Values[ti];
+            return new[]
+            {
+                ($"var zA{n} = new {{ A = v, B = \"b\" }}; v += zA{n}.A;", true),
+                ($"var zA{n} = new {{ A = v, B = \"b\" }}; v += zA{n}.Equals(new {{ A = 1, B = \"b\" }}) ? 1 : 0;", true),
+                ($"var zA{n} = new {{ A = v, B = \"b\" }}; Debug.Log(zA{n});", true),
+                ($"var zA{n} = new {{ Q = {k} }}; v += zA{n}.Q;", true),
+                ($"var zT{n} = (v, 1.5f); v += (int)zT{n}.Item2;", true),
+                ($"var zT{n} = (v, 1.5f); v += zT{n} == (1, 1.5f) ? 1 : 0;", true),
+                ($"System.Func<int, int> zF{n} = x => x + {k}; v = zF{n}(v);", true),
+                ($"System.Func<int, int> zF{n} = x => x + v; zF{n} += x => x * 2; v = zF{n}(1);", true),
+                ($"System.Func<string, int> zS{n} = s => s.Length; v += zS{n}(\"ab\");", true),
+                ($"var zL{n} = new System.Collections.Generic.List<int> {{ v, 2 }}; v += System.Linq.Enumerable.Count(zL{n}, x => x > {k});", true),
+                ($"var zC{n} = new FzCounter(); zC{n}.Add(v); v = zC{n}.Value;", false),
+                ($"var zW{n} = new FzWrap(); v = zW{n}.Bump(v);", false),
+                ($"IFzShape zS{n} = new {(r.Next(2) == 0 ? "FzSquare" : "FzCircle")}(); v += zS{n}.Area();", false),
+                ($"IFzShape zS{n} = new FzBox<{t}>({val}, {k}); v += zS{n}.Area();", false),
+                ($"IFzHit zH{n} = new FzHitA(); v += zH{n}.Power();", false),
+                ($"IFzHit2 zH{n} = new FzHitB(); v += zH{n}.Power();", false),
+                ($"IFzHit zG{n} = new FzHitBox<{t}>({val}); v += zG{n}.Power();", false),
+                ($"Debug.Log(FzUtil.Pick<{t}>({val}, {val}, true));", false),
+                ($"Debug.Log({val}.Same());", false),
+                ($"v += v.Same();", false),
+                ($"var zP{n} = GetComponent<FzBaseB>(); if (zP{n} != null) v += zP{n}.V();", false),
+                ($"v += new FzCalc().Apply(v);", false),
+                ($"Debug.Log({k} + {n});", false),
+            };
+        }
+
+        /// <summary>編集を 1 つ当てて、その説明を返す</summary>
+        private static string Edit(Fuzz z)
+        {
+            System.Random r = z.Rng;
+            int n = ++z.Counter, k = r.Next(1, 50), roll = r.Next(100);
+
+            // 前に足したものを消す
+            if (roll < 25 && z.Applied.Count > 0)
+            {
+                int a = r.Next(z.Applied.Count);
+                var (file, inserted) = z.Applied[a];
+                int idx = z.Files.FindIndex(f => f.File == file);
+                z.Files[idx] = (file, z.Files[idx].Text.Replace(inserted, ""));
+                z.Applied.RemoveAt(a);
+                return $"remove {file}: {inserted.Trim()}";
+            }
+            // 数字を変える
+            if (roll < 40)
+            {
+                for (int tries = 0; tries < 20; tries++)
+                {
+                    int idx = r.Next(z.Files.Count);
+                    MatchCollection ms = Regex.Matches(z.Files[idx].Text, @"= (\d+);");
+                    if (ms.Count == 0)
+                        continue;
+                    Match m = ms[r.Next(ms.Count)];
+                    string text = z.Files[idx].Text;
+                    z.Files[idx] = (z.Files[idx].File, text.Substring(0, m.Groups[1].Index) + k + text.Substring(m.Groups[1].Index + m.Groups[1].Length));
+                    return $"literal {z.Files[idx].File}@{m.Index}={k}";
+                }
+            }
+            string slot, ins;
+            var candidates = new List<int>();
+            if (roll < 80)
+            {
+                // Run の中に文を足す（生成したクラスを作る文は 4 割）
+                var made = Statements(r, n, k);
+                int[] generated = Enumerable.Range(0, made.Length).Where(i => made[i].Generated).ToArray();
+                int[] plain = Enumerable.Range(0, made.Length).Where(i => !made[i].Generated).ToArray();
+                int pick = r.Next(10) < 4 ? generated[r.Next(generated.Length)] : plain[r.Next(plain.Length)];
+                slot = "/*EDIT*/";
+                ins = made[pick].Stmt + " ";
+            }
+            else if (roll < 88)
+            {
+                // ビヘイビアにメンバーを足す
+                string[] members = { $"public int zzField{n} = {k};", $"private int ZzM{n}(int q) {{ return q + {k}; }}", $"public string ZzS{n}() {{ return \"{k}\"; }}" };
+                slot = "/*MEMBERS*/";
+                ins = members[r.Next(members.Length)] + " ";
+            }
+            else if (roll < 94)
+            {
+                // 普通のクラスの中にラムダを足す（デリゲートの振り分けに入る）
+                string[] lambdas = { $"System.Func<int, int> g{n} = x => x * {k}; v = g{n}(v);", $"System.Func<int, int> g{n} = x => x + v; v = g{n}(1);" };
+                slot = "/*CALC*/";
+                ins = lambdas[r.Next(lambdas.Length)] + " ";
+            }
+            else if (roll < 97)
+            {
+                // 普通のクラスにメソッドを足す（写しが増える）
+                slot = "/*COUNTER*/";
+                ins = $"public int M{n}() {{ return Value + {k}; }} ";
+            }
+            else
+            {
+                // ジェネリックメソッドを宣言したファイルを変える（写しは、使う側すべての型引数で決まる）
+                slot = "/*UTIL*/";
+                ins = $"public static int U{n}(int q) {{ return q + {k}; }} ";
+            }
+            for (int i = 0; i < z.Files.Count; i++)
+                if (z.Files[i].Text.Contains(slot))
+                    candidates.Add(i);
+            int target = candidates[r.Next(candidates.Count)];
+            z.Files[target] = (z.Files[target].File, z.Files[target].Text.Replace(slot, ins + slot));
+            z.Applied.Add((z.Files[target].File, ins));
+            return $"add {z.Files[target].File}: {ins.Trim()}";
+        }
+
+        // ---- 比べ ----------------------------------------------------------------------------------
+
+        private (string[] Texts, string Summary, bool Errors, string Diagnostics) Lower(string name, List<(string File, string Text)> files)
+        {
+            string dir = Path.Combine(_root, name);
+            TestSource[] sources = files.Select(f => new TestSource(f.File, f.Text)).ToArray();
+            CompileResult r = UdonSharpTestCompiler.Compile(UdonSharpTestCompiler.EditorDefines, dir, sources);
+            string[] texts = sources.Select(s =>
+            {
+                string path = Path.Combine(dir, "Assets", "UdonSharpPlusTests", s.FileName);
+                return File.Exists(path) ? File.ReadAllText(path) : s.Text;
+            }).ToArray();
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+            return (texts, IncrementalLowering.LastSummary, r.HasErrors, string.Join("\n", r.Diagnostics.Where(d => d.StartsWith("Error", StringComparison.Ordinal))));
+        }
+
+        private static string FirstDifference(string[] inc, string[] full, List<(string File, string Text)> files)
+        {
+            for (int i = 0; i < full.Length; i++)
+            {
+                if (inc[i] == full[i])
+                    continue;
+                string[] a = inc[i].Split('\n'), b = full[i].Split('\n');
+                int line = 0;
+                while (line < a.Length && line < b.Length && a[line] == b[line])
+                    line++;
+                string Cut(string[] s) => line < s.Length ? s[line].Trim() : "<end>";
+                string x = Cut(a), y = Cut(b);
+                int at = 0;
+                while (at < x.Length && at < y.Length && x[at] == y[at])
+                    at++;
+                int from = Math.Max(0, at - 60);
+                return $"{files[i].File} line {line + 1}:\n  incremental: …{x.Substring(from, Math.Min(160, x.Length - from))}\n  full:        …{y.Substring(from, Math.Min(160, y.Length - from))}";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 材料にランダムな編集を steps 段重ね、毎回、変更分だけの結果が全部のときと同じかを見る。
+        /// 全部の書き換えでもエラーになる編集は取り消す。変更分だけが途中で全部に切り替わった段は、出力が全部のものなので比べない
+        /// </summary>
+        [TestCase(1, 25)]
+        [TestCase(2, 25)]
+        [TestCase(3, 25)]
+        public void RandomEditsMatchTheFullLowering(int seed, int steps)
+        {
+            var z = new Fuzz { Rng = new System.Random(seed), Files = Corpus() };
+            var base0 = Lower("base", z.Files);
+            Assert.That(base0.Errors, Is.False, "材料がコンパイルできない\n" + base0.Diagnostics);
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            var log = new StringBuilder();
+            int incremental = 0, compared = 0, reverted = 0;
+            string cache = IncrementalLowering.CachePathOverride;
+            for (int step = 1; step <= steps; step++)
+            {
+                var before = z.Files.ToList();
+                var appliedBefore = z.Applied.ToList();
+                int count = z.Rng.Next(10) < 7 ? 1 : 2;
+                var edits = Enumerable.Range(0, count).Select(_ => Edit(z)).ToList();
+                string head = $"#{step} [{string.Join(" ; ", edits)}]";
+
+                var inc = Lower("inc", z.Files);
+                string saved = File.Exists(cache) ? File.ReadAllText(cache) : null;
+                if (!inc.Summary.StartsWith("incremental", StringComparison.Ordinal))
+                {
+                    if (inc.Errors)
+                    {
+                        // 全部の書き換えでもエラーになる編集（書けない形）は取り消す。キャッシュは前の段のまま
+                        reverted++;
+                        z.Files = before;
+                        z.Applied.Clear();
+                        z.Applied.AddRange(appliedBefore);
+                        log.AppendLine($"ERR  {head}");
+                        continue;
+                    }
+                    log.AppendLine($"full {head} [{inc.Summary}]");
+                    continue;
+                }
+                incremental++;
+                IncrementalLowering.EnabledOverride = false;
+                var full = Lower("full", z.Files);
+                IncrementalLowering.EnabledOverride = true;
+                if (saved != null)
+                    File.WriteAllText(cache, saved);   // 次の段は、変更分だけの段で更新したキャッシュを使う
+                compared++;
+                Assert.That(inc.Errors, Is.EqualTo(full.Errors), $"{head}\nエラーの有無が違う\n{inc.Diagnostics}\n{full.Diagnostics}\n\n{log}");
+                string diff = FirstDifference(inc.Texts, full.Texts, z.Files);
+                Assert.That(diff, Is.Null, $"{head} [{inc.Summary}]\n{diff}\n\nここまで:\n{log}");
+                log.AppendLine($"SAME {head} [{inc.Summary}]");
+            }
+            TestContext.WriteLine($"seed={seed} steps={steps} incremental={incremental} compared={compared} reverted={reverted}\n{log}");
+        }
+    }
+}

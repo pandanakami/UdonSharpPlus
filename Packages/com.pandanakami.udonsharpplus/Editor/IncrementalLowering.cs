@@ -25,7 +25,7 @@ namespace UdonSharpPlus
     /// </summary>
     internal static class IncrementalLowering
     {
-        private const int CacheVersion = 5;   // キャッシュの形を変えたら上げる（2：警告・注意、3：覚えた型番号など、5：ジェネリックの型）
+        private const int CacheVersion = 6;   // キャッシュの形を変えたら上げる（2：警告・注意、3：覚えた型番号など、5：ジェネリックの型、6：拡張メソッドの名前を宣言に入れる）
         internal const string CachePath = "Library/UdonSharpPlusCache/lowering-cache.json";
         private const string LaunchKey = "UdonSharpPlus.IncrementalLowering.Compiled";
 
@@ -498,8 +498,25 @@ internal static volatile bool LogEnabled;
                     if (dirty.Contains(k) || !oldByPath.TryGetValue(current[k].path, out Record was))
                         continue;
                     string now = ((SyntaxTree)fields.Tree.GetValue(bindings.GetValue(k))).GetText().ToString();
-                    if (now != was.output && DeclaredNames(now).Except(DeclaredNames(was.output)).Any())
+                    if (now == was.output)
+                        continue;
+                    HashSet<string> declaredNow = DeclaredNames(now), declaredBefore = DeclaredNames(was.output);
+                    if (declaredNow.Except(declaredBefore).Any())
                         stale.Add(k);
+                    // ジェネリックメソッドの写し（Pick__string など。名前の途中に __）が減ったら（最後の使う側がその型引数をやめた）、全部を書き換える（#248）。
+                    // 材料のファイルは周りが揃っていないことがあり（拡張メソッドで呼ぶ側にクラスの名前が出ない など）、減ったのが本当かは分からない
+                    // 写し（__cls_…）は、材料では周りが揃わず減ることがあり、前回の結果のほうが揃っているので見ない
+                    string lost = declaredBefore.Except(declaredNow).FirstOrDefault(d =>
+                    {
+                        string member = d.Substring(d.IndexOf('.') + 1);
+                        return !member.StartsWith("__", StringComparison.Ordinal) && member.IndexOf("__", StringComparison.Ordinal) > 0;
+                    });
+                    if (lost != null)
+                    {
+                        Restore();
+                        LastSummary = $"full (generic method copies changed: {current[k].path} -{lost})";
+                        return false;
+                    }
                 }
                 // ジェネリックの型の写し（SwBox__int など）の組が変わったら（型引数を使い始めた・使わなくなった）、全部を書き換える。
                 // 写しは、それを振り分けで呼ぶファイルにもあり、そのすべてを入れるのは難しい（一度なくして戻すと、戻らないファイルが残っていた）。
@@ -1247,6 +1264,11 @@ internal static volatile bool LogEnabled;
                         break;
                     case DelegateDeclarationSyntax d:
                         declared.Add(d.Identifier.ValueText);
+                        break;
+                    // 拡張メソッド（v.Same()）は、呼ぶ側にクラスの名前が出ないので、メソッドの名前も宣言として扱う（#248。呼ぶ側の材料に、宣言したファイルを入れる）
+                    case MethodDeclarationSyntax m when m.ParameterList.Parameters.Count > 0
+                        && m.ParameterList.Parameters[0].Modifiers.Any(t => t.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.ThisKeyword)):
+                        declared.Add(m.Identifier.ValueText);
                         break;
                     case SimpleNameSyntax s:
                         used.Add(s.Identifier.ValueText);
