@@ -212,6 +212,115 @@ public class GenOther : UdonSharpBehaviour
             Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
         }
 
+        private const string LocalUserA = @"using UdonSharp;
+using UnityEngine;
+public class LocA : UdonSharpBehaviour
+{
+    private Counter _c = new Counter();
+    private void Start()
+    {
+        _c.Add(2);
+        System.Func<int, int> g = x => x * 3;
+        var box = new LocBox<int>(4);
+        var p = new { A = 1, B = 2 };
+        Debug.Log(_c.Value + g(1) + box.Get() + p.A);
+    }
+}";
+
+        private const string LocalUserB = @"using UdonSharp;
+using UnityEngine;
+public class LocB : UdonSharpBehaviour
+{
+    private void Start()
+    {
+        int v = 1;
+        // EDIT
+        Debug.Log(v);
+    }
+    private int F(int x) { return x + 1; }
+}";
+
+        private static TestSource[] LocalFiles(string b, string counter = CounterSource) => new[]
+        {
+            new TestSource("Counter.cs", counter), new TestSource("LocA.cs", LocalUserA), new TestSource("LocB.cs", b),
+            new TestSource("LocBox.cs", "public class LocBox<T> { private T _v; public LocBox(T v) { _v = v; } public T Get() { return _v; } }"),
+        }.Concat(Enumerable.Range(0, 6).Select(i => new TestSource($"Pad{i}.cs",
+            $"using UdonSharp;\npublic class Pad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
+
+        /// <summary>
+        /// ほかのビヘイビアでもう使っているクラス・デリゲート型を、あるビヘイビアで使い始める・やめる（#244）。
+        /// 増える・減るのは、そのビヘイビアの中の写し（__cls_）・中継メソッド（__dlg_）だけなので、全部にしない
+        /// （同じクラス・デリゲート型を使うファイルは、写し・生成したクラスの仲間として一緒に書き換えることがある）
+        /// </summary>
+        [TestCase("var c = new Counter(); c.Add(v); v = c.Value;", false, TestName = "Local_StartUsingAClass")]
+        [TestCase("var c = new Counter(); c.Add(v); v = c.Value;", true, TestName = "Local_StopUsingAClass")]
+        [TestCase("System.Func<int, int> h = x => x + 1; v = h(2);", false, TestName = "Local_AddAStaticLambda")]
+        [TestCase("System.Func<int, int> h = x => x + 1; v = h(2);", true, TestName = "Local_RemoveAStaticLambda")]
+        [TestCase("System.Func<int, int> h = x => x + v; v = h(2);", false, TestName = "Local_AddAClosure")]
+        [TestCase("System.Func<int, int> h = x => x + v; v = h(2);", true, TestName = "Local_RemoveAClosure")]
+        [TestCase("System.Func<int, int> h = F; v = h(2);", false, TestName = "Local_AddAMethodGroup")]
+        [TestCase("System.Func<int, int> h = F; v = h(2);", true, TestName = "Local_RemoveAMethodGroup")]
+        [TestCase("var b = new LocBox<int>(v); v = b.Get();", false, TestName = "Local_StartUsingAGenericClass")]
+        [TestCase("var b = new LocBox<int>(v); v = b.Get();", true, TestName = "Local_StopUsingAGenericClass")]
+        [TestCase("var p = new { A = v, B = 2 }; v = p.A + p.B;", false, TestName = "Local_StartUsingAnAnonymousShape")]
+        [TestCase("var p = new { A = v, B = 2 }; v = p.A + p.B;", true, TestName = "Local_StopUsingAnAnonymousShape")]
+        public void UsesLocalToABehaviourLowerOnlyThatFile(string statement, bool remove)
+        {
+            string with = LocalUserB.Replace("// EDIT", statement);
+            string before = remove ? with : LocalUserB, after = remove ? LocalUserB : with;
+            Lower("base", LocalFiles(before));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            var (texts, summary) = Lower("inc", LocalFiles(after));
+            TestContext.WriteLine(summary);
+            Assert.That(texts, Is.EqualTo(Full("full", LocalFiles(after))), summary);
+            Assert.That(summary, Does.StartWith("incremental (changed 1,"));
+        }
+
+        /// <summary>
+        /// 足あとの検査をゆるめた（#244）すぐ外側の編集。全部に切り替わってもよいが、結果は全部のときと同じ
+        /// </summary>
+        [TestCase("System.Func<string, int> h = s => s.Length; v = h(\"ab\");", false, TestName = "Near_NewDelegateType")]
+        [TestCase("System.Func<string, int> h = s => s.Length; v = h(\"ab\");", true, TestName = "Near_LastUseOfADelegateType")]
+        [TestCase("var b = new LocBox<float>(1f); v = (int)b.Get();", false, TestName = "Near_NewTypeArgumentOfAGenericClass")]
+        [TestCase("var b = new LocBox<float>(1f); v = (int)b.Get();", true, TestName = "Near_LastUseOfATypeArgument")]
+        [TestCase("System.Func<int, int> h = x => x + 1; h += x => x * 2; v = h(2);", false, TestName = "Near_FirstCombine")]
+        [TestCase("System.Func<int, int> h = x => x + 1; h += x => x * 2; v = h(2);", true, TestName = "Near_LastCombine")]
+        [TestCase("var q = new { C = \"x\" }; v = q.C.Length;", false, TestName = "Near_NewAnonymousShape")]
+        [TestCase("var q = new { A = v, B = 2 }; v = q.Equals(new { A = 1, B = 2 }) ? 1 : 0;", false, TestName = "Near_KnownShapeWithANewHelper")]
+        [TestCase("var c = new Counter(); System.Func<int, int> h = x => x + c.Value; v = h(1);", false, TestName = "Near_ClassAndClosure")]
+        public void EditsNextToTheLocalRuleMatchTheFullLowering(string statement, bool remove)
+        {
+            string with = LocalUserB.Replace("// EDIT", statement);
+            Lower("base", LocalFiles(remove ? with : LocalUserB));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = LocalFiles(remove ? LocalUserB : with);
+            var (texts, summary) = Lower("inc", edited);
+            TestContext.WriteLine(summary);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+        }
+
+        /// <summary>
+        /// 普通のクラスにラムダを足す・消す（#244）。振り分け（__static）に入るので、そのデリゲート型を使うファイルも一緒に書き換える（全部にはしない）
+        /// </summary>
+        [TestCase(false, TestName = "PlainClass_AddALambda")]
+        [TestCase(true, TestName = "PlainClass_RemoveALambda")]
+        public void ALambdaInAPlainClassLowersTheCallersOfThatDelegateType(bool remove)
+        {
+            string with = CounterSource.Replace("public void Add(int n) { Value += n; }",
+                "public void Add(int n) { Value += n; } public int Apply() { System.Func<int, int> k = x => x + 1; return k(Value); }");
+            string b = LocalUserB.Replace("// EDIT", "var c = new Counter(); v = c.Value;");
+            string before = remove ? with : CounterSource, after = remove ? CounterSource : with;
+            Lower("base", LocalFiles(b, before));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            var (texts, summary) = Lower("inc", LocalFiles(b, after));
+            TestContext.WriteLine(summary);
+            Assert.That(texts, Is.EqualTo(Full("full", LocalFiles(b, after))), summary);
+            Assert.That(summary, Does.StartWith("incremental (changed 1,"));
+        }
+
         [Test]
         public void EditingAPlainClassAlsoLowersTheFilesThatUseIt()
         {

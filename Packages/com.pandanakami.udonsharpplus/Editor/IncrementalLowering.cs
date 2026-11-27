@@ -514,6 +514,16 @@ internal static volatile bool LogEnabled;
                         HashSet<string> now = Footprint(outputs[i]), before = Footprint(was.output);
                         if (!now.SetEquals(before))
                         {
+                            // そのビヘイビアの中だけの名前（写し・中継メソッド）の差は、見逃す（#244）
+                            HashSet<string> local = LocalMembers(outputs[i]);
+                            local.UnionWith(LocalMembers(was.output));
+                            bool Local(string name) => IsLocalFootprint(name, local, families) || IsKnownGenericCopy(name, oldByPath.Values)
+                                || families.AllHoldersIn(name, dirty);
+                            now.RemoveWhere(Local);
+                            before.RemoveWhere(Local);
+                        }
+                        if (!now.SetEquals(before))
+                        {
                             Restore();
                             string plus = now.Except(before).FirstOrDefault(), minus = before.Except(now).FirstOrDefault();
                             LastSummary = $"full (footprint changed: {current[i].path}{(plus != null ? " +" + plus : "")}{(minus != null ? " -" + minus : "")})";
@@ -594,6 +604,66 @@ internal static volatile bool LogEnabled;
                 foreach (System.Text.RegularExpressions.Match m in FootprintToken.Matches(text))
                     set.Add(m.Value);
             return set;
+        }
+
+        /// <summary>
+        /// 足あとの名前のうち、そのファイルの中だけのもの（#244）。そのファイルのクラスのメンバーとして宣言している
+        ///   - 普通のクラスの写し（__cls_Counter__Add など）：使うビヘイビアの中に写す。前回の全部のときに使われていたクラスなら
+        ///     （初めて使うクラスは、ここより前で全部にする）、ほかのファイルには効かない
+        ///   - デリゲートの中継メソッド・受け渡しのフィールド（__dlg_K__lambda0__LocB・__dlg_K__p0 など）：SendCustomEvent で
+        ///     名前の文字列を使ってそのビヘイビアを呼ぶので、ほかのファイルは名前を知らなくてよい
+        /// 生成したクラスの写し（__cls___Anon_…・__cls___dlg_K…）は、そのクラスが前回の結果にあるときだけ（使うファイルは families でまとめて書き換える）。
+        /// インタフェースの補助メソッド（__if_）・ジェネリックの写し（SwBox__int）・生成したクラスそのものの定義は、ここに入れない（今のまま全部にする）
+        /// </summary>
+        private static bool IsLocalFootprint(string name, HashSet<string> localMembers, GeneratedFamilies families)
+        {
+            if (!localMembers.Contains(name))
+                return false;
+            if (name.StartsWith("__cls___", StringComparison.Ordinal))
+                return families.NamesIn(name).Count > 0;
+            return name.StartsWith("__cls_", StringComparison.Ordinal) || name.StartsWith("__dlg_", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// ジェネリックのクラスの写しの名前（LocBox__int など）で、前回の結果のどこかで型として宣言しているもの（#244）。
+        /// ほかのビヘイビアでもう使っている閉じた型を使い始める・やめるだけなら、写しの組は変わらない
+        /// （組が変わるとき＝初めての型引数・最後の使いをやめたときは、宣言したファイルの写しの組の検査で全部にする）
+        /// </summary>
+        private static bool IsKnownGenericCopy(string name, IEnumerable<Record> previous)
+        {
+            if (name.StartsWith("__", StringComparison.Ordinal) || name.IndexOf("__", StringComparison.Ordinal) < 0)
+                return false;
+            var declaration = new System.Text.RegularExpressions.Regex(@"\b(?:class|struct)\s+" + System.Text.RegularExpressions.Regex.Escape(name) + @"\b");
+            return previous.Any(r => r.output != null && r.output.IndexOf(name, StringComparison.Ordinal) >= 0 && declaration.IsMatch(r.output));
+        }
+
+        /// <summary>書き換えた結果で、生成したクラスでない型（ビヘイビアなど）のメンバーとして宣言しているメソッド・フィールド・プロパティの名前</summary>
+        private static HashSet<string> LocalMembers(string text)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            if (string.IsNullOrEmpty(text))
+                return names;
+            SyntaxNode root = CSharpSyntaxTree.ParseText(text).GetRoot();
+            foreach (TypeDeclarationSyntax type in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
+            {
+                if (type.Identifier.ValueText.StartsWith("__", StringComparison.Ordinal))
+                    continue;
+                foreach (MemberDeclarationSyntax member in type.Members)
+                    switch (member)
+                    {
+                        case MethodDeclarationSyntax m:
+                            names.Add(m.Identifier.ValueText);
+                            break;
+                        case PropertyDeclarationSyntax p:
+                            names.Add(p.Identifier.ValueText);
+                            break;
+                        case BaseFieldDeclarationSyntax f:
+                            foreach (VariableDeclaratorSyntax v in f.Declaration.Variables)
+                                names.Add(v.Identifier.ValueText);
+                            break;
+                    }
+            }
+            return names;
         }
 
         /// <summary>
@@ -867,6 +937,17 @@ internal static volatile bool LogEnabled;
                             if (!except.Contains(k))
                                 result.Add(k);
                 return result;
+            }
+
+            /// <summary>
+            /// 名前が前回の結果にある生成クラス（とその写し・中継メソッド。__dlg_K・__cls___Anon_N__Eq など）を指していて、
+            /// そのクラスを前回の結果で使っているファイルが、すべて書き換えに入っているか（#244）。
+            /// 入っていれば、中身・置き場所は今回まとめて決め直しているので、足あとの差は見逃してよい（置き場所は CheckGeneratedClasses で見る）
+            /// </summary>
+            public bool AllHoldersIn(string name, HashSet<int> rewritten)
+            {
+                HashSet<string> names = NamesIn(name);
+                return names.Count > 0 && HoldersOf(names, rewritten).Count == 0;
             }
         }
 
