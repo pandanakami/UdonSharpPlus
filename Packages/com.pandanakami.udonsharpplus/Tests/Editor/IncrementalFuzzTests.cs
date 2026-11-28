@@ -101,6 +101,10 @@ namespace UdonSharpPlus.Tests
                 "    private int Twice(int x) { return x * 2; }\n    private IEnumerator Co() { yield return null; Debug.Log(count); }\n")),
             // 呼ぶ側に、宣言したクラスの名前が出ない形（using static・using の別名）
             ("FzB13.cs", "using static FzUtil;\nusing Sq = FzSquare;\n" + Behaviour("FzB13", "        v += Twice(v);\n        var sq = new Sq(); v += sq.Area();\n        /*EDITX*/\n")),
+            // 拡張メソッドだけのクラス。編集で宣言と呼ぶ側を一緒に足す（呼ぶ側にクラスの名前が出ない）
+            ("FzExt.cs", "public static class FzExt\n{\n    public static int Inc(this int q) { return q + 1; }\n    /*EXT*/\n}\n"),
+            // 戻り値の型だけで使うクラス（呼ぶ側に FzCounter・FzBox の名前が出ない）
+            ("FzMaker.cs", "public static class FzMaker\n{\n    public static FzCounter Make() { return new FzCounter(); }\n    public static FzBox<string> Boxed() { return new FzBox<string>(\"m\", 5); }\n}\n"),
         };
 
         // ---- 編集 ----------------------------------------------------------------------------------
@@ -151,6 +155,10 @@ namespace UdonSharpPlus.Tests
                 ($"var zD{n} = new System.Collections.Generic.Dictionary<string, int>(); zD{n}[\"a\"] = v; v += zD{n}[\"a\"];", false),
                 ($"v += v switch {{ 1 => {k}, 2 => 3, _ => 0 }};", false),
                 ($"var zI{n} = new {{ A = v, B = \"b\" }}; Debug.Log($\"{{zI{n}}} {{v}}\");", true),
+                ($"v += v.Inc();", false),
+                ($"v += FzMaker.Make().Value;", false),
+                ($"v += FzMaker.Boxed().Area();", false),
+                ($"var zK{n} = FzMaker.Make(); zK{n}.Add({k}); v += zK{n}.Value;", false),
                 ($"var zM{n} = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(new System.Collections.Generic.List<int> {{ v, {k} }}, x => x > 1)); v += zM{n}.Count;", true),
             };
         }
@@ -197,7 +205,24 @@ namespace UdonSharpPlus.Tests
             }
             string slot, ins;
             var candidates = new List<int>();
-            if (roll < 80 && r.Next(8) == 0)
+            int sub = r.Next(8);
+            if (roll < 80 && sub == 1)
+            {
+                // 拡張メソッドの宣言と、ほかのファイルで呼ぶ文を一緒に足す。消すときは片方ずつなので、呼ぶ側の最初と最後も起きる
+                int ti = r.Next(Types.Length);
+                bool generic = r.Next(2) == 0;
+                string decl = generic ? $"public static T E{n}<T>(this T q) {{ return q; }} " : $"public static int E{n}(this int q) {{ return q + {k}; }} ";
+                string call = generic ? $"Debug.Log({Values[ti]}.E{n}()); " : $"v += v.E{n}(); ";
+                int ext = z.Files.FindIndex(f => f.Text.Contains("/*EXT*/"));
+                z.Files[ext] = (z.Files[ext].File, z.Files[ext].Text.Replace("/*EXT*/", decl + "/*EXT*/"));
+                z.Applied.Add((z.Files[ext].File, decl));
+                int[] users = Enumerable.Range(0, z.Files.Count).Where(i => z.Files[i].Text.Contains("/*EDIT*/")).ToArray();
+                int user = users[r.Next(users.Length)];
+                z.Files[user] = (z.Files[user].File, z.Files[user].Text.Replace("/*EDIT*/", call + "/*EDIT*/"));
+                z.Applied.Add((z.Files[user].File, call));
+                return $"ext {z.Files[ext].File}: {decl.Trim()} + {z.Files[user].File}: {call.Trim()}";
+            }
+            if (roll < 80 && sub == 0)
             {
                 // using static・using の別名を使う文（呼ぶ側に、宣言したクラスの名前が出ない）
                 string[] alias = AliasStatements(n, k);
