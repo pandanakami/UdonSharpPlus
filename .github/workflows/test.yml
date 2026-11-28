@@ -56,7 +56,8 @@ jobs:
         with:
           testMode: EditMode
           customImage: unityci/editor:ubuntu-2022.3.22f1-windows-mono-3
-          customParameters: -buildTarget StandaloneWindows64 -assemblyNames UdonSharpPlus.Editor.Tests
+          # FeatureTestsFuzz（FeatureTests を材料にした長い比べ。Explicit）は、アセンブリで絞ると流れてしまうので、カテゴリーで外す（Redmine #254）
+          customParameters: -buildTarget StandaloneWindows64 -assemblyNames UdonSharpPlus.Editor.Tests -testCategory !FeatureTestsFuzz
           githubToken: ${{ secrets.GITHUB_TOKEN }}
           checkName: EditMode Test Results
 

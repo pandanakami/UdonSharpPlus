@@ -14,7 +14,7 @@ namespace UdonSharpPlus.Tests
     /// 毎回、変更分だけの結果が全部のときと 1 文字も違わないことを確かめる。
     ///
     /// 見つかった形は材料・編集に足す。そのとき、同じ仕組みで起きうるほかの形がないかも考えて、それも足す。
-    /// FeatureTests の自動の比べ（実験用のコード）は、push の前に 1 回だけ通す
+    /// FeatureTests を材料にした自動の比べ（FeatureTestsFuzzTests。Explicit）は、push の前の最終確認で、Editor/ の下を変えたときだけ流す（#254）
     /// </summary>
     public class IncrementalFuzzTests
     {
