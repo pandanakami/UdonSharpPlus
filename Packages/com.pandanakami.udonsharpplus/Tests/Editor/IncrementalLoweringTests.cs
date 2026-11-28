@@ -404,6 +404,55 @@ public class XHold { public IXShape S; public int Get() { return S == null ? 0 :
                 Assert.That(again, Does.StartWith("incremental"));
         }
 
+        /// <summary>
+        /// ジェネリックメソッドの写し（Pick__string など）が増えた・減ったときも、全部にせず、宣言したファイルと使うファイルを書き換える（#251）。
+        /// ほかのファイル（XC）が別の型引数で使っている写しは消えない。XC は、using static・拡張メソッドで、呼ぶところにクラスの名前が出ない
+        /// </summary>
+        [TestCase("v += XUtil.Pick<int>(v, 1, true);", "Debug.Log(XUtil.Pick<string>(\"a\", \"b\", true));", "", TestName = "MethodCopy_LastUseStops")]
+        [TestCase("v += 2;", "v += 2;", "Debug.Log(XUtil.Pick<string>(\"a\", \"b\", true));", TestName = "MethodCopy_NewTypeArgument")]
+        [TestCase("v += 2;", "v += 2;", "Debug.Log(\"s\".Same());", TestName = "MethodCopy_NewExtensionTypeArgument")]
+        [TestCase("Debug.Log(\"s\".Same());", "Debug.Log(\"s\".Same());", "", TestName = "MethodCopy_LastExtensionUseStops")]
+        [TestCase("v += 2;", "v += 2;", "Debug.Log(XUtil.Pick(1.5f, 2.5f, true));", TestName = "MethodCopy_SameTypeArgumentAsAnotherFile")]
+        public void GenericMethodCopiesStayIncremental(string b, string from, string to)
+        {
+            const string c = "using static XUtil;\n";
+            TestSource[] Files(string bb) => CrossFiles("v += 1;", bb).Concat(new[]
+            {
+                new TestSource("XC.cs", CrossBehaviour("XC", c, "Debug.Log(Pick(1.5f, 2.5f, false)); v += v.Same();")),
+            }).ToArray();
+            Lower("base", Files(b));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = Files(b.Replace(from, to));
+            var (texts, summary) = Lower("inc", edited);
+            string[] full = Full("full", edited);
+            Assert.That(texts, Is.EqualTo(full), summary);
+            Assert.That(summary, Does.StartWith("incremental"));
+            Assert.That(texts.Single(t => t.Contains("class XUtil")), Does.Contain("Pick__float").And.Contain("Same__int"), "ほかのファイルが使う写しは残る");
+        }
+
+        /// <summary>
+        /// 普通のクラス（static クラス）のメソッドは、使うビヘイビアの中にすべて写すので、ジェネリックメソッドの写しが減ると、
+        /// そのクラスを使うほかのビヘイビア（XA・XD。減った写しは呼ばない）の中の写しも減る（#251 の自動の比べで見つけた。前回の結果が残っていた）
+        /// </summary>
+        [TestCase("Debug.Log(XUtil.Pick<string>(\"a\", \"b\", true));", "", TestName = "MethodCopy_OtherHostsLoseTheCopy")]
+        [TestCase("v += 2;", "Debug.Log(XUtil.Pick<string>(\"a\", \"b\", true));", TestName = "MethodCopy_OtherHostsGainTheCopy")]
+        // 見つけた形：using static で呼ぶファイルが、同じ編集で別の型引数を足し、最後の使いをやめる
+        [TestCase("v += Pick<int>(v, 32, false); Debug.Log(Pick(\"a\", \"b\", true));", "v += Pick<int>(v, 32, false); v += Pick<int>(v, 17, false);", TestName = "MethodCopy_UsingStaticSwapsTheTypeArgument")]
+        public void HostsOfAClassFollowItsMethodCopies(string from, string to)
+        {
+            TestSource[] Files(string b) => CrossFiles("v += XUtil.Twice(v);", b, "using static XUtil;\n").Concat(new[]
+            {
+                new TestSource("XD.cs", CrossBehaviour("XD", "", "v += XUtil.Pick<int>(v, 1, true);")),
+            }).ToArray();
+            Lower("base", Files(from));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = Files(to);
+            var (texts, summary) = Lower("inc", edited);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+        }
+
         [Test]
         public void EditingAPlainClassAlsoLowersTheFilesThatUseIt()
         {

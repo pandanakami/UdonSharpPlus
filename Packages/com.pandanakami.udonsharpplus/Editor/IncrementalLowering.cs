@@ -582,6 +582,37 @@ internal static volatile bool LogEnabled;
                 // 宣言したファイルが入るときは、その型を使うファイルもすべて入れる（Closure）ので、ここでの組は全体のものと同じ。
                 // 写しへ振り分けるファイル（インタフェースのメソッドを呼ぶファイル）は、型番号の枠の変わり（下）で入れる
                 handledCopies.Clear();
+                // ジェネリックメソッドの写し（Pick__string など）の組が変わったファイル（#251）：書き換え直すのは上の材料のファイルの検査で決まる。
+                // 増えた・減った写しの名前は、足あとの検査で見逃す。宣言したファイルを書き換え直す回では、それを使うファイル（拡張メソッド・
+                // using static も、名前を宣言に入れている）がすべて書き換えに入るので、写しの組は全部のときと同じ
+                foreach (int k in order)
+                {
+                    if (!oldByPath.TryGetValue(current[k].path, out Record was) || was.output == null)
+                        continue;
+                    string now = ((SyntaxTree)fields.Tree.GetValue(bindings.GetValue(k))).GetText().ToString();
+                    if (now == was.output)
+                        continue;
+                    // 写し（クラスの名前.メソッドの名前）
+                    IEnumerable<string> MethodCopies(string text) => CSharpSyntaxTree.ParseText(text).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+                        .Where(m => m.Parent is TypeDeclarationSyntax t && !t.Identifier.ValueText.StartsWith("__", StringComparison.Ordinal)
+                            && !m.Identifier.ValueText.StartsWith("__", StringComparison.Ordinal) && m.Identifier.ValueText.IndexOf("__", StringComparison.Ordinal) > 0)
+                        .Select(m => ((TypeDeclarationSyntax)m.Parent).Identifier.ValueText + "." + m.Identifier.ValueText);
+                    var methodsNow = new HashSet<string>(MethodCopies(now), StringComparer.Ordinal);
+                    var methodsBefore = new HashSet<string>(MethodCopies(was.output), StringComparer.Ordinal);
+                    var moved = methodsNow.Except(methodsBefore).Concat(methodsBefore.Except(methodsNow)).ToList();
+                    // 材料として入れただけのファイルは、使う側が揃っていないので、写しが減って見えることがある。
+                    // そのファイルは上の検査で書き換え直すファイルになるので、使うファイルを足すのは、書き換え直す回（結果が確かなとき）だけにする
+                    if (moved.Count == 0 || !dirty.Contains(k))
+                        continue;
+                    handledCopies.UnionWith(moved.Select(x => x.Substring(x.IndexOf('.') + 1)));
+                    // 普通のクラス（static クラスも）のメソッドは、使うビヘイビアの中にすべて写す（__cls_FzUtil__Pick__string…）ので、
+                    // 写しの組が変わったクラスを使うファイル（前回の結果に、そのクラスの写しがあるもの）も書き換え直す（#251 の自動の比べで見つけた）
+                    foreach (string owner in moved.Select(x => x.Substring(0, x.IndexOf('.'))).Distinct())
+                        for (int i = 0; i < n; i++)
+                            if (!dirty.Contains(i) && i != k && oldByPath.TryGetValue(current[i].path, out Record host) && host.output != null
+                                && host.output.IndexOf("_" + owner + "__", StringComparison.Ordinal) >= 0)
+                                stale.Add(i);
+                }
                 foreach (int k in order)
                 {
                     if (current[k].generics == null || current[k].generics.Length == 0 || !oldByPath.TryGetValue(current[k].path, out Record was))
