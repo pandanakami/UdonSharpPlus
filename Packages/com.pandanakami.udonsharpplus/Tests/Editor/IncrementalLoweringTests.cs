@@ -383,9 +383,9 @@ public class XHold { public IXShape S; public int Get() { return S == null ? 0 :
         [TestCase("var q = new XSquare(); v += q.Area();", "var q = new XSquare(); v += q.Area();", "v += 2;", true, TestName = "UsedClass_LastUseOfAnImplementationStops")]
         [TestCase("var b = XMaker.Make(); v += b.Area();", "var b = XMaker.Make(); v += b.Area();", "", true, TestName = "UsedClass_LastUseThroughAReturnValueStops")]
         // 中でインタフェースを使うクラス（XHold）は、使われないと宣言したファイルで元に戻すので、宣言したファイルの出力が変わる。
-        // 補助メソッドの名前（__if_Area__call）が宣言したファイルに出入りするので、足あとの検査で全部になる（全部のときと同じならよい）
-        [TestCase("IXShape c = new XCircle(); v += c.Area();", "v += c.Area();", "v += c.Area(); var h = new XHold(); v += h.Get();", false, TestName = "UsedClass_FirstUseOfAClassThatUsesAnInterface")]
-        [TestCase("IXShape c = new XCircle(); v += c.Area(); var h = new XHold(); v += h.Get();", " var h = new XHold(); v += h.Get();", "", false, TestName = "UsedClass_LastUseOfAClassThatUsesAnInterfaceStops")]
+        // 補助メソッドの名前（__if_Area__call）が宣言したファイルに出入りする（#250 で、足あとの検査で見逃すようにした）
+        [TestCase("IXShape c = new XCircle(); v += c.Area();", "v += c.Area();", "v += c.Area(); var h = new XHold(); v += h.Get();", true, TestName = "UsedClass_FirstUseOfAClassThatUsesAnInterface")]
+        [TestCase("IXShape c = new XCircle(); v += c.Area(); var h = new XHold(); v += h.Get();", " var h = new XHold(); v += h.Get();", "", true, TestName = "UsedClass_LastUseOfAClassThatUsesAnInterfaceStops")]
         public void UsingAPlainClassForTheFirstOrLastTimeStaysIncremental(string b, string from, string to, bool stays)
         {
             Lower("base", CrossFiles("v += 1;", b));
@@ -451,6 +451,79 @@ public class XHold { public IXShape S; public int Get() { return S == null ? 0 :
             TestSource[] edited = Files(to);
             var (texts, summary) = Lower("inc", edited);
             Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+        }
+
+        // ---- インタフェースの補助メソッド（__if_）を足あとの検査で見逃す（#250） ----
+
+        private const string IfCall = "IXShape s = new XSquare(); v += s.Area();";
+        private const string IfIs = "object o = new XCircle(); if (o is IXShape) v += 1;";
+
+        private static TestSource[] IfFiles(string baseBody, string derivedBody, string holdBody, string partA, string partB, string user) => new[]
+        {
+            new TestSource("XShapes.cs", CrossShapes),
+            // 基底と派生のビヘイビア：両方に同じ名前の補助メソッドができると、派生の側の名前を変える（#111）
+            new TestSource("IfBase.cs", "using UdonSharp;\nusing UnityEngine;\npublic class IfBase : UdonSharpBehaviour\n{\n    public virtual void Run()\n    {\n        int v = 1;\n" + baseBody + "\n        Debug.Log(v);\n    }\n}"),
+            new TestSource("IfDerived.cs", "using UnityEngine;\npublic class IfDerived : IfBase\n{\n    public override void Run()\n    {\n        int v = 2;\n" + derivedBody + "\n        Debug.Log(v);\n    }\n}"),
+            // 普通のクラスの中で、インタフェースのメソッドを呼ぶ（補助メソッドは普通のクラスの中にでき、使うビヘイビアへ写す）
+            new TestSource("IfHold.cs", "public class IfHold\n{\n    public int Get()\n    {\n        int v = 0;\n" + holdBody + "\n        return v;\n    }\n}"),
+            new TestSource("IfHoldUser.cs", CrossBehaviour("IfHoldUser", "", "var h = new IfHold(); v += h.Get();")),
+            // partial のビヘイビア（別のファイルの部分）
+            new TestSource("IfPartA.cs", "using UdonSharp;\nusing UnityEngine;\npublic partial class IfPart : UdonSharpBehaviour\n{\n    private void Start()\n    {\n        int v = 1;\n" + partA + "\n        Debug.Log(v + More());\n    }\n}"),
+            new TestSource("IfPartB.cs", "public partial class IfPart\n{\n    private int More()\n    {\n        int v = 0;\n" + partB + "\n        return v;\n    }\n}"),
+            new TestSource("IfUser.cs", CrossBehaviour("IfUser", "", user)),
+        }.Concat(Enumerable.Range(0, 8).Select(i => new TestSource($"IfPad{i}.cs",
+            $"using UdonSharp;\npublic class IfPad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
+
+        /// <summary>
+        /// ビヘイビアが初めてインタフェースのメソッドを呼ぶ・呼ぶのをやめる・is で確かめる。補助メソッドが増えても減っても、全部にせず、全部のときと同じ（#250）。
+        /// 基底と派生（名前の付け替え #111）、普通のクラスの中、partial の別のファイルの部分でも同じ
+        /// </summary>
+        // ふつうのビヘイビア
+        [TestCase(5, "v += 2;", IfCall, TestName = "If_FirstCall")]
+        [TestCase(5, IfCall, "v += 2;", TestName = "If_LastCallStops")]
+        [TestCase(5, "v += 2;", IfIs, TestName = "If_FirstIs")]
+        // 基底が初めて呼ぶ（派生はもう呼んでいる）→ 派生の側の補助メソッドの名前が変わる。やめると元に戻る
+        [TestCase(0, "v += 2;", IfCall, TestName = "If_BaseStartsCallingWhileTheDerivedCalls")]
+        [TestCase(0, IfCall, "v += 2;", TestName = "If_BaseStopsCallingWhileTheDerivedCalls")]
+        // 派生が初めて呼ぶ（基底はもう呼んでいる）
+        [TestCase(1, "v += 2;", IfCall, TestName = "If_DerivedStartsCallingWhileTheBaseCalls")]
+        // 普通のクラスの中で、初めて呼ぶ・やめる
+        [TestCase(2, "v += 2;", IfCall, TestName = "If_PlainClassStartsCalling")]
+        [TestCase(2, IfCall, "v += 2;", TestName = "If_PlainClassStopsCalling")]
+        // partial の別のファイルの部分で、初めて呼ぶ（もう一方の部分はもう呼んでいる）・やめる
+        [TestCase(4, "v += 2;", IfCall, TestName = "If_OtherPartStartsCalling")]
+        [TestCase(4, IfCall, "v += 2;", TestName = "If_OtherPartStopsCalling")]
+        // partial の両方で初めて呼ぶ（もう一方の部分は呼んでいない）
+        [TestCase(3, "v += 2;", IfCall, TestName = "If_PartStartsCallingAlone")]
+        public void InterfaceHelpersStayIncremental(int slot, string from, string to)
+        {
+            // 編集する場所（slot）以外は、それぞれの形の前提にする：基底・派生・普通のクラス・partial の一方・ほかのビヘイビア
+            string[] Bodies(string body)
+            {
+                string[] b = { IfCall, IfCall, "v += 2;", IfCall, "v += 2;", "v += 2;" };
+                if (slot == 1) b[0] = IfCall;
+                if (slot == 3) { b[3] = "v += 2;"; b[4] = "v += 2;"; }
+                int at = slot == 0 ? 0 : slot == 1 ? 1 : slot == 2 ? 2 : slot == 3 ? 3 : slot == 4 ? 4 : 5;
+                b[at] = body;
+                return b;
+            }
+            TestSource[] Files(string body)
+            {
+                string[] b = Bodies(body);
+                return IfFiles(b[0], b[1], b[2], b[3], b[4], b[5]);
+            }
+            Lower("base", Files(from));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = Files(to);
+            var (texts, summary) = Lower("inc", edited);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+            Assert.That(summary, Does.StartWith("incremental"));
+
+            // 戻す（続けて変更分だけ）
+            var (back, again) = Lower("back", Files(from));
+            Assert.That(back, Is.EqualTo(Full("full2", Files(from))), again);
+            Assert.That(again, Does.StartWith("incremental"));
         }
 
         [Test]

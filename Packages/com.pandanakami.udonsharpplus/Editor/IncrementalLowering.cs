@@ -692,6 +692,7 @@ internal static volatile bool LogEnabled;
                     if (!dirty.Contains(home))
                         stale.Add(home);
                 }
+                HashSet<string> dirtyMembers = null;
                 if (stale.Count == 0)
                 {
                     // 足あと：書き換え直したファイルの出力で、ほかのファイルとつながる名前（写し・生成クラス・補助メソッドなど）の組が、
@@ -703,10 +704,21 @@ internal static volatile bool LogEnabled;
                         HashSet<string> now = Footprint(outputs[i]), before = Footprint(was.output);
                         if (!now.SetEquals(before))
                         {
-                            // そのビヘイビアの中だけの名前（写し・中継メソッド）の差は、見逃す（#244）
-                            HashSet<string> local = LocalMembers(outputs[i]);
-                            local.UnionWith(LocalMembers(was.output));
+                            // そのビヘイビアの中だけの名前（写し・中継メソッド）の差は、見逃す（#244）。
+                            // partial のクラスの写しは、相手の部分のファイルに置くことがある。相手も書き換え直すので、書き換え直したファイルのどれかで宣言していればよい（#250）
+                            if (dirtyMembers == null)
+                            {
+                                dirtyMembers = new HashSet<string>(StringComparer.Ordinal);
+                                foreach (int d in dirty)
+                                {
+                                    dirtyMembers.UnionWith(LocalMembers(outputs[d]));
+                                    if (oldByPath.TryGetValue(current[d].path, out Record dw))
+                                        dirtyMembers.UnionWith(LocalMembers(dw.output));
+                                }
+                            }
+                            HashSet<string> local = dirtyMembers;
                             bool Local(string name) => IsLocalFootprint(name, local, families) || IsKnownGenericCopy(name, oldByPath.Values) || handledCopies.Contains(name)
+                                || IsInterfaceSlot(name, cache.pins)
                                 || families.AllHoldersIn(name, dirty) || families.Unchanged(name, changedGenerated);
                             now.RemoveWhere(Local);
                             before.RemoveWhere(Local);
@@ -815,7 +827,8 @@ internal static volatile bool LogEnabled;
         ///   - デリゲートの中継メソッド・受け渡しのフィールド（__dlg_K__lambda0__LocB・__dlg_K__p0 など）：SendCustomEvent で
         ///     名前の文字列を使ってそのビヘイビアを呼ぶので、ほかのファイルは名前を知らなくてよい
         /// 生成したクラスの写し（__cls___Anon_…・__cls___dlg_K…）は、そのクラスが前回の結果にあるときだけ（使うファイルは families でまとめて書き換える）。
-        /// インタフェースの補助メソッド（__if_）・ジェネリックの写し（SwBox__int）・生成したクラスそのものの定義は、ここに入れない（今のまま全部にする）
+        ///   - インタフェースの補助メソッド（__if_K__call など。#250）：呼び出しを書いたクラスの private static
+        /// ジェネリックの写し（SwBox__int）・生成したクラスそのものの定義は、ここに入れない（写しは、宣言したファイルを書き換え直すときだけ別に見逃す）
         /// </summary>
         private static bool IsLocalFootprint(string name, HashSet<string> localMembers, GeneratedFamilies families)
         {
@@ -823,7 +836,28 @@ internal static volatile bool LogEnabled;
                 return false;
             if (name.StartsWith("__cls___", StringComparison.Ordinal))
                 return families.NamesIn(name).Count > 0;
-            return name.StartsWith("__cls_", StringComparison.Ordinal) || name.StartsWith("__dlg_", StringComparison.Ordinal);
+            // インタフェースの補助メソッド（__if_K__call・__if_K__is・__if_K__as）：呼び出しを書いたクラスの中に private static で作り、
+            // ほかのファイルからは呼ばない（#250）。基底と派生で名前が重なったときの名前の付け替え（#111）は、派生のファイルが材料に入り、
+            // 宣言の名前が変わるので、材料のファイルの検査で書き換え直す
+            return name.StartsWith("__cls_", StringComparison.Ordinal) || name.StartsWith("__dlg_", StringComparison.Ordinal)
+                || name.StartsWith("__if_", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// インタフェースのメソッドの引数・戻り値を受け渡す名前（Area__ret・Hit__int__p0。InterfaceNaming）で、覚えたインタフェースのメソッドのもの（#250）。
+        /// 名前はシグネチャだけで決まり、実装するビヘイビアは呼ぶ側があるかどうかによらず持つので、呼ぶ側が増えても減っても、ほかのファイルは変わらない
+        /// </summary>
+        private static bool IsInterfaceSlot(string name, Pins pins)
+        {
+            if (pins == null)
+                return false;
+            foreach (string key in pins.helperKeys)
+            {
+                string signature = System.Text.RegularExpressions.Regex.Replace(key, @"__r\d+$", "");
+                if (name == signature + "__ret" || System.Text.RegularExpressions.Regex.IsMatch(name, "^" + System.Text.RegularExpressions.Regex.Escape(signature) + @"__p\d+$"))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>
