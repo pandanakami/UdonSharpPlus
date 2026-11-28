@@ -983,6 +983,25 @@ public class BoxMaker : UdonSharpBehaviour { private IBox _b; private void Start
             Assert.That(rewritten.Any(p => p.Contains("BPad")), Is.False, "ほかのファイルは書き換えない");
         }
 
+        /// <summary>
+        /// 全部のままの形（#243 の方針）：プロジェクトで初めてジェネリックのクラスを使う（枠が増え、あとの枠の位置がずれることがある）、
+        /// 最後の写しをやめる（枠が消える）。どちらも全部のときと同じ。
+        /// （型引数のあるインタフェース IF_A&lt;T&gt; の形は、UdonSharp Plus が対応していないので起きない）
+        /// </summary>
+        [TestCase("v += 2;", BInt, "full (new class number block", TestName = "Block_FirstUseOfAGenericClassLowersEverything")]
+        [TestCase(BInt, "v += 2;", "full (class number block emptied", TestName = "Block_LastUseOfAGenericClassLowersEverything")]
+        public void FormsThatStillLowerEverythingMatchTheFullLowering(string before, string after, string reason)
+        {
+            TestSource[] Files(string f2) => BlockFiles(BSq, f2, BSq);
+            Lower("base", Files(before));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = Files(after);
+            var (texts, summary) = Lower("inc", edited);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+            Assert.That(summary, Does.StartWith(reason));
+        }
+
         /// <summary>枠が溢れる（4 つ目の写し）と、枠が広がり、あとの枠の位置がずれるので全部。写しを減らして枠に収まるうちは、変更分だけ</summary>
         [TestCase(BInt + BFloat + BDouble, BInt + BFloat + BDouble + BLong, false, TestName = "Block_OverflowLowersEverything")]
         [TestCase(BInt + BFloat + BDouble, BInt + BDouble, true, TestName = "Block_RemovingATypeArgumentStaysIncremental")]
