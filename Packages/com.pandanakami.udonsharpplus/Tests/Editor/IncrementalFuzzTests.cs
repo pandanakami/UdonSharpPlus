@@ -70,7 +70,10 @@ namespace UdonSharpPlus.Tests
             ("FzWrap.cs", "public class FzWrap\n{\n    private FzCounter _c = new FzCounter();\n    public int Bump(int n) { _c.Add(n); return _c.Value; }\n}\n"),
             ("FzShapes.cs", "public class FzSquare : IFzShape { public int S = 2; public int Area() { return S * S; } }\n" +
                 "public class FzCircle : IFzShape { public int R = 3; public int Area() { return R * R * 3; } }\n" +
-                "public class FzBox<T> : IFzShape\n{\n    private T _v; private int _n;\n    public FzBox(T v, int n) { _v = v; _n = n; }\n    public T Get() { return _v; }\n    public int Area() { return _n; }\n}\n"),
+                "public class FzBox<T> : IFzShape\n{\n    private T _v; private int _n;\n    public FzBox(T v, int n) { _v = v; _n = n; }\n    public T Get() { return _v; }\n    public int Area() { return _n; }\n}\n" +
+                // どこでも使っていないジェネリックのクラス（インタフェースのあるもの・ないもの）。編集で、初めて使う・最後の使いをやめるが起きる（#252）
+                "public class FzRing<T> : IFzShape { private T _v; public FzRing(T v) { _v = v; } public int Area() { return 7; } }\n" +
+                "public class FzPlain<T> { private T _v; public FzPlain(T v) { _v = v; } public T Get() { return _v; } }\n"),
             ("FzHits.cs", "public class FzHitA : IFzHit { public int Power() { return 1; } }\npublic class FzHitB : IFzHit2 { public int Power() { return 2; } }\n" +
                 "public class FzHitBox<T> : IFzHit { private T _v; public FzHitBox(T v) { _v = v; } public T Get() { return _v; } public int Power() { return 3; } }\n"),
             // ジェネリックメソッドの写しは、宣言したこのファイルに置く。拡張メソッド（v.Same()）は、呼ぶ側にクラスの名前が出ない
@@ -78,7 +81,9 @@ namespace UdonSharpPlus.Tests
                 "    public static int Twice(int x) { return x * 2; }\n    /*UTIL*/\n}\n"),
             ("FzCalc.cs", "public class FzCalc\n{\n    public int Apply(int v)\n    {\n        System.Func<int, int> f = x => x + 1;\n        /*CALC*/\n        return f(v);\n    }\n}\n"),
             ("FzBaseB.cs", Head + "public abstract class FzBaseB : UdonSharpBehaviour\n{\n    public int baseCount = 4;\n    public virtual int V() { return baseCount; }\n}\n"),
-            ("FzB1.cs", Behaviour("FzB1", "        var c = new FzCounter(); c.Add(v); v = c.Value;\n        IFzShape s = new FzSquare(); v += s.Area();\n")),
+            ("FzB1.cs", Behaviour("FzB1", "        var c = new FzCounter(); c.Add(v); v = c.Value;\n        IFzShape s = new FzSquare(); v += s.Area();\n        /*EDITG*/\n")),
+            // インタフェースのメソッドをもう呼んでいるビヘイビア。ジェネリックのクラスの新しい型引数を足しても、補助メソッドは増えない（#243 の型番号の枠の処理に届く。#252）
+            ("FzB15.cs", Behaviour("FzB15", "        IFzShape s = new FzCircle(); v += s.Area();\n        /*EDITG*/\n")),
             ("FzB2.cs", Behaviour("FzB2", "        var w = new FzWrap(); v = w.Bump(v);\n        IFzShape b = new FzBox<int>(1, 2); v += b.Area();\n")),
             ("FzB3.cs", Behaviour("FzB3", "        var p = new { A = v, B = \"b\" }; v += p.Equals(new { A = 1, B = \"b\" }) ? 1 : 0;\n        v += new FzCalc().Apply(v);\n")),
             ("FzB4.cs", Behaviour("FzB4", "        var t = (v, 1.5f); v += t == (1, 1.5f) ? 1 : 0;\n        IFzHit h = new FzHitA(); v += h.Power();\n")),
@@ -195,6 +200,26 @@ namespace UdonSharpPlus.Tests
             $"v += Pick<int>(v, {k}, false);",
         };
 
+        private static readonly string[] GenericTypes = { "int", "string", "float", "double", "long", "bool" };
+        private static readonly string[] GenericValues = { "3", "\"s\"", "1.5f", "2.5", "5L", "true" };
+
+        /// <summary>
+        /// インタフェースのメソッドをもう呼んでいるファイル（FzB1・FzB15）で書く、ジェネリックのクラスの文（#252）。型引数は 6 種類なので、
+        /// FzBox の型番号の枠（3 つまで 4）が溢れることもある。FzRing・FzPlain は、ほかで使っていないので、初めて使う・最後の使いをやめるが起きる
+        /// </summary>
+        private static string[] GenericStatements(System.Random r, int n, int k)
+        {
+            int ti = r.Next(GenericTypes.Length);
+            string t = GenericTypes[ti], val = GenericValues[ti];
+            return new[]
+            {
+                $"IFzShape zg{n} = new FzBox<{t}>({val}, {k}); v += zg{n}.Area();",
+                $"IFzShape zg{n} = new FzBox<{t}>({val}, {k}); v += zg{n}.Area();",
+                $"IFzShape zr{n} = new FzRing<{t}>({val}); v += zr{n}.Area();",
+                $"var zp{n} = new FzPlain<{t}>({val}); Debug.Log(zp{n}.Get());",
+            };
+        }
+
         /// <summary>FzEnemy を使うファイル（FzAttack）だけで書ける文</summary>
         private static string[] AttackStatements(int n, int k) => new[]
         {
@@ -258,7 +283,14 @@ namespace UdonSharpPlus.Tests
                 z.Applied.Add((z.Files[user].File, call));
                 return $"ext {z.Files[ext].File}: {decl.Trim()} + {z.Files[user].File}: {call.Trim()}";
             }
-            if (roll < 80 && sub == 2)
+            if (roll < 80 && sub == 3)
+            {
+                // ジェネリックのクラスの新しい型引数・初めて使う・最後の使い（#252）
+                string[] generic = GenericStatements(r, n, k);
+                slot = "/*EDITG*/";
+                ins = generic[r.Next(generic.Length)] + " ";
+            }
+            else if (roll < 80 && sub == 2)
             {
                 // インタフェースを実装したビヘイビアを、ほかのビヘイビアから使う文
                 string[] attack = AttackStatements(n, k);
@@ -376,6 +408,7 @@ namespace UdonSharpPlus.Tests
             {
                 var before = z.Files.ToList();
                 var appliedBefore = z.Applied.ToList();
+                string cacheBefore = File.Exists(cache) ? File.ReadAllText(cache) : null;
                 int count = z.Rng.Next(10) < 7 ? 1 : 2;
                 var edits = Enumerable.Range(0, count).Select(_ => Edit(z)).ToList();
                 string head = $"#{step} [{string.Join(" ; ", edits)}]";
@@ -386,8 +419,11 @@ namespace UdonSharpPlus.Tests
                 {
                     if (inc.Errors)
                     {
-                        // 全部の書き換えでもエラーになる編集（書けない形）は取り消す。キャッシュは前の段のまま
+                        // 全部の書き換えでもエラーになる編集（書けない形）は取り消す。C# のエラー（呼ぶ拡張メソッドを消したなど）は
+                        // 書き換えのあとの U# のコンパイルで出るので、書き換えの結果はキャッシュに入っている。ファイルと揃うよう、キャッシュも段の前に戻す
                         reverted++;
+                        if (cacheBefore != null)
+                            File.WriteAllText(cache, cacheBefore);
                         z.Files = before;
                         z.Applied.Clear();
                         z.Applied.AddRange(appliedBefore);
