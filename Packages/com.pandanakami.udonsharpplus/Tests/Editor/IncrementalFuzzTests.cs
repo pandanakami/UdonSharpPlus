@@ -54,7 +54,7 @@ namespace UdonSharpPlus.Tests
         /// </summary>
         private static List<(string File, string Text)> Corpus() => CorpusFiles()
             // ほかとつながらないビヘイビア。実際のプロジェクトにも多く、関係するファイルの割合（6 割で全部にする）を実際に近くし、比べる段を増やす
-            .Concat(Enumerable.Range(0, 8).Select(i => ($"FzPad{i}.cs", Behaviour($"FzPad{i}", $"        v += {i};\n"))))
+            .Concat(Enumerable.Range(0, 13).Select(i => ($"FzPad{i}.cs", Behaviour($"FzPad{i}", $"        v += {i};\n"))))
             .ToList();
 
         private static List<(string File, string Text)> CorpusFiles() => new List<(string, string)>
@@ -66,7 +66,7 @@ namespace UdonSharpPlus.Tests
                 "        System.Func<string, int> g = s => s.Length; v += g(\"ab\");\n" +
                 "        var l = new System.Collections.Generic.List<int> { v, 2 }; v += System.Linq.Enumerable.Count(l, x => x > 1);\n")),
             ("FzIfaces.cs", "public interface IFzShape { int Area(); }\npublic interface IFzHit { int Power(); }\npublic interface IFzHit2 { int Power(); }\n"),
-            ("FzCounter.cs", "public class FzCounter\n{\n    public int Value = 1;\n    public void Add(int n) { Value += n; }\n    /*COUNTER*/\n}\n"),
+            ("FzCounter.cs", "public class FzCounter\n{\n    public int Value = 1;\n    public int Double => Value * 2;\n    public void Add(int n) { Value += n; }\n    /*COUNTER*/\n}\n"),
             ("FzWrap.cs", "public class FzWrap\n{\n    private FzCounter _c = new FzCounter();\n    public int Bump(int n) { _c.Add(n); return _c.Value; }\n}\n"),
             ("FzShapes.cs", "public class FzSquare : IFzShape { public int S = 2; public int Area() { return S * S; } }\n" +
                 "public class FzCircle : IFzShape { public int R = 3; public int Area() { return R * R * 3; } }\n" +
@@ -104,7 +104,25 @@ namespace UdonSharpPlus.Tests
             // 拡張メソッドだけのクラス。編集で宣言と呼ぶ側を一緒に足す（呼ぶ側にクラスの名前が出ない）
             ("FzExt.cs", "public static class FzExt\n{\n    public static int Inc(this int q) { return q + 1; }\n    /*EXT*/\n}\n"),
             // 戻り値の型だけで使うクラス（呼ぶ側に FzCounter・FzBox の名前が出ない）
-            ("FzMaker.cs", "public static class FzMaker\n{\n    public static FzCounter Make() { return new FzCounter(); }\n    public static FzBox<string> Boxed() { return new FzBox<string>(\"m\", 5); }\n}\n"),
+            // インタフェースを実装したビヘイビアと、それをほかのビヘイビアから使う形（is・as、メソッドをデリゲートに、演算子、ネットワークのイベント）
+            ("FzIDamage.cs", "public interface IFzDamage { int Damage(int n); }\n"),
+            ("FzEnemy.cs", Behaviour("FzEnemy", "        v += Echo<int>(v);\n",
+                "    public int hp = 5;\n    public int Damage(int n) { hp -= n; return hp; }\n    public void Ping() { count++; }\n" +
+                "    public int Pub(int x) { return count + x; }\n    private int Priv(int x) { return count * x; }\n    public System.Func<int, int> MakePriv() { return Priv; }\n" +
+                "    public T Echo<T>(T x) { return x; }\n    public static int operator +(FzEnemy e, int n) { return e.count * 10 + n; }\n")
+                .Replace(": UdonSharpBehaviour", ": UdonSharpBehaviour, IFzDamage")),
+            ("FzAttack.cs", Behaviour("FzAttack",
+                "        if (any is IFzDamage) { IFzDamage d = (IFzDamage)any; v += d.Damage(1); }\n" +
+                "        if (enemy != null)\n        {\n            System.Func<int, int> p = enemy.Pub; v = p(v);\n            v = enemy.MakePriv()(v);\n            v = enemy + v;\n" +
+                "            enemy.SendCustomNetworkEvent(VRC.Udon.Common.Interfaces.NetworkEventTarget.All, nameof(FzEnemy.Ping));\n        }\n        /*EDITY*/\n",
+                "    public FzEnemy enemy;\n    public UdonSharpBehaviour any;\n")),
+            // 基底と派生にまたがるクロージャ・ローカル関数・プロパティ
+            ("FzBaseC.cs", Head + "public abstract class FzBaseC : UdonSharpBehaviour\n{\n    public int hp = 3;\n    public virtual int V(int x) { return x + hp; }\n" +
+                "    public System.Func<int, int> D() { System.Func<int, int> f = x => x * hp; return f; }\n    public int Hp2 => hp * 2;\n}\n"),
+            ("FzB14.cs", Behaviour("FzB14", "        int Sq(int x) => x * x;\n        v += Sq(v);\n        v = D()(v);\n        v = D7()(v);\n        v += Hp2;\n",
+                "    public override int V(int x) { return x * 100 + hp; }\n    public System.Func<int, int> D7() { int k = 9; return x => V(x) + k; }\n")
+                .Replace(": UdonSharpBehaviour", ": FzBaseC")),
+            ("FzMaker.cs","public static class FzMaker\n{\n    public static FzCounter Make() { return new FzCounter(); }\n    public static FzBox<string> Boxed() { return new FzBox<string>(\"m\", 5); }\n}\n"),
         };
 
         // ---- 編集 ----------------------------------------------------------------------------------
@@ -155,6 +173,11 @@ namespace UdonSharpPlus.Tests
                 ($"var zD{n} = new System.Collections.Generic.Dictionary<string, int>(); zD{n}[\"a\"] = v; v += zD{n}[\"a\"];", false),
                 ($"v += v switch {{ 1 => {k}, 2 => 3, _ => 0 }};", false),
                 ($"var zI{n} = new {{ A = v, B = \"b\" }}; Debug.Log($\"{{zI{n}}} {{v}}\");", true),
+                ($"int zl{n}(int x) => x + {k}; v = zl{n}(v);", false),
+                ($"int zm{n}(int x) => x + v; System.Func<int, int> zn{n} = zm{n}; v = zn{n}({k});", true),
+                ($"IFzDamage zd{n} = GetComponent<FzEnemy>(); if (zd{n} != null) v += zd{n}.Damage({k});", false),
+                ($"var zc{n} = GetComponent<FzBaseC>(); if (zc{n} != null) v = zc{n}.D()(v) + zc{n}.Hp2;", true),
+                ($"v += new FzCounter().Double;", false),
                 ($"v += v.Inc();", false),
                 ($"v += FzMaker.Make().Value;", false),
                 ($"v += FzMaker.Boxed().Area();", false),
@@ -170,6 +193,19 @@ namespace UdonSharpPlus.Tests
             $"Debug.Log(Pick(\"a\", \"b\", true));",
             $"var zq{n} = new Sq(); zq{n}.S = {k}; v += zq{n}.Area();",
             $"v += Pick<int>(v, {k}, false);",
+        };
+
+        /// <summary>FzEnemy を使うファイル（FzAttack）だけで書ける文</summary>
+        private static string[] AttackStatements(int n, int k) => new[]
+        {
+            $"if (enemy != null) v += enemy.Damage({k});",
+            $"if (any is IFzDamage) v += ((IFzDamage)any).Damage({k});",
+            $"IFzDamage zq{n} = any as IFzDamage; if (zq{n} != null) v += zq{n}.Damage(1);",
+            $"if (enemy != null) {{ System.Func<int, int> zp{n} = enemy.Pub; v = zp{n}(v); }}",
+            $"if (enemy != null) v = enemy.MakePriv()(v);",
+            $"if (enemy != null) v = enemy + {k};",
+            $"if (enemy != null) v += enemy.Echo<int>({k});",
+            $"if (enemy != null) enemy.SendCustomNetworkEvent(VRC.Udon.Common.Interfaces.NetworkEventTarget.Owner, nameof(FzEnemy.Ping));",
         };
 
         /// <summary>編集を 1 つ当てて、その説明を返す</summary>
@@ -222,7 +258,14 @@ namespace UdonSharpPlus.Tests
                 z.Applied.Add((z.Files[user].File, call));
                 return $"ext {z.Files[ext].File}: {decl.Trim()} + {z.Files[user].File}: {call.Trim()}";
             }
-            if (roll < 80 && sub == 0)
+            if (roll < 80 && sub == 2)
+            {
+                // インタフェースを実装したビヘイビアを、ほかのビヘイビアから使う文
+                string[] attack = AttackStatements(n, k);
+                slot = "/*EDITY*/";
+                ins = attack[r.Next(attack.Length)] + " ";
+            }
+            else if (roll < 80 && sub == 0)
             {
                 // using static・using の別名を使う文（呼ぶ側に、宣言したクラスの名前が出ない）
                 string[] alias = AliasStatements(n, k);
