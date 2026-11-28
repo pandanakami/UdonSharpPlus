@@ -526,6 +526,25 @@ public class XHold { public IXShape S; public int Get() { return S == null ? 0 :
             Assert.That(again, Does.StartWith("incremental"));
         }
 
+        /// <summary>
+        /// 同じ普通のクラス・インタフェースを使うビヘイビアが多くても、1 つの本文を直したときは、ほかの使う側を材料に入れない（#247）。
+        /// 前は、使う型を宣言したファイルの、すべての使う側を入れていた（つながりの多いプロジェクトで、6 割を超えて全部になっていた）
+        /// </summary>
+        [Test]
+        public void EditingOneUserOfASharedClassDoesNotPullInTheOtherUsers()
+        {
+            TestSource[] Files(string first) => new[] { new TestSource("XUtil.cs", CrossUtil), new TestSource("XShapes.cs", CrossShapes) }
+                .Concat(Enumerable.Range(0, 8).Select(i => new TestSource($"XU{i}.cs", CrossBehaviour($"XU{i}", "",
+                    (i == 0 ? first : $"v += {i};") + " v += XUtil.Twice(v); var c = new XBox(); v += c.Area();")))).ToArray();
+            Lower("base", Files("v += 0;"));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = Files("v += 100;");
+            var (texts, summary) = Lower("inc", edited);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+            Assert.That(summary, Does.StartWith("incremental (changed 1, rewritten 1, run 3/"), "直したファイルと、使う型を宣言したファイル 2 つだけ");
+        }
+
         [Test]
         public void EditingAPlainClassAlsoLowersTheFilesThatUseIt()
         {

@@ -745,7 +745,8 @@ internal static volatile bool LogEnabled;
                     break;
                 }
                 Restore();
-                if (round >= 2)
+                // 書き換え直すファイルを足し直すのは 5 回まで（#247 で材料を絞ったので、足し直す回が増えた）
+                if (round >= 4)
                 {
                     LastSummary = "full (generated classes keep changing)";
                     return false;
@@ -1316,7 +1317,10 @@ internal static volatile bool LogEnabled;
 
         /// <summary>
         /// 書き換えに必要なファイル：dirty が使う型を宣言するファイル・部分クラス・基底に使う派生（前向き）と、
-        /// それらの型を使うファイル（後ろ向き。使われ方で出力が変わるものがあるため）と、そのファイルの前向き
+        /// dirty 自身が宣言する型を使うファイル（後ろ向き）と、そのファイルの前向き。
+        /// 前は、前向きでたどったファイル（使う型を宣言したファイル）の型を使うファイルも、すべて入れていた（使われ方で出力が変わるもののため）。
+        /// それらは、覚えた値（型番号・補助メソッドの名前・使われている普通のクラスの組）、生成クラスの定義の比べ（#241）、
+        /// インタフェースの実装クラス（前向きの派生）、ジェネリックの型を使うファイル（下）で扱うようになったので、外した（#247）
         /// </summary>
         private static HashSet<int> Closure(HashSet<int> dirty, List<Record> files, Indexes index, Pins pins = null)
         {
@@ -1348,7 +1352,7 @@ internal static volatile bool LogEnabled;
 
             HashSet<int> set1 = Forward(dirty);
             var users = new HashSet<int>();
-            foreach (int i in set1)
+            foreach (int i in dirty)
                 foreach (string d in files[i].declared)
                     foreach (int k in index.Users(d))
                         users.Add(k);
