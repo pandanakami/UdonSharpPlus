@@ -53,7 +53,7 @@ namespace UdonSharpPlus.Tests
         /// FzB0 は、生成したクラスを多く使う「置き場所」になる（1 つのファイルに複数の生成したクラスが並ぶ形。#241 の印の件）
         /// </summary>
         private static List<(string File, string Text)> Corpus() => CorpusFiles()
-            // ほかとつながらないビヘイビア。実際のプロジェクトにも多く、関係するファイルの割合（6 割で全部にする）を実際に近くし、比べる段を増やす
+            // ほかとつながらないビヘイビア。実際のプロジェクトにも多く、関係するファイルの割合（4 割を超えると全部にする）を実際に近くし、比べる段を増やす
             .Concat(Enumerable.Range(0, 13).Select(i => ($"FzPad{i}.cs", Behaviour($"FzPad{i}", $"        v += {i};\n"))))
             .ToList();
 

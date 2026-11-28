@@ -784,7 +784,10 @@ public class ChainUser : UdonSharpBehaviour
         [Test]
         public void EditingTheEndOfAChainRelowersTheBehaviour()
         {
-            TestSource[] Files(string box) => new[] { new TestSource("ChainUser.cs", Chain), new TestSource("Middle.cs", MiddleSource), new TestSource("Box.cs", box) };
+            // ほかとつながらないビヘイビアを足して、関係するファイルの割合（4 割を超えると全部）を実際に近くする（#253）
+            TestSource[] Files(string box) => new[] { new TestSource("ChainUser.cs", Chain), new TestSource("Middle.cs", MiddleSource), new TestSource("Box.cs", box) }
+                .Concat(Enumerable.Range(0, 4).Select(i => new TestSource($"CPad{i}.cs",
+                    $"using UdonSharp;\npublic class CPad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
             Lower("base", Files(BoxSource));
             IncrementalLowering.LaunchDoneOverride = true;
 
@@ -929,7 +932,10 @@ public class HitUser : UdonSharpBehaviour
                     new TestSource("BoxMaker.cs", @"using UdonSharp;
 using UnityEngine;
 public class BoxMaker : UdonSharpBehaviour { private IBox _b; private void Start() { _b = new Box<int>(1); Debug.Log(_b.Power()); } }"),
-                }).ToArray();
+                })
+                // ほかとつながらないビヘイビアを足して、関係するファイルの割合（4 割を超えると全部）を実際に近くする（#253）
+                .Concat(Enumerable.Range(0, 6).Select(i => new TestSource($"GPad{i}.cs",
+                    $"using UdonSharp;\npublic class GPad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
             Lower("base", Files(HitUser));
             IncrementalLowering.LaunchDoneOverride = true;
 

@@ -19,7 +19,7 @@ namespace UdonSharpPlus
     /// そこで、前回の書き換えの出力をファイルごとにキャッシュ（Library）し、変えたファイル（と、それに関係するファイル）だけを書き換える。
     /// - キャッシュのキーは、元のソースの内容のハッシュ（時刻ではない）と、SDK・パッケージ・参照するアセンブリの版
     /// - Unity を起動して最初のコンパイル、設定が「全部」、キャッシュがない・版が違うときは、全部を書き換える
-    /// - 関係するファイルが多いとき（6 割以上）・書き換えでエラーが出たときも、全部を書き換える
+    /// - 関係するファイルが多いとき（4 割を超える）・書き換えでエラーが出たときも、全部を書き換える
     /// 生成するクラス（匿名型・タプルなど）を置くファイルは、全体のときと変わることがある（正しく動くコードにはなる）。
     /// 確かめるとき（メニューの Verify）は、全体も書き換えて、違いを数える
     /// </summary>
@@ -484,7 +484,9 @@ internal static volatile bool LogEnabled;
                         if (families.HomeOf(g) >= 0)
                             seeds.Add(families.HomeOf(g));
                 HashSet<int> closure = Closure(seeds, current, index, cache.pins);
-                if (closure.Count * 10 > n * 6)
+                // 4 割を超えると、1 回の書き換えだけで全部の 6〜8 割の時間がかかり、書き換え直すファイルを足し直す回が入ると全部より遅くなる
+                // （FeatureTests の 144 ファイルで、84 個の書き換えが 26 秒、全部が 31 秒。前は 6 割で、64〜88 秒かかる回があった。#253）
+                if (closure.Count * 10 > n * 4)
                 {
                     LastSummary = $"full (closure {closure.Count}/{n} is too large{(round > 0 ? $", round {round + 1}" : "")})";
                     return false;
@@ -1214,28 +1216,51 @@ internal static volatile bool LogEnabled;
             public HashSet<string> ChangedDefinitions(IEnumerable<string> names, List<(int Index, string Text)> subset)
             {
                 var changed = new HashSet<string>(StringComparer.Ordinal);
-                var parsed = new Dictionary<int, SyntaxNode>();
-                SyntaxNode Root(int i, string text)
+                // ファイルごとに、生成したクラスの定義（名前 → 定義のテキスト）を 1 回だけ解析して作る（#253。前は名前ごとに木をたどり直していた）
+                var parsed = new Dictionary<int, Dictionary<string, string>>();
+                Dictionary<string, string> DefinitionsOf(int i, string text)
                 {
-                    if (!parsed.TryGetValue(i, out SyntaxNode root))
-                        parsed[i] = root = CSharpSyntaxTree.ParseText(text ?? "").GetRoot();
-                    return root;
+                    if (!parsed.TryGetValue(i, out Dictionary<string, string> defs))
+                        parsed[i] = defs = Definitions(text);
+                    return defs;
                 }
+                // 定義を書いているかの下見（正規表現。構文の定義はすべて当たる）。当たらないファイルは解析しない
+                var declared = new Dictionary<int, HashSet<string>>();
+                HashSet<string> DeclaredIn(int i, string text)
+                {
+                    if (!declared.TryGetValue(i, out HashSet<string> set))
+                    {
+                        set = new HashSet<string>(StringComparer.Ordinal);
+                        if (!string.IsNullOrEmpty(text))
+                            foreach (System.Text.RegularExpressions.Match m in GeneratedDeclaration.Matches(text))
+                                set.Add(m.Groups[1].Value);
+                        declared[i] = set;
+                    }
+                    return set;
+                }
+                string DefinitionIn(int i, string text, string name) =>
+                    DeclaredIn(i, text).Contains(name) && DefinitionsOf(i, text).TryGetValue(name, out string d) ? d : null;
                 foreach (string name in names)
                 {
                     int home = HomeOf(name);
-                    string before = home >= 0 ? Definition(Root(-1 - home, _outputs[home]), name) : null;
-                    (int Index, string Text) now = subset.FirstOrDefault(s => s.Text != null && s.Text.IndexOf(name, StringComparison.Ordinal) >= 0
-                        && Definition(Root(s.Index, s.Text), name) != null);
-                    string after = now.Text != null ? Definition(Root(now.Index, now.Text), name) : null;
+                    string before = home >= 0 ? DefinitionIn(-1 - home, _outputs[home], name) : null;
+                    (int Index, string Text) now = subset.FirstOrDefault(s => s.Text != null && DefinitionIn(s.Index, s.Text, name) != null);
+                    string after = now.Text != null ? DefinitionIn(now.Index, now.Text, name) : null;
                     if (before == null || after == null || now.Index != home || before != after)
                         changed.Add(name);
                 }
                 return changed;
             }
 
-            private static string Definition(SyntaxNode root, string name) =>
-                root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().FirstOrDefault(t => t.Identifier.ValueText == name)?.ToString();
+            // 名前が __ で始まる型の定義（同じ名前が複数あれば最初のもの。前の FirstOrDefault と同じ）
+            private static Dictionary<string, string> Definitions(string text)
+            {
+                var defs = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (BaseTypeDeclarationSyntax t in CSharpSyntaxTree.ParseText(text ?? "").GetRoot().DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
+                    if (t.Identifier.ValueText.StartsWith("__", StringComparison.Ordinal) && !defs.ContainsKey(t.Identifier.ValueText))
+                        defs[t.Identifier.ValueText] = t.ToString();
+                return defs;
+            }
         }
 
         /// <summary>
