@@ -321,6 +321,58 @@ public class LocB : UdonSharpBehaviour
             Assert.That(summary, Does.StartWith("incremental (changed 1,"));
         }
 
+        private const string CrossUtil = @"public static class XUtil
+{
+    public static T Pick<T>(T a, T b, bool first) { return first ? a : b; }
+    public static T Same<T>(this T v) { return v; }
+    public static int Twice(int x) { return x * 2; }
+}";
+
+        private const string CrossShapes = @"public interface IXShape { int Area(); }
+public class XSquare : IXShape { public int S = 2; public int Area() { return S * S; } }
+public class XCircle : IXShape { public int R = 3; public int Area() { return R * 3; } }
+public class XBox { public int N = 4; public int Area() { return N; } }
+public static class XMaker { public static XBox Make() { return new XBox(); } }";
+
+        private static string CrossBehaviour(string name, string head, string body) =>
+            head + "using UdonSharp;\nusing UnityEngine;\npublic class " + name + " : UdonSharpBehaviour\n{\n    private void Start()\n    {\n        int v = 1;\n" +
+            body + "\n        Debug.Log(v);\n    }\n}";
+
+        private static TestSource[] CrossFiles(string a, string b, string headB = "") => new[]
+        {
+            new TestSource("XUtil.cs", CrossUtil), new TestSource("XShapes.cs", CrossShapes),
+            new TestSource("XA.cs", CrossBehaviour("XA", "", a)), new TestSource("XB.cs", CrossBehaviour("XB", headB, b)),
+        }.Concat(Enumerable.Range(0, 6).Select(i => new TestSource($"XPad{i}.cs",
+            $"using UdonSharp;\npublic class XPad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
+
+        /// <summary>
+        /// ほかのファイルに置く写し・振り分けの組が、使う側すべてで決まり、呼ぶ側に宣言したクラスの名前が出ないことがある形（#248。小さな材料の自動の比べで見つけたもの）。
+        /// a・b は 2 つのビヘイビアの本文、edit は b の書き換え（from → to）。全部に切り替わってもよいが、結果は全部のときと同じ、エラーも出ない
+        /// </summary>
+        // 見つけたもの：ジェネリックメソッドの写しが、最後の使う側がやめても、宣言したファイルに残っていた
+        [TestCase("v += XUtil.Pick<int>(v, 1, true);", "Debug.Log(XUtil.Pick<string>(\"a\", \"b\", true));", "", "Debug.Log(XUtil.Pick<string>(\"a\", \"b\", true));", "", TestName = "Cross_LastUseOfAGenericMethodTypeArgument")]
+        // 見つけたもの：拡張メソッドを、ほかのファイルで初めて呼ぶと、宣言したファイルが材料に入らず CS1061 になっていた
+        [TestCase("v += v.Same();", "v += 2;", "", "v += 2;", "Debug.Log(\"s\".Same()); v += 2;", TestName = "Cross_FirstCallOfAnExtensionMethod")]
+        // 似た形：拡張メソッドのジェネリックの、最後の使いをやめる
+        [TestCase("v += v.Same();", "Debug.Log(\"s\".Same());", "", "Debug.Log(\"s\".Same());", "", TestName = "Cross_LastUseOfAnExtensionTypeArgument")]
+        // 似た形：using static で初めて呼ぶ（呼ぶところにはクラスの名前が出ない）
+        [TestCase("v += XUtil.Twice(v);", "v += 2;", "using static XUtil;\n", "v += 2;", "v += Twice(v) + Pick<float>(1f, 2f, false) > 0 ? 1 : 0;", TestName = "Cross_FirstCallThroughUsingStatic")]
+        // 似た形：戻り値の型だけで使う（XBox の名前が出ない）
+        [TestCase("v += 1;", "v += 2;", "", "v += 2;", "var b = XMaker.Make(); v += b.Area();", TestName = "Cross_TypeOnlyThroughAReturnValue")]
+        // 似た形：インタフェースの実装クラスを、唯一使っていたファイルがやめる（ほかのファイルの振り分けの case が変わるか）
+        [TestCase("IXShape s = new XSquare(); v += s.Area();", "IXShape c = new XCircle(); v += c.Area();", "", "IXShape c = new XCircle(); v += c.Area();", "", TestName = "Cross_LastUserOfAnImplementationStops")]
+        public void CrossFileFormsMatchTheFullLowering(string a, string b, string headB, string from, string to)
+        {
+            Lower("base", CrossFiles(a, b, headB));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            Assert.That(b, Does.Contain(from), "編集する場所がない");
+            TestSource[] edited = CrossFiles(a, b.Replace(from, to), headB);
+            var (texts, summary) = Lower("inc", edited);
+            TestContext.WriteLine(summary);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+        }
+
         [Test]
         public void EditingAPlainClassAlsoLowersTheFilesThatUseIt()
         {
