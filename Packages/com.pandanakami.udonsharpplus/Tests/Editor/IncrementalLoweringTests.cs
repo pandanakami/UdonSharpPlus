@@ -800,9 +800,66 @@ public class BoxMaker : UdonSharpBehaviour { private IBox _b; private void Start
             Assert.That(texts, Is.EqualTo(full));
         }
 
+        // ---- 型番号の枠（#243） ----
+
+        private static TestSource[] BlockFiles(string f1, string f2, string f3) => new[]
+        {
+            new TestSource("IBArea.cs", "public interface IBArea { int Area(); }"),
+            new TestSource("BBox.cs", "public class BBox<T> : IBArea { private T _v; private int _n; public BBox(T v, int n) { _v = v; _n = n; } public int Area() { return _n; } }"),
+            new TestSource("BSquare.cs", "public class BSquare : IBArea { public int S = 2; public int Area() { return S * S; } }"),
+            new TestSource("BF1.cs", CrossBehaviour("BF1", "", f1)),
+            new TestSource("BF2.cs", CrossBehaviour("BF2", "", f2)),
+            new TestSource("BF3.cs", CrossBehaviour("BF3", "", f3)),
+            // インタフェースのメソッドを呼ぶだけのファイル（振り分けに BBox の写しの case が入る）
+            new TestSource("BCaller.cs", "using UdonSharp;\nusing UnityEngine;\npublic class BCaller : UdonSharpBehaviour\n{\n    public IBArea a;\n    private void Start() { if (a != null) Debug.Log(a.Area()); }\n}"),
+        }.Concat(Enumerable.Range(0, 8).Select(i => new TestSource($"BPad{i}.cs",
+            $"using UdonSharp;\npublic class BPad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
+
+        private const string BInt = "IBArea p = new BBox<int>(1, 2); v += p.Area();";
+        private const string BFloat = "IBArea q = new BBox<float>(1.5f, 3); v += q.Area();";
+        private const string BDouble = "IBArea r = new BBox<double>(2.5, 4); v += r.Area();";
+        private const string BLong = "IBArea w = new BBox<long>(5L, 6); v += w.Area();";
+        private const string BSq = "IBArea s = new BSquare(); v += s.Area();";
+
+        /// <summary>
+        /// ファイル 1 が BBox&lt;int&gt;、ファイル 2 が BBox&lt;int&gt;・BBox&lt;float&gt; を使い（枠 2/4）、ファイル 3 で BBox&lt;double&gt; を使い始める。
+        /// 枠の中の番号が名前の順で振り直されるので、ファイル 1・2・3、BBox を宣言したファイル、インタフェースのメソッドを呼ぶファイルを書き換え、全部と同じになる（枠 3/4）
+        /// </summary>
+        [Test]
+        public void ANewTypeArgumentInsideTheBlockRelowersOnlyItsUsers()
+        {
+            // ファイル 3 は、もとからインタフェースのメソッドを呼ぶ（初めて呼ぶと、補助メソッドの名前が増え、足あとの検査で全部になる。別の話）
+            Lower("base", BlockFiles(BInt + BSq, BInt + BFloat, BSq));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = BlockFiles(BInt + BSq, BInt + BFloat, BSq + BDouble);
+            var (texts, summary) = Lower("inc", edited);
+            var rewritten = IncrementalLowering.LastRelowered;
+            Assert.That(summary, Does.StartWith("incremental"));
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+            foreach (string f in new[] { "BF1.cs", "BF2.cs", "BF3.cs", "BBox.cs", "BCaller.cs" })
+                Assert.That(rewritten.Any(p => p.EndsWith("/" + f)), f + " を書き換える：" + string.Join(", ", rewritten));
+            Assert.That(rewritten.Any(p => p.Contains("BPad")), Is.False, "ほかのファイルは書き換えない");
+        }
+
+        /// <summary>枠が溢れる（4 つ目の写し）と、枠が広がり、あとの枠の位置がずれるので全部。写しを減らして枠に収まるうちは、変更分だけ</summary>
+        [TestCase(BInt + BFloat + BDouble, BInt + BFloat + BDouble + BLong, false, TestName = "Block_OverflowLowersEverything")]
+        [TestCase(BInt + BFloat + BDouble, BInt + BDouble, true, TestName = "Block_RemovingATypeArgumentStaysIncremental")]
+        [TestCase(BInt + BFloat, BFloat, true, TestName = "Block_RemovingTheFirstTypeArgumentStaysIncremental")]
+        public void TypeArgumentsChangingTheBlockMatchTheFullLowering(string before, string after, bool stays)
+        {
+            Lower("base", BlockFiles(BSq, before, "v += 2;"));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = BlockFiles(BSq, after, "v += 2;");
+            var (texts, summary) = Lower("inc", edited);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+            Assert.That(summary, stays ? Does.StartWith("incremental") : Does.StartWith("full (class number block resized"));
+        }
+
         /// <summary>
         /// ジェネリックのクラスの型引数をなくし、あとで戻す（変更分だけのコンパイルを続ける）。写し（Box__string）は振り分けで呼ぶファイルにもあるので、
-        /// 戻したときに、写しのないまま前回の結果を使うファイルが残っていた。写しの組が変わったら全部を書き換える
+        /// 戻したときに、写しのないまま前回の結果を使うファイルが残っていた。写しの組が変わったら、写しを使うファイルと振り分けで呼ぶファイルを書き換える（#243。前は全部）
         /// </summary>
         [Test]
         public void RemovingAndRestoringATypeArgumentMatchesTheFullLowering()

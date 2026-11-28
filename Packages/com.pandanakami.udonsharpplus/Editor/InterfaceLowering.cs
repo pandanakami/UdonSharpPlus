@@ -131,6 +131,10 @@ namespace UdonSharpPlus
             // 全部の書き換えで決めた、全体で決めるもの（型番号など）を記録する（一部のファイルだけのときは、覚えた値を使うので記録しない）
             IncrementalLowering.CollectedPins = IncrementalLowering.SubsetMode ? null : new IncrementalLowering.Pins();
             IncrementalLowering.CollectedUses = null;
+            IncrementalLowering.ActiveNumberOverrides = null;
+            IncrementalLowering.BlockChanges = null;
+            IncrementalLowering.SubsetBlockKeys = null;
+            GenericLowering.CopyDeclarations.Clear();
 
             var diagnostics = new LoweringDiagnostics();
             List<SyntaxTree> current = original;
@@ -226,8 +230,14 @@ namespace UdonSharpPlus
 
             // 変更分だけの書き換え（#204）：インタフェースの段に入らなかった（その段が動かなかった）クラスも、全部のときの型番号にする
             if (IncrementalLowering.ActivePins != null)
+            {
                 for (int k = 0; k < IncrementalLowering.ActivePins.classTags.Count; k++)
                     classNumbers[IncrementalLowering.ActivePins.classTags[k]] = IncrementalLowering.ActivePins.classNumbers[k];
+                // 枠の中で振り直した番号（#243）
+                if (IncrementalLowering.ActiveNumberOverrides != null)
+                    foreach (var pair in IncrementalLowering.ActiveNumberOverrides)
+                        classNumbers[pair.Key] = pair.Value;
+            }
 
             var usedClasses = new HashSet<string>();
             var uses = new List<(int User, string Tag, int Declarer)>();
@@ -390,13 +400,32 @@ namespace UdonSharpPlus
             return result;
         }
 
+        /// <summary>ジェネリッククラスの写しの型番号の枠で、使っている写しの数に足しておく予約の数（#243）</summary>
+        internal const int ClassNumberReserve = 4;
+
+        /// <summary>写しが count 個のときの枠の大きさ（予約が常に 1〜ClassNumberReserve 個残る）</summary>
+        internal static int ClassNumberBlockSize(int count) => (count / ClassNumberReserve + 1) * ClassNumberReserve;
+
+        /// <summary>ジェネリッククラスの宣言 1 つ分の、型番号の枠（#243）</summary>
+        internal sealed class NumberBlock
+        {
+            public string Key;             // 宣言の型タグ（Box<T>）
+            public int Base;               // 枠の最初の番号
+            public int Size;               // 枠の大きさ
+            public List<string> Members;   // 写しの型タグ（名前の順。番号は Base + 並びの番号）
+            public List<string> Helpers;   // 写しへ振り分ける補助メソッドの名前（__if_…）
+        }
+
         /// <summary>
         /// 汎用クラスの型番号（インスタンスの [1]。#65）を振る。呼び出しヘルパーは型番号の switch で実装クラスへ振り分けるので、
         /// 同じヘルパーで振り分けるクラス（groups の 1 つ）の中では重ならないようにする。
-        /// クラスに番号は 1 つだけで、完全名の順に、重ならない最小の番号を選ぶ（複数のグループに入るクラスも 1 つ）。
+        /// 番号は、まとまり（ジェネリックでないクラスは 1 つずつ、ジェネリッククラスの写しは宣言ごと）の名前の順に、
+        /// 重ならない最小の番号から取る（複数のグループに入るクラスも 1 つ）。
+        /// ジェネリッククラスの写しは、宣言ごとに予約を含む枠（ClassNumberBlockSize）を取り、枠の中で写しの名前の順に振る。
+        /// 型引数が増えても枠に収まれば、ほかのクラスの番号は変わらないので、変更分だけの書き換えで、その宣言を使うファイルだけを書き換えればよい（#243）。
         /// 番号が小さいほど U# の switch がジャンプテーブルになりやすい（0〜256）。どこのグループにも入らないクラスは 0（表に入れない）
         /// </summary>
-        private static void AssignClassNumbers(IEnumerable<List<INamedTypeSymbol>> groups, Dictionary<string, int> numbers)
+        private static void AssignClassNumbers(IEnumerable<List<INamedTypeSymbol>> groups, Dictionary<string, int> numbers, List<NumberBlock> blocks)
         {
             var groupsOf = new Dictionary<string, List<List<INamedTypeSymbol>>>();
             foreach (List<INamedTypeSymbol> group in groups)
@@ -405,20 +434,40 @@ namespace UdonSharpPlus
                     string tag = ClassLowering.TagOf(c);
                     if (!groupsOf.TryGetValue(tag, out var list))
                         groupsOf[tag] = list = new List<List<INamedTypeSymbol>>();
-                    list.Add(group);
+                    if (!list.Contains(group))
+                        list.Add(group);
                 }
 
-            foreach (string tag in groupsOf.Keys.OrderBy(t => t, StringComparer.Ordinal))
+            // まとまり：ジェネリッククラスの写しは宣言の型タグ、ほかはそのクラスの型タグ
+            var units = new Dictionary<string, (bool Generic, List<string> Members)>(StringComparer.Ordinal);
+            foreach (string tag in groupsOf.Keys)
             {
-                var taken = new HashSet<int>();
-                foreach (List<INamedTypeSymbol> group in groupsOf[tag])
-                    foreach (INamedTypeSymbol other in group)
-                        if (numbers.TryGetValue(ClassLowering.TagOf(other), out int n))
-                            taken.Add(n);
-                int number = 0;
-                while (taken.Contains(number))
-                    number++;
-                numbers[tag] = number;
+                bool generic = GenericLowering.CopyDeclarations.TryGetValue(tag, out string declaration);
+                string key = generic ? declaration : tag;
+                if (!units.TryGetValue(key, out var unit))
+                    units[key] = unit = (generic, new List<string>());
+                unit.Members.Add(tag);
+            }
+
+            var reserved = new Dictionary<List<INamedTypeSymbol>, HashSet<int>>();
+            foreach (var pair in units.OrderBy(u => u.Key, StringComparer.Ordinal))
+            {
+                List<string> members = pair.Value.Members.OrderBy(t => t, StringComparer.Ordinal).ToList();
+                int size = pair.Value.Generic ? ClassNumberBlockSize(members.Count) : 1;
+                var mine = members.SelectMany(t => groupsOf[t]).Distinct().ToList();
+                foreach (var group in mine)
+                    if (!reserved.ContainsKey(group))
+                        reserved[group] = new HashSet<int>();
+                int start = 0;
+                while (mine.Any(g => Enumerable.Range(start, size).Any(reserved[g].Contains)))
+                    start++;
+                foreach (var group in mine)
+                    for (int k = 0; k < size; k++)
+                        reserved[group].Add(start + k);
+                for (int k = 0; k < members.Count; k++)
+                    numbers[members[k]] = start + k;
+                if (pair.Value.Generic)
+                    blocks?.Add(new NumberBlock { Key = pair.Key, Base = start, Size = size, Members = members });
             }
         }
 
@@ -476,17 +525,56 @@ namespace UdonSharpPlus
             foreach (var list in classImpls.Values)
                 list.Sort((a, b) => string.CompareOrdinal(a.ToDisplayString(), b.ToDisplayString()));
 
-            AssignClassNumbers(classImpls.Values, classNumbers);
+            var blocks = new List<NumberBlock>();
+            AssignClassNumbers(classImpls.Values, classNumbers, blocks);
+            // 枠の写しへ振り分ける補助メソッド（変更分だけのとき、番号が変わったら、それを呼ぶファイルも書き換える。#243）
+            foreach (NumberBlock b in blocks)
+            {
+                var members = new HashSet<string>(b.Members, StringComparer.Ordinal);
+                b.Helpers = interfaces.Values.Where(i => i.ImplClasses.Any(c => members.Contains(ClassLowering.TagOf(c))))
+                    .SelectMany(i => new[] { i.IsHelper, i.AsHelper }.Concat(i.Methods.Select(m => m.CallHelper)))
+                    .Distinct().OrderBy(h => h, StringComparer.Ordinal).ToList();
+            }
             // 変更分だけの書き換え（#204）：型番号は、見えるクラスの組で変わるので、全部のときの番号を使う
             if (IncrementalLowering.ActivePins != null)
             {
+                // ジェネリッククラスの写しが増えた・減った宣言は、前回と同じ大きさの枠に収まるなら、枠の中で名前の順に振り直す（#243）。
+                // 写しを宣言したファイルが書き換えに入っていれば、それを使うファイルもすべて入るので、見えている写しの組は全体のものと同じ
+                IncrementalLowering.Pins pins = IncrementalLowering.ActivePins;
+                var overrides = new Dictionary<string, int>(StringComparer.Ordinal);
+                var changes = new List<NumberBlock>();
+                foreach (NumberBlock b in blocks)
+                {
+                    int p = pins.blockKeys.IndexOf(b.Key);
+                    if (p < 0)
+                    {
+                        IncrementalLowering.Miss("new class number block: " + b.Key);
+                        continue;
+                    }
+                    List<string> old = IncrementalLowering.Pins.Split(pins.blockMembers[p]);
+                    if (old.SequenceEqual(b.Members))
+                        continue;
+                    if (pins.blockSizes[p] != b.Size)
+                    {
+                        IncrementalLowering.Miss("class number block resized: " + b.Key);
+                        continue;
+                    }
+                    for (int k = 0; k < b.Members.Count; k++)
+                        overrides[b.Members[k]] = pins.blockBases[p] + k;
+                    changes.Add(new NumberBlock { Key = b.Key, Base = pins.blockBases[p], Size = b.Size, Members = b.Members, Helpers = b.Helpers });
+                }
                 foreach (string tag in classNumbers.Keys.ToList())
                 {
-                    if (IncrementalLowering.ActivePins.TryNumber(tag, out int pinned))
+                    if (overrides.TryGetValue(tag, out int moved))
+                        classNumbers[tag] = moved;
+                    else if (pins.TryNumber(tag, out int pinned))
                         classNumbers[tag] = pinned;
                     else
                         IncrementalLowering.Miss("new class number: " + tag);
                 }
+                IncrementalLowering.ActiveNumberOverrides = overrides;
+                IncrementalLowering.BlockChanges = changes;
+                IncrementalLowering.SubsetBlockKeys = blocks.Select(b => b.Key).ToList();
             }
             else if (IncrementalLowering.CollectedPins != null)
             {
@@ -494,6 +582,14 @@ namespace UdonSharpPlus
                 {
                     IncrementalLowering.CollectedPins.classTags.Add(pair.Key);
                     IncrementalLowering.CollectedPins.classNumbers.Add(pair.Value);
+                }
+                foreach (NumberBlock b in blocks)
+                {
+                    IncrementalLowering.CollectedPins.blockKeys.Add(b.Key);
+                    IncrementalLowering.CollectedPins.blockBases.Add(b.Base);
+                    IncrementalLowering.CollectedPins.blockSizes.Add(b.Size);
+                    IncrementalLowering.CollectedPins.blockMembers.Add(string.Join("\n", b.Members));
+                    IncrementalLowering.CollectedPins.blockHelpers.Add(string.Join("\n", b.Helpers));
                 }
             }
 

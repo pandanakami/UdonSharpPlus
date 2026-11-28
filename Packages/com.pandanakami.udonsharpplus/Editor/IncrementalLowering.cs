@@ -25,7 +25,7 @@ namespace UdonSharpPlus
     /// </summary>
     internal static class IncrementalLowering
     {
-        private const int CacheVersion = 7;   // キャッシュの形を変えたら上げる（2：警告・注意、3：覚えた型番号など、5：ジェネリックの型、6：拡張メソッドの名前を宣言に入れる、7：ファイルごとの使うクラス）
+        private const int CacheVersion = 8;   // キャッシュの形を変えたら上げる（2：警告・注意、3：覚えた型番号など、5：ジェネリックの型、6：拡張メソッドの名前を宣言に入れる、7：ファイルごとの使うクラス、8：型番号の枠）
         internal const string CachePath = "Library/UdonSharpPlusCache/lowering-cache.json";
         private const string LaunchKey = "UdonSharpPlus.IncrementalLowering.Compiled";
 
@@ -156,6 +156,39 @@ internal static volatile bool LogEnabled;
             public List<string> helperKeys = new List<string>();    // その呼び出しの補助メソッドの名前（__if_…__call の …）
             public List<string> usedClasses = new List<string>();   // UdonSharpBehaviour から使われる普通のクラスの型タグ（変更分だけのときも、今の組に直す）
             public List<string> usedClassFiles = new List<string>();   // そのクラスを宣言したファイル（usedClasses と同じ並び。#243）
+            // ジェネリッククラスの写しの型番号の枠（宣言ごと。#243）。写しと補助メソッドの名前は改行でつなぐ
+            public List<string> blockKeys = new List<string>();
+            public List<int> blockBases = new List<int>();
+            public List<int> blockSizes = new List<int>();
+            public List<string> blockMembers = new List<string>();
+            public List<string> blockHelpers = new List<string>();
+
+            internal static List<string> Split(string joined) =>
+                string.IsNullOrEmpty(joined) ? new List<string>() : joined.Split('\n').ToList();
+
+            /// <summary>変更分だけの書き換えで振り直した枠を、覚えた値に入れる</summary>
+            internal void Apply(InterfaceLowering.NumberBlock block)
+            {
+                int p = blockKeys.IndexOf(block.Key);
+                if (p < 0)
+                    return;
+                foreach (string old in Split(blockMembers[p]))
+                {
+                    int i = classTags.IndexOf(old);
+                    if (i >= 0)
+                    {
+                        classTags.RemoveAt(i);
+                        classNumbers.RemoveAt(i);
+                    }
+                }
+                for (int k = 0; k < block.Members.Count; k++)
+                {
+                    classTags.Add(block.Members[k]);
+                    classNumbers.Add(blockBases[p] + k);
+                }
+                blockMembers[p] = string.Join("\n", block.Members);
+                blockHelpers[p] = string.Join("\n", block.Helpers ?? new List<string>());
+            }
             public List<string> implementationKeys = new List<string>();   // インタフェースを実装するメソッド（InterfaceNaming.ImplementationKeys。U# がプログラムを作るときに使う）
 
             public bool TryNumber(string tag, out int number)
@@ -198,6 +231,15 @@ internal static volatile bool LogEnabled;
 
         /// <summary>変更分だけの書き換えの間、書き換えに入れなかったファイルが使う普通のクラス（前回の結果）</summary>
         internal static HashSet<string> ActiveOutsideUses;
+
+        /// <summary>変更分だけの書き換えで、型番号の枠の中で振り直した番号（写しの型タグ → 番号。#243）</summary>
+        internal static Dictionary<string, int> ActiveNumberOverrides;
+
+        /// <summary>変更分だけの書き換えで、写しの組が変わった型番号の枠（#243）</summary>
+        internal static List<InterfaceLowering.NumberBlock> BlockChanges;
+
+        /// <summary>変更分だけの書き換えで、写しが見えた型番号の枠の宣言（#243）</summary>
+        internal static List<string> SubsetBlockKeys;
 
         /// <summary>インタフェースのメソッドの見分け（覚えた補助メソッドの名前を引く）</summary>
         internal static string MethodKey(IMethodSymbol method) => method.ToDisplayString() + "->" + method.ReturnType.ToDisplayString();
@@ -421,6 +463,8 @@ internal static volatile bool LogEnabled;
             var changedGenerated = new HashSet<string>(StringComparer.Ordinal);
             int[] order = null;
             List<(string User, string Tag, string Declarer)> lastUses = null;
+            List<InterfaceLowering.NumberBlock> lastBlockChanges = null;
+            var handledCopies = new HashSet<string>(StringComparer.Ordinal);
             Dictionary<string, string> usedFileOf = null;
             var saved = new List<(object Binding, object Tree, object Text)>();
             void Restore()
@@ -477,6 +521,8 @@ internal static volatile bool LogEnabled;
                     ActiveOutsideUses = null;
                 }
                 lastUses = CollectedUses ?? new List<(string User, string Tag, string Declarer)>();
+                lastBlockChanges = BlockChanges ?? new List<InterfaceLowering.NumberBlock>();
+                List<string> subsetBlocks = SubsetBlockKeys ?? new List<string>();
                 if (SubsetHadErrors)
                 {
                     Restore();
@@ -532,21 +578,64 @@ internal static volatile bool LogEnabled;
                     }))
                         stale.Add(k);
                 }
-                // ジェネリックの型の写し（SwBox__int など）の組が変わったら（型引数を使い始めた・使わなくなった）、全部を書き換える。
-                // 写しは、それを振り分けで呼ぶファイルにもあり、そのすべてを入れるのは難しい（一度なくして戻すと、戻らないファイルが残っていた）。
-                // 宣言したファイルが入るときは、その型を使うファイルもすべて入れる（Closure）ので、ここでの組は全体のものと同じ
+                // ジェネリックの型の写し（SwBox__int など）の組が変わったら（型引数を使い始めた・使わなくなった）、宣言したファイルを書き換え直す（#243。前は全部）。
+                // 宣言したファイルが入るときは、その型を使うファイルもすべて入れる（Closure）ので、ここでの組は全体のものと同じ。
+                // 写しへ振り分けるファイル（インタフェースのメソッドを呼ぶファイル）は、型番号の枠の変わり（下）で入れる
+                handledCopies.Clear();
                 foreach (int k in order)
                 {
                     if (current[k].generics == null || current[k].generics.Length == 0 || !oldByPath.TryGetValue(current[k].path, out Record was))
                         continue;
                     string now = ((SyntaxTree)fields.Tree.GetValue(bindings.GetValue(k))).GetText().ToString();
-                    if (now != was.output && !new HashSet<string>(DeclaredNames(now).Where(x => x.IndexOf('.') < 0))
-                            .SetEquals(DeclaredNames(was.output).Where(x => x.IndexOf('.') < 0)))
+                    if (now == was.output)
+                        continue;
+                    var typesNow = new HashSet<string>(DeclaredNames(now).Where(x => x.IndexOf('.') < 0), StringComparer.Ordinal);
+                    var typesBefore = new HashSet<string>(DeclaredNames(was.output).Where(x => x.IndexOf('.') < 0), StringComparer.Ordinal);
+                    if (typesNow.SetEquals(typesBefore))
+                        continue;
+                    if (!dirty.Contains(k))
+                        stale.Add(k);
+                    // 増えた・減った写しの名前は、足あとの検査で見逃す（宣言したファイルを書き換え直すので）
+                    handledCopies.UnionWith(typesNow.Except(typesBefore).Concat(typesBefore.Except(typesNow)).Where(x => x.IndexOf("__", StringComparison.Ordinal) > 0));
+                }
+                // 型番号の枠の写しの組が変わったら（#243）、枠の中の番号が名前の順で振り直されるので、その写しを使うファイルと、
+                // 写しへ振り分ける補助メソッドを呼ぶファイルを、すべて書き換え直す（前回の結果に、写しの名前か補助メソッドの名前があるファイル）
+                Pins blockPins = cache.pins ?? new Pins();
+                foreach (InterfaceLowering.NumberBlock b in lastBlockChanges)
+                {
+                    int p = blockPins.blockKeys.IndexOf(b.Key);
+                    var names = b.Members.Concat(p >= 0 ? Pins.Split(blockPins.blockMembers[p]) : new List<string>())
+                        .Select(t => t.Substring(t.LastIndexOf('.') + 1)).Distinct().ToList();
+                    handledCopies.UnionWith(names);
+                    var helpers = (b.Helpers ?? new List<string>()).Concat(p >= 0 ? Pins.Split(blockPins.blockHelpers[p]) : new List<string>()).Distinct().ToList();
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (dirty.Contains(i) || !oldByPath.TryGetValue(current[i].path, out Record o) || o.output == null)
+                            continue;
+                        // 写しの名前は、写したメソッドの名前（__cls_Box__int__Area）の中にも出るので、部分一致で探す（広めに入る側）
+                        if (names.Concat(helpers).Any(x => o.output.IndexOf(x, StringComparison.Ordinal) >= 0))
+                            stale.Add(i);
+                    }
+                }
+                // 覚えた枠のうち、写しが見えなかったもの：宣言したファイルが書き換えに入っていれば、写しがすべてなくなった（枠が消え、
+                // あとの枠の位置がずれる）ので全部。入っていなければ、書き換え直したファイルが前回その写しを使っていたときに、宣言したファイルを足す
+                for (int p = 0; p < blockPins.blockKeys.Count; p++)
+                {
+                    if (subsetBlocks.Contains(blockPins.blockKeys[p]))
+                        continue;
+                    List<string> shorts = Pins.Split(blockPins.blockMembers[p]).Select(t => t.Substring(t.LastIndexOf('.') + 1)).ToList();
+                    int home = current.FindIndex(r => oldByPath.TryGetValue(r.path, out Record o) && o.output != null
+                        && shorts.Any(s => System.Text.RegularExpressions.Regex.IsMatch(o.output, @"\bclass\s+" + System.Text.RegularExpressions.Regex.Escape(s) + @"\b")));
+                    if (home < 0)
+                        continue;
+                    if (inSubset.Contains(home))
                     {
                         Restore();
-                        LastSummary = "full (generic copies changed: " + current[k].path + ")";
+                        LastSummary = "full (class number block emptied: " + blockPins.blockKeys[p] + ")";
                         return false;
                     }
+                    if (dirty.Any(i => oldByPath.TryGetValue(current[i].path, out Record o) && o.output != null && shorts.Any(s => o.output.IndexOf(s, StringComparison.Ordinal) >= 0)))
+                        stale.Add(home);
                 }
                 // 使われている普通のクラスの組が前回と変わったら（初めて使う・最後の使いをやめる）、そのクラスを宣言したファイルも書き換え直す（#243）。
                 // 使われないクラスは書き換えずに元に戻し、そのクラスのエラー・注意も出さないので、宣言したファイルの出力が変わる
@@ -586,7 +675,7 @@ internal static volatile bool LogEnabled;
                             // そのビヘイビアの中だけの名前（写し・中継メソッド）の差は、見逃す（#244）
                             HashSet<string> local = LocalMembers(outputs[i]);
                             local.UnionWith(LocalMembers(was.output));
-                            bool Local(string name) => IsLocalFootprint(name, local, families) || IsKnownGenericCopy(name, oldByPath.Values)
+                            bool Local(string name) => IsLocalFootprint(name, local, families) || IsKnownGenericCopy(name, oldByPath.Values) || handledCopies.Contains(name)
                                 || families.AllHoldersIn(name, dirty) || families.Unchanged(name, changedGenerated);
                             now.RemoveWhere(Local);
                             before.RemoveWhere(Local);
@@ -653,6 +742,9 @@ internal static volatile bool LogEnabled;
             List<string> usedNow = current.Where(r => r.classUses != null).SelectMany(r => r.classUses).Distinct().OrderBy(t => t, StringComparer.Ordinal).ToList();
             pins.usedClasses = usedNow;
             pins.usedClassFiles = usedNow.Select(t => usedFileOf != null && usedFileOf.TryGetValue(t, out string f) ? f ?? "" : "").ToList();
+            // 枠の中で振り直した型番号（#243）
+            foreach (InterfaceLowering.NumberBlock b in lastBlockChanges ?? new List<InterfaceLowering.NumberBlock>())
+                pins.Apply(b);
             Write(new Cache { version = CacheVersion, signature = signature, signatureRaw = signatureText, files = current, pins = pins });
             LastSummary = $"incremental (changed {changed.Count}, rewritten {dirty.Count}, run {order.Length}/{n})";
             _rewritten = Relowered(bindings, current);

@@ -26,6 +26,12 @@ namespace UdonSharpPlus
         /// <summary>型の入れ子の深さの上限（Nest&lt;List&lt;T&gt;&gt; を呼び続けるような、際限なく増える再帰を止める）</summary>
         private const int MaxDepth = 8;
 
+        /// <summary>
+        /// 最後の書き換えで作ったジェネリッククラスの写しの型タグ（Ns.Box__int）→ 元の宣言の型タグ（Ns.Box&lt;T&gt;）。
+        /// 型番号を宣言ごとの枠で振るのに使う（#243）。書き換えのたびに InterfaceLowering が空にする
+        /// </summary>
+        internal static readonly Dictionary<string, string> CopyDeclarations = new Dictionary<string, string>(StringComparer.Ordinal);
+
         public static bool MayHaveGenerics(IEnumerable<SyntaxTree> trees) =>
             trees.Any(t => t.GetRoot().DescendantNodes(n => !(n is BlockSyntax)).OfType<TypeParameterListSyntax>()
                 .Any(p => p.Parent is TypeDeclarationSyntax || p.Parent is MethodDeclarationSyntax));
@@ -557,6 +563,9 @@ namespace UdonSharpPlus
             {
                 var copy = new Copy { Map = ClassMap(instance), ClassName = Display(instance) };
                 string name = ClassCopyName(instance);
+                string container = instance.ContainingType != null ? ClassLowering.TagOf(instance.ContainingType) + "."
+                    : instance.ContainingNamespace == null || instance.ContainingNamespace.IsGlobalNamespace ? "" : instance.ContainingNamespace.ToDisplayString() + ".";
+                CopyDeclarations[container + name] = ClassLowering.TagOf(instance.OriginalDefinition);
                 var edits = new List<Edit>
                 {
                     new Edit { Start = decl.Identifier.SpanStart, Length = decl.Identifier.Span.Length, Text = name },
