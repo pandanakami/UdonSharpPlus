@@ -948,6 +948,8 @@ public class BoxMaker : UdonSharpBehaviour { private IBox _b; private void Start
             new TestSource("IBArea.cs", "public interface IBArea { int Area(); }"),
             new TestSource("BBox.cs", "public class BBox<T> : IBArea { private T _v; private int _n; public BBox(T v, int n) { _v = v; _n = n; } public int Area() { return _n; } }"),
             new TestSource("BSquare.cs", "public class BSquare : IBArea { public int S = 2; public int Area() { return S * S; } }"),
+            // インタフェースを実装しないジェネリックのクラス（型番号が要らないので、枠も取らない）
+            new TestSource("PBox.cs", "public class PBox<T> { private T _v; public PBox(T v) { _v = v; } public T Get() { return _v; } }"),
             new TestSource("BF1.cs", CrossBehaviour("BF1", "", f1)),
             new TestSource("BF2.cs", CrossBehaviour("BF2", "", f2)),
             new TestSource("BF3.cs", CrossBehaviour("BF3", "", f3)),
@@ -1006,6 +1008,9 @@ public class BoxMaker : UdonSharpBehaviour { private IBox _b; private void Start
         [TestCase(BInt + BFloat + BDouble, BInt + BFloat + BDouble + BLong, false, TestName = "Block_OverflowLowersEverything")]
         [TestCase(BInt + BFloat + BDouble, BInt + BDouble, true, TestName = "Block_RemovingATypeArgumentStaysIncremental")]
         [TestCase(BInt + BFloat, BFloat, true, TestName = "Block_RemovingTheFirstTypeArgumentStaysIncremental")]
+        // インタフェースを実装しないジェネリックのクラスは、プロジェクトで初めて使う・最後の使いをやめても、変更分だけ
+        [TestCase("v += 2;", "var pb = new PBox<int>(1); v += pb.Get();", true, TestName = "Block_FirstUseOfAGenericClassWithoutAnInterfaceStaysIncremental")]
+        [TestCase("var pb = new PBox<int>(1); v += pb.Get();", "v += 2;", true, TestName = "Block_LastUseOfAGenericClassWithoutAnInterfaceStaysIncremental")]
         public void TypeArgumentsChangingTheBlockMatchTheFullLowering(string before, string after, bool stays)
         {
             Lower("base", BlockFiles(BSq, before, "v += 2;"));
