@@ -1142,7 +1142,19 @@ public class BehaviourShot : UdonSharpBehaviour, IHit { public int Power() { ret
             CompileResult r = UdonSharpTestCompiler.Compile(UdonSharpTestCompiler.EditorDefines.Concat(new[] { "MY_SYMBOL" }).ToArray(),
                 Path.Combine(_root, "defines"), Sources(User, Other, CounterSource));
             Assert.That(r.Diagnostics.Where(d => d.StartsWith("Error")), Is.Empty, string.Join("\n", r.Diagnostics));
-            Assert.That(IncrementalLowering.LastSummary, Does.StartWith("full (version changed"));
+            Assert.That(IncrementalLowering.LastSummary, Is.EqualTo("full (version changed: defines +MY_SYMBOL)"));
+        }
+
+        /// <summary>「版が変わった」で全部になるときの理由は、違う項目だけを 1 行で出す（#236。前はシンボルの一覧ごと出て長かった）</summary>
+        [TestCase("8|2022.3|3.7|1.0|1|A,B,UNITY_EDITOR|x.dll:1:1;", "9|2022.3|3.7|1.0|1|A,B,UNITY_EDITOR|x.dll:1:1;", "cache format 8 -> 9")]
+        [TestCase("8|2022.3|3.7|1.0|1|A|x.dll:1:1;", "8|2022.3|3.8|1.0|1|A|x.dll:1:1;", "VRChat SDK 3.7 -> 3.8")]
+        [TestCase("8|2022.3|3.7|1.0|1|A|x.dll:1:1;", "8|2022.3|3.7|1.0|2|A|x.dll:1:1;", "UdonSharp Plus rebuilt")]
+        [TestCase("8|u|s|p|1|A,B,C/A,B|x.dll:1:1;", "8|u|s|p|1|A,C,MY_SYMBOL/A|x.dll:1:1;", "defines +MY_SYMBOL -B")]
+        [TestCase("8|u|s|p|1|A|x.dll:1:1;y.dll:2:2;", "8|u|s|p|1|A|x.dll:1:1;y.dll:2:3;z.dll:1:1;", "assemblies changed: y.dll z.dll")]
+        [TestCase("8|u|s|p|1|A|a.dll:1:1;", "8|u|s|p|1|A|a.dll:2:1;b.dll:1:1;c.dll:1:1;d.dll:1:1;", "assemblies changed: a.dll b.dll c.dll (+1 more)")]
+        public void AVersionChangeIsReportedInOneShortLine(string before, string after, string expected)
+        {
+            Assert.That(IncrementalLowering.FirstDifference(before, after), Is.EqualTo(expected));
         }
 
         /// <summary>ファイルを消したら、全部を書き換える（型番号などの前提が変わるため）</summary>

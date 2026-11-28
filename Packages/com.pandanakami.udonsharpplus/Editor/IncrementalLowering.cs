@@ -1727,14 +1727,48 @@ internal static volatile bool LogEnabled;
             File.Move(temp, path);
         }
 
-        private static string FirstDifference(string a, string b)
+        /// <summary>
+        /// 署名（Signature）のどこが違うかを 1 行で（#236）。署名は「キャッシュの形の版|Unity|SDK|このパッケージの版|このパッケージの dll の時刻|
+        /// プリプロセッサのシンボル|参照する dll の一覧（名前:大きさ:時刻;…）」。前は ; で区切っていたので、シンボルの一覧ごと出て長かった
+        /// </summary>
+        internal static string FirstDifference(string a, string b)
         {
             if (a == null || b == null)
                 return "?";
-            string[] x = a.Split(';'), y = b.Split(';');
-            for (int i = 0; i < Math.Max(x.Length, y.Length); i++)
-                if ((i < x.Length ? x[i] : "") != (i < y.Length ? y[i] : ""))
-                    return (i < x.Length ? x[i] : "-") + " -> " + (i < y.Length ? y[i] : "-");
+            string[] x = a.Split('|'), y = b.Split('|');
+            if (x.Length != 7 || y.Length != 7)
+                return "signature format";
+            string[] labels = { "cache format", "Unity", "VRChat SDK", "UdonSharp Plus" };
+            for (int i = 0; i < labels.Length; i++)
+                if (x[i] != y[i])
+                    return $"{labels[i]} {x[i]} -> {y[i]}";
+            if (x[4] != y[4])
+                return "UdonSharp Plus rebuilt";
+
+            string List(IEnumerable<string> items, string sign)
+            {
+                var all = items.ToList();
+                return string.Join(" ", all.Take(3).Select(s => sign + s)) + (all.Count > 3 ? $" (+{all.Count - 3} more)" : "");
+            }
+            if (x[5] != y[5])
+            {
+                // アセンブリごとのシンボルの組（/ で区切り、中は , で区切る）。増えた・減ったシンボルだけを出す
+                var before = new HashSet<string>(x[5].Split('/', ',').Where(s => s.Length > 0), StringComparer.Ordinal);
+                var after = new HashSet<string>(y[5].Split('/', ',').Where(s => s.Length > 0), StringComparer.Ordinal);
+                string added = List(after.Except(before).OrderBy(s => s, StringComparer.Ordinal), "+");
+                string removed = List(before.Except(after).OrderBy(s => s, StringComparer.Ordinal), "-");
+                string change = (added + " " + removed).Trim();
+                return "defines " + (change.Length > 0 ? change : "changed per assembly");
+            }
+            if (x[6] != y[6])
+            {
+                Dictionary<string, string> Parts(string s) => s.Split(';').Where(p => p.Length > 0)
+                    .GroupBy(p => p.Split(':')[0]).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+                Dictionary<string, string> before = Parts(x[6]), after = Parts(y[6]);
+                var names = before.Keys.Union(after.Keys).Where(k => !before.TryGetValue(k, out string p) || !after.TryGetValue(k, out string q) || p != q)
+                    .OrderBy(k => k, StringComparer.Ordinal);
+                return "assemblies changed: " + List(names, "");
+            }
             return "?";
         }
 
