@@ -332,7 +332,8 @@ public class LocB : UdonSharpBehaviour
 public class XSquare : IXShape { public int S = 2; public int Area() { return S * S; } }
 public class XCircle : IXShape { public int R = 3; public int Area() { return R * 3; } }
 public class XBox { public int N = 4; public int Area() { return N; } }
-public static class XMaker { public static XBox Make() { return new XBox(); } }";
+public static class XMaker { public static XBox Make() { return new XBox(); } }
+public class XHold { public IXShape S; public int Get() { return S == null ? 0 : S.Area(); } }";
 
         private static string CrossBehaviour(string name, string head, string body) =>
             head + "using UdonSharp;\nusing UnityEngine;\npublic class " + name + " : UdonSharpBehaviour\n{\n    private void Start()\n    {\n        int v = 1;\n" +
@@ -371,6 +372,36 @@ public static class XMaker { public static XBox Make() { return new XBox(); } }"
             var (texts, summary) = Lower("inc", edited);
             TestContext.WriteLine(summary);
             Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+        }
+
+        /// <summary>
+        /// 普通のクラスを初めて使う・最後の使いをやめる（#243）。全部にせず、そのクラスを宣言したファイルも書き換え直す
+        /// （使われないクラスは元に戻すので、宣言したファイルの出力が変わる。インタフェースを実装するクラスで起きる）
+        /// </summary>
+        [TestCase("v += 2;", "v += 2;", "var b = XMaker.Make(); v += b.Area();", true, TestName = "UsedClass_FirstUseThroughAReturnValue")]
+        [TestCase("v += 2;", "v += 2;", "var q = new XSquare(); v += q.Area();", true, TestName = "UsedClass_FirstUseOfAnImplementation")]
+        [TestCase("var q = new XSquare(); v += q.Area();", "var q = new XSquare(); v += q.Area();", "v += 2;", true, TestName = "UsedClass_LastUseOfAnImplementationStops")]
+        [TestCase("var b = XMaker.Make(); v += b.Area();", "var b = XMaker.Make(); v += b.Area();", "", true, TestName = "UsedClass_LastUseThroughAReturnValueStops")]
+        // 中でインタフェースを使うクラス（XHold）は、使われないと宣言したファイルで元に戻すので、宣言したファイルの出力が変わる。
+        // 補助メソッドの名前（__if_Area__call）が宣言したファイルに出入りするので、足あとの検査で全部になる（全部のときと同じならよい）
+        [TestCase("IXShape c = new XCircle(); v += c.Area();", "v += c.Area();", "v += c.Area(); var h = new XHold(); v += h.Get();", false, TestName = "UsedClass_FirstUseOfAClassThatUsesAnInterface")]
+        [TestCase("IXShape c = new XCircle(); v += c.Area(); var h = new XHold(); v += h.Get();", " var h = new XHold(); v += h.Get();", "", false, TestName = "UsedClass_LastUseOfAClassThatUsesAnInterfaceStops")]
+        public void UsingAPlainClassForTheFirstOrLastTimeStaysIncremental(string b, string from, string to, bool stays)
+        {
+            Lower("base", CrossFiles("v += 1;", b));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = CrossFiles("v += 1;", b.Replace(from, to));
+            var (texts, summary) = Lower("inc", edited);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+            if (stays)
+                Assert.That(summary, Does.StartWith("incremental"));
+
+            // 戻す（前回の組と比べるので、キャッシュの組も直っている）
+            var (back, again) = Lower("back", CrossFiles("v += 1;", b));
+            Assert.That(back, Is.EqualTo(Full("full2", CrossFiles("v += 1;", b))), again);
+            if (stays)
+                Assert.That(again, Does.StartWith("incremental"));
         }
 
         [Test]
@@ -515,6 +546,43 @@ public class Noticed : UdonSharpBehaviour
             Assert.That(IncrementalLowering.LastSummary, Does.StartWith("incremental (nothing to rewrite)"));
             Assert.That(Count(again, warning), Is.EqualTo(1));
             Assert.That(Count(again, notice), Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// 注意の出るコードを持つ普通のクラスを、初めて使う・最後の使いをやめる（#243）。使われないクラスの注意は出さないので、
+        /// 宣言したファイルも書き換え直し、注意を出し直す
+        /// </summary>
+        [Test]
+        public void NoticesOfANewlyUsedClassAppearAndGoAway()
+        {
+            const string noticedClass = @"using System.Collections.Generic;
+using System.Linq;
+public class NoticedHelper
+{
+    private List<int> list = new List<int>();
+    public int Run() { var q = list.Where(x => x > 1); return list.Count; }
+}";
+            const string unused = "public class IncUser2 : UdonSharp.UdonSharpBehaviour { private int _v; private void Start() { _v = 1; } }";
+            const string using_ = "public class IncUser2 : UdonSharp.UdonSharpBehaviour { private int _v; private void Start() { _v = new NoticedHelper().Run(); } }";
+            TestSource[] Files(string user2) => new[]
+            {
+                new TestSource("IncUser.cs", User), new TestSource("Counter.cs", CounterSource),
+                new TestSource("IncUser2.cs", user2), new TestSource("NoticedHelper.cs", noticedClass),
+            }.Concat(Enumerable.Range(0, 4).Select(i => new TestSource($"NPad{i}.cs",
+                $"using UdonSharp;\npublic class NPad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
+            const string notice = ": USP001: ";
+
+            CompileResult full = CompileWithNotices("base", Files(unused));
+            Assert.That(Count(full, notice), Is.EqualTo(0), "使われないクラスの注意は出ない");
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            CompileResult inc = CompileWithNotices("inc", Files(using_));
+            Assert.That(IncrementalLowering.LastSummary, Does.StartWith("incremental"));
+            Assert.That(Count(inc, notice), Is.EqualTo(1), string.Join("\n", inc.Diagnostics.Concat(inc.Logs)));
+
+            CompileResult back = CompileWithNotices("back", Files(unused));
+            Assert.That(IncrementalLowering.LastSummary, Does.StartWith("incremental"));
+            Assert.That(Count(back, notice), Is.EqualTo(0), string.Join("\n", back.Diagnostics.Concat(back.Logs)));
         }
 
         [Test]

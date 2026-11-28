@@ -85,7 +85,8 @@ namespace UdonSharpPlus
         /// <summary>書き換えた tree の一覧を返す（変わらない tree はそのまま）</summary>
         /// <param name="usedClasses">UdonSharpBehaviour から使われる汎用クラスの型タグを入れて返す</param>
         public static List<SyntaxTree> Run(List<SyntaxTree> trees, InterfaceLowering.LoweringDiagnostics diagnostics,
-            IEnumerable<MetadataReference> references, HashSet<string> usedClasses = null, IReadOnlyDictionary<string, int> classNumbers = null)
+            IEnumerable<MetadataReference> references, HashSet<string> usedClasses = null, IReadOnlyDictionary<string, int> classNumbers = null,
+            List<(int User, string Tag, int Declarer)> uses = null)
         {
             var compilation = Compilations.For(trees, references);
             Prebind.Run(compilation, trees);
@@ -104,6 +105,13 @@ namespace UdonSharpPlus
                         continue;
 
                     var used = context.Closure(context.Referenced(decl, model));
+                    // 変更分だけの書き換え（#243）：どのファイルが、どのファイルで宣言したクラスを使うか（partial は宣言ごと）
+                    if (uses != null)
+                        foreach (ClassInfo c in used)
+                        {
+                            SyntaxTree home = c.Symbol.Locations.FirstOrDefault(l => l.IsInSource)?.SourceTree;
+                            uses.Add((trees.IndexOf(tree), c.Tag, home == null ? -1 : trees.IndexOf(home)));
+                        }
                     if (hosts.TryGetValue(usb, out var existing))
                     {
                         foreach (ClassInfo c in used)

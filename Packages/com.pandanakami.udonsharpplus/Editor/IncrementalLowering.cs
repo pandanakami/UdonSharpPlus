@@ -25,7 +25,7 @@ namespace UdonSharpPlus
     /// </summary>
     internal static class IncrementalLowering
     {
-        private const int CacheVersion = 6;   // キャッシュの形を変えたら上げる（2：警告・注意、3：覚えた型番号など、5：ジェネリックの型、6：拡張メソッドの名前を宣言に入れる）
+        private const int CacheVersion = 7;   // キャッシュの形を変えたら上げる（2：警告・注意、3：覚えた型番号など、5：ジェネリックの型、6：拡張メソッドの名前を宣言に入れる、7：ファイルごとの使うクラス）
         internal const string CachePath = "Library/UdonSharpPlusCache/lowering-cache.json";
         private const string LaunchKey = "UdonSharpPlus.IncrementalLowering.Compiled";
 
@@ -83,6 +83,7 @@ internal static volatile bool LogEnabled;
             public string[] generics; // そのうち、ジェネリックの型（写しは、使う側が書いた型引数ごとに作る）
             public string[] used;     // 使っている名前
             public string[] bases;    // 基底の型の名前
+            public string[] classUses;   // このファイルの UdonSharpBehaviour が使う普通のクラスの型タグ（書き換えの結果から。#243）
             public bool behavioursOnly;
             public bool declaresInterface;   // インタフェースを宣言している
             public bool relowered;    // 最後の全部の書き換えのあと、変更分だけで書き換え直した（U# のエラーは、本当のエラー）
@@ -153,7 +154,8 @@ internal static volatile bool LogEnabled;
             public List<int> classNumbers = new List<int>();        // その型番号（インスタンスの [1]。#65）
             public List<string> methodKeys = new List<string>();    // インタフェースのメソッド（MethodKey）
             public List<string> helperKeys = new List<string>();    // その呼び出しの補助メソッドの名前（__if_…__call の …）
-            public List<string> usedClasses = new List<string>();   // UdonSharpBehaviour から使われる普通のクラスの型タグ
+            public List<string> usedClasses = new List<string>();   // UdonSharpBehaviour から使われる普通のクラスの型タグ（変更分だけのときも、今の組に直す）
+            public List<string> usedClassFiles = new List<string>();   // そのクラスを宣言したファイル（usedClasses と同じ並び。#243）
             public List<string> implementationKeys = new List<string>();   // インタフェースを実装するメソッド（InterfaceNaming.ImplementationKeys。U# がプログラムを作るときに使う）
 
             public bool TryNumber(string tag, out int number)
@@ -190,6 +192,12 @@ internal static volatile bool LogEnabled;
 
         /// <summary>全部の書き換えで決めた値（Store がキャッシュに入れる）</summary>
         internal static Pins CollectedPins;
+
+        /// <summary>最後の書き換えで、どのファイル（パス）が、どのファイルで宣言した普通のクラス（型タグ）を使ったか（#243）</summary>
+        internal static List<(string User, string Tag, string Declarer)> CollectedUses;
+
+        /// <summary>変更分だけの書き換えの間、書き換えに入れなかったファイルが使う普通のクラス（前回の結果）</summary>
+        internal static HashSet<string> ActiveOutsideUses;
 
         /// <summary>インタフェースのメソッドの見分け（覚えた補助メソッドの名前を引く）</summary>
         internal static string MethodKey(IMethodSymbol method) => method.ToDisplayString() + "->" + method.ReturnType.ToDisplayString();
@@ -412,6 +420,8 @@ internal static volatile bool LogEnabled;
             string OldOutput(int i) => oldByPath.TryGetValue(current[i].path, out Record o) ? o.output : null;
             var changedGenerated = new HashSet<string>(StringComparer.Ordinal);
             int[] order = null;
+            List<(string User, string Tag, string Declarer)> lastUses = null;
+            Dictionary<string, string> usedFileOf = null;
             var saved = new List<(object Binding, object Tree, object Text)>();
             void Restore()
             {
@@ -444,6 +454,10 @@ internal static volatile bool LogEnabled;
                     saved.Add((b, fields.Tree.GetValue(b), fields.SourceText?.GetValue(b)));
                 }
 
+                // 書き換えに入れなかったファイルが使う普通のクラス（前回の結果）。書き換えの中で、使われているクラスの組を全体のものにする（#243）
+                var inSubset = new HashSet<int>(order);
+                var outsideUses = new HashSet<string>(Enumerable.Range(0, n).Where(i => !inSubset.Contains(i))
+                    .SelectMany(i => oldByPath.TryGetValue(current[i].path, out Record o) && o.classUses != null ? o.classUses : Array.Empty<string>()), StringComparer.Ordinal);
                 SubsetMode = true;
                 SubsetHadErrors = false;
                 try
@@ -451,6 +465,8 @@ internal static volatile bool LogEnabled;
                     _runWarnings = null;
                     _runNotices = null;
                     ActivePins = cache.pins ?? new Pins();
+                    ActiveOutsideUses = outsideUses;
+                    CollectedUses = null;
                     PinMiss = null;
                     runSubset(sub);
                 }
@@ -458,7 +474,9 @@ internal static volatile bool LogEnabled;
                 {
                     SubsetMode = false;
                     ActivePins = null;
+                    ActiveOutsideUses = null;
                 }
+                lastUses = CollectedUses ?? new List<(string User, string Tag, string Declarer)>();
                 if (SubsetHadErrors)
                 {
                     Restore();
@@ -530,6 +548,30 @@ internal static volatile bool LogEnabled;
                         return false;
                     }
                 }
+                // 使われている普通のクラスの組が前回と変わったら（初めて使う・最後の使いをやめる）、そのクラスを宣言したファイルも書き換え直す（#243）。
+                // 使われないクラスは書き換えずに元に戻し、そのクラスのエラー・注意も出さないので、宣言したファイルの出力が変わる
+                var nowUsed = new HashSet<string>(lastUses.Select(u => u.Tag), StringComparer.Ordinal);
+                nowUsed.UnionWith(outsideUses);
+                Pins pinsNow = cache.pins ?? new Pins();
+                var beforeUsed = new HashSet<string>(pinsNow.usedClasses, StringComparer.Ordinal);
+                usedFileOf = new Dictionary<string, string>(StringComparer.Ordinal);
+                for (int u = 0; u < pinsNow.usedClasses.Count; u++)
+                    usedFileOf[pinsNow.usedClasses[u]] = pinsNow.usedClassFiles != null && u < pinsNow.usedClassFiles.Count ? pinsNow.usedClassFiles[u] : null;
+                foreach (var u in lastUses)
+                    if (u.Declarer != null)
+                        usedFileOf[u.Tag] = u.Declarer;
+                foreach (string tag in nowUsed.Except(beforeUsed).Concat(beforeUsed.Except(nowUsed)))
+                {
+                    int home = usedFileOf.TryGetValue(tag, out string file) && !string.IsNullOrEmpty(file) ? current.FindIndex(r => r.path == file) : -1;
+                    if (home < 0)
+                    {
+                        Restore();
+                        LastSummary = "full (used class without a file: " + tag + ")";
+                        return false;
+                    }
+                    if (!dirty.Contains(home))
+                        stale.Add(home);
+                }
                 if (stale.Count == 0)
                 {
                     // 足あと：書き換え直したファイルの出力で、ほかのファイルとつながる名前（写し・生成クラス・補助メソッドなど）の組が、
@@ -565,6 +607,8 @@ internal static volatile bool LogEnabled;
                         current[i].relowered = true;
                         current[i].warnings = RunWarnings(KeyOf(bindings, i));
                         current[i].notices = RunNotices(KeyOf(bindings, i));
+                        current[i].classUses = lastUses.Where(u => u.User == current[i].path).Select(u => u.Tag).Distinct()
+                            .OrderBy(t => t, StringComparer.Ordinal).ToArray();
                     }
                     break;
                 }
@@ -601,7 +645,15 @@ internal static volatile bool LogEnabled;
                 if (!dirty.Contains(i))
                     RestoreEntries(current[i], keyIndex);
 
-            Write(new Cache { version = CacheVersion, signature = signature, signatureRaw = signatureText, files = current, pins = cache.pins });
+            // 使われている普通のクラスの組を、今の組に直す（次の変更分だけのときに、前回と比べる。#243）
+            for (int i = 0; i < n; i++)
+                if (!dirty.Contains(i) && oldByPath.TryGetValue(current[i].path, out Record kept))
+                    current[i].classUses = kept.classUses;
+            Pins pins = cache.pins ?? new Pins();
+            List<string> usedNow = current.Where(r => r.classUses != null).SelectMany(r => r.classUses).Distinct().OrderBy(t => t, StringComparer.Ordinal).ToList();
+            pins.usedClasses = usedNow;
+            pins.usedClassFiles = usedNow.Select(t => usedFileOf != null && usedFileOf.TryGetValue(t, out string f) ? f ?? "" : "").ToList();
+            Write(new Cache { version = CacheVersion, signature = signature, signatureRaw = signatureText, files = current, pins = pins });
             LastSummary = $"incremental (changed {changed.Count}, rewritten {dirty.Count}, run {order.Length}/{n})";
             _rewritten = Relowered(bindings, current);
             RestoreImplementationKeys(cache.pins);
@@ -1220,6 +1272,10 @@ internal static volatile bool LogEnabled;
 
         // ---- ファイルの下調べ -----------------------------------------------------------------
 
+        /// <summary>最後の書き換えで、そのファイルの UdonSharpBehaviour が使った普通のクラス（#243）</summary>
+        private static string[] UsesOf(string path) => CollectedUses == null ? Array.Empty<string>()
+            : CollectedUses.Where(u => u.User == path).Select(u => u.Tag).Distinct().OrderBy(t => t, StringComparer.Ordinal).ToArray();
+
         private static List<Record> Analyze(Array bindings, List<SyntaxTree> original, Cache cache)
         {
             var oldByPath = cache?.files.ToDictionary(r => r.path, StringComparer.Ordinal);
@@ -1233,7 +1289,7 @@ internal static volatile bool LogEnabled;
                 // 内容が同じなら、前回の下調べを使い回す（書き換えたあとの出力は、あとで入れる）
                 if (oldByPath != null && oldByPath.TryGetValue(path, out Record old) && old.hash == hash)
                 {
-                    result.Add(new Record { path = path, hash = hash, surface = old.surface, declared = old.declared, generics = old.generics, used = old.used, bases = old.bases, behavioursOnly = old.behavioursOnly, declaresInterface = old.declaresInterface });
+                    result.Add(new Record { path = path, hash = hash, surface = old.surface, declared = old.declared, generics = old.generics, used = old.used, bases = old.bases, classUses = old.classUses, behavioursOnly = old.behavioursOnly, declaresInterface = old.declaresInterface });
                     continue;
                 }
                 result.Add(Describe(path, hash, original[i]));
@@ -1361,6 +1417,7 @@ internal static volatile bool LogEnabled;
                     files[i].entries = EntriesOf(files[i].output);
                     files[i].warnings = RunWarnings(KeyOf(bindings, i));
                     files[i].notices = RunNotices(KeyOf(bindings, i));
+                    files[i].classUses = UsesOf(KeyOf(bindings, i));
                 }
                 string rawSignature = Signature(original);
                 Write(new Cache { version = CacheVersion, signature = Hash(rawSignature), signatureRaw = rawSignature, files = files, pins = CollectedPins ?? new Pins() });

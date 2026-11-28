@@ -130,6 +130,7 @@ namespace UdonSharpPlus
             SourceMap.Clear();
             // 全部の書き換えで決めた、全体で決めるもの（型番号など）を記録する（一部のファイルだけのときは、覚えた値を使うので記録しない）
             IncrementalLowering.CollectedPins = IncrementalLowering.SubsetMode ? null : new IncrementalLowering.Pins();
+            IncrementalLowering.CollectedUses = null;
 
             var diagnostics = new LoweringDiagnostics();
             List<SyntaxTree> current = original;
@@ -229,22 +230,31 @@ namespace UdonSharpPlus
                     classNumbers[IncrementalLowering.ActivePins.classTags[k]] = IncrementalLowering.ActivePins.classNumbers[k];
 
             var usedClasses = new HashSet<string>();
+            var uses = new List<(int User, string Tag, int Declarer)>();
             if (ClassLowering.MayHaveClasses(current))
             {
-                current = ClassLowering.Run(current, diagnostics, GetMetadataReferences(), usedClasses, classNumbers);
+                current = ClassLowering.Run(current, diagnostics, GetMetadataReferences(), usedClasses, classNumbers, uses);
                 SourceMap.RegisterTrees(current);
             }
-            // 変更分だけの書き換え（#204）：使われている普通のクラスの組は、書き換えに入れなかったファイルからの分も含め、全部のときの組にする
+            // 変更分だけの書き換え（#204・#243）：どのファイルがどのクラスを使うかを、ファイルのパスで渡す
+            IncrementalLowering.CollectedUses = uses
+                .Select(u => (User: fileKeys[u.User], u.Tag, Declarer: u.Declarer >= 0 ? fileKeys[u.Declarer] : null)).ToList();
+            // 使われている普通のクラスの組は、書き換えに入れなかったファイルからの分（前回の結果）を足して、全体の組にする。
+            // 組が前回と変わったときは、呼んだ側が、そのクラスを宣言したファイルを書き換え直す（使われないクラスは元に戻すため）
             if (IncrementalLowering.ActivePins != null)
-            {
-                var pinnedUsed = new HashSet<string>(IncrementalLowering.ActivePins.usedClasses);
-                string newly = usedClasses.FirstOrDefault(u => !pinnedUsed.Contains(u));
-                if (newly != null)
-                    IncrementalLowering.Miss("newly used class: " + newly);
-                usedClasses.UnionWith(pinnedUsed);
-            }
+                usedClasses.UnionWith(IncrementalLowering.ActiveOutsideUses ?? (IEnumerable<string>)IncrementalLowering.ActivePins.usedClasses);
             else if (IncrementalLowering.CollectedPins != null)
-                IncrementalLowering.CollectedPins.usedClasses.AddRange(usedClasses.OrderBy(u => u, StringComparer.Ordinal));
+            {
+                var fileOf = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var u in IncrementalLowering.CollectedUses)
+                    if (u.Declarer != null && !fileOf.ContainsKey(u.Tag))
+                        fileOf[u.Tag] = u.Declarer;
+                foreach (string u in usedClasses.OrderBy(u => u, StringComparer.Ordinal))
+                {
+                    IncrementalLowering.CollectedPins.usedClasses.Add(u);
+                    IncrementalLowering.CollectedPins.usedClassFiles.Add(fileOf.TryGetValue(u, out string f) ? f : "");
+                }
+            }
 
             // 汎用クラスの中で出たインタフェースのエラーは、UdonSharpBehaviour から使われるクラスのものだけ残す
             // （使われないクラスは書き換えず、検査もしない。#49 と同じ）
