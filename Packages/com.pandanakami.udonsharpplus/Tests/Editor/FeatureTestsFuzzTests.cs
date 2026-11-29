@@ -122,26 +122,50 @@ namespace UdonSharpPlus.Tests
             public System.Random Rng;
             public List<(string Path, string Text)> Files;
             public readonly List<(string Path, string Inserted)> Applied = new List<(string, string)>();
-            /// <summary>つながりの少ないファイル（宣言した型を、ほかのファイルが使っていない）。編集の 7 割はここから選ぶ</summary>
-            public List<int> Loose;
+            /// <summary>そのファイルだけを変えたとき、書き換える範囲が 4 割以内に収まるファイルのパス（段ごとに、キャッシュから数え直す）</summary>
+            public HashSet<string> Fits;
             public int Counter;
         }
 
-        /// <summary>Run のある FeatureTests のファイルのうち、宣言した型の名前を書いているほかのファイルが、真ん中の数以下のもの</summary>
-        private static List<int> LooseFiles(List<(string Path, string Text)> files, List<int> runs)
+        /// <summary>
+        /// キャッシュ（前の段の結果）から、ファイルごとに、そのファイルだけを変えたときに書き換える範囲を数え、4 割以内に収まるもののパスを返す。
+        /// 範囲は IncrementalLowering と同じ数え方（使う・使われる型をたどる。生成したクラスは、その定義を置くファイルも入れる）。
+        /// FeatureTests は生成したクラスでつながりが大きく、ランダムに選ぶと、ほとんどが全部に切り替わって比べられない（#254）
+        /// </summary>
+        private static HashSet<string> FittingFiles()
         {
-            var declared = new Regex(@"\b(?:class|struct|interface|enum)\s+([A-Za-z_]\w*)");
-            var users = runs.ToDictionary(i => i, i =>
+            Type t = typeof(IncrementalLowering);
+            object cache = t.GetMethod("Read", All).Invoke(null, null);
+            if (cache == null)
+                return null;
+            object files = cache.GetType().GetField("files", All).GetValue(cache);
+            object pins = cache.GetType().GetField("pins", All).GetValue(cache);
+            object index = t.GetNestedType("Indexes", All).GetMethod("Build", All).Invoke(null, new[] { files });
+            var list = (System.Collections.IList)files;
+            Type record = list.GetType().GetGenericArguments()[0];
+            FieldInfo path = record.GetField("path", All), output = record.GetField("output", All);
+            var byPath = (System.Collections.IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string), record), StringComparer.Ordinal);
+            foreach (object r in list)
+                byPath[(string)path.GetValue(r)] = r;
+            Type familiesType = t.GetNestedType("GeneratedFamilies", All);
+            object families = familiesType.GetMethod("Build", All).Invoke(null, new[] { files, byPath });
+            MethodInfo namesIn = familiesType.GetMethod("NamesIn", All), homeOf = familiesType.GetMethod("HomeOf", All);
+            MethodInfo closure = t.GetMethod("Closure", All);
+            var fits = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < list.Count; i++)
             {
-                var names = declared.Matches(files[i].Text).Cast<Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
-                if (names.Count == 0)
-                    return 0;
-                var used = new Regex(@"\b(?:" + string.Join("|", names) + @")\b");
-                return Enumerable.Range(0, files.Count).Count(j => j != i && used.IsMatch(files[j].Text));
-            });
-            var sorted = users.Values.OrderBy(v => v).ToList();
-            int limit = sorted.Count == 0 ? 0 : sorted[sorted.Count / 2];
-            return runs.Where(i => users[i] <= limit).ToList();
+                var seeds = new HashSet<int> { i };
+                foreach (string g in (IEnumerable<string>)namesIn.Invoke(families, new[] { output.GetValue(list[i]) }))
+                {
+                    int home = (int)homeOf.Invoke(families, new object[] { g });
+                    if (home >= 0)
+                        seeds.Add(home);
+                }
+                var set = (HashSet<int>)closure.Invoke(null, new[] { seeds, files, index, pins });
+                if (set.Count * 10 <= list.Count * 4)
+                    fits.Add((string)path.GetValue(list[i]));
+            }
+            return fits;
         }
 
         /// <summary>編集を 1 つ当てて、その説明を返す（前に足したものを消す・数字を変える・Run の先頭に文を足す・メンバーを足す）</summary>
@@ -151,11 +175,11 @@ namespace UdonSharpPlus.Tests
             int n = ++z.Counter;
             int v = r.Next(1, 50);
             var targets = Enumerable.Range(0, z.Files.Count).Where(i => z.Files[i].Path.StartsWith(Prefix, StringComparison.Ordinal) && RunBody.IsMatch(z.Files[i].Text)).ToList();
-            // FeatureTests はつながりが多く、ランダムに選ぶと、ほとんどが全部に切り替わる。7 割は、つながりの少ないファイルから選ぶ
-            if (z.Loose == null)
-                z.Loose = LooseFiles(z.Files, targets);
-            if (z.Loose.Count > 0 && r.Next(10) < 7)
-                targets = z.Loose;
+            // FeatureTests はつながりが多く、ランダムに選ぶと、ほとんどが全部に切り替わる。9 割は、範囲が 4 割以内に収まるファイルから選ぶ
+            // （1 割は、全部に切り替わる編集も混ぜる）
+            bool fit = z.Fits != null && r.Next(10) < 9;
+            if (fit && targets.Any(i => z.Fits.Contains(z.Files[i].Path)))
+                targets = targets.Where(i => z.Fits.Contains(z.Files[i].Path)).ToList();
             int roll = r.Next(100);
 
             if (roll < 25 && z.Applied.Count > 0)
@@ -170,6 +194,8 @@ namespace UdonSharpPlus.Tests
             if (roll < 40)
             {
                 var all = Enumerable.Range(0, z.Files.Count).Where(i => z.Files[i].Path.StartsWith(Prefix, StringComparison.Ordinal)).ToList();
+                if (fit && all.Any(i => z.Fits.Contains(z.Files[i].Path)))
+                    all = all.Where(i => z.Fits.Contains(z.Files[i].Path)).ToList();
                 for (int tries = 0; tries < 20; tries++)
                 {
                     int idx = all[r.Next(all.Count)];
@@ -204,9 +230,10 @@ namespace UdonSharpPlus.Tests
                     $"UnityEngine.Debug.Log({v} + {n});",
                     $"var zzP{n} = new FeatureTests.Class.SwUnitA(); zzP{n}.Boost({v});",
                 };
-                // 生成したクラスを作る文（匿名型・タプル・ラムダ・LINQ）は 3 割。つながりを大きくし、全部に切り替わりやすい
+                // 生成したクラスを作る文（匿名型・タプル・ラムダ・LINQ）は 1 割。足すと、その定義を置くファイルからつながりが広がり、
+                // 次の段からもそのファイルが全部に切り替わりやすくなる（前は 3 割で、30 段のうち比べられたのが 3 段だけだった。#254）
                 int[] generated = { 0, 1, 2, 3, 6 }, plain = { 4, 5, 7, 8 };
-                int pick = r.Next(10) < 3 ? generated[r.Next(generated.Length)] : plain[r.Next(plain.Length)];
+                int pick = r.Next(10) < 1 ? generated[r.Next(generated.Length)] : plain[r.Next(plain.Length)];
                 ins = " " + stmts[pick] + " ";
                 at = run.Index + run.Length;
             }
@@ -278,6 +305,7 @@ namespace UdonSharpPlus.Tests
                 var before = z.Files.ToList();
                 var appliedBefore = z.Applied.ToList();
                 string cacheBefore = File.Exists(cache) ? File.ReadAllText(cache) : null;
+                z.Fits = FittingFiles();
                 int c = z.Rng.Next(10);
                 int count = c < 7 ? 1 : c < 9 ? 2 : 3;
                 var edits = Enumerable.Range(0, count).Select(_ => Edit(z)).ToList();
