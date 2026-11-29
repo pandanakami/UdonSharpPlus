@@ -52,7 +52,7 @@ namespace UdonSharpPlus.Tests
         /// 材料のファイル。並びは U# に渡す順（生成したクラスは、使うファイルのうち最初のものに置く）。
         /// FzB0 は、生成したクラスを多く使う「置き場所」になる（1 つのファイルに複数の生成したクラスが並ぶ形。#241 の印の件）
         /// </summary>
-        private static List<(string File, string Text)> Corpus() => CorpusFiles()
+        internal static List<(string File, string Text)> Corpus() => CorpusFiles()
             // ほかとつながらないビヘイビア。実際のプロジェクトにも多く、関係するファイルの割合（4 割を超えると全部にする）を実際に近くし、比べる段を増やす
             .Concat(Enumerable.Range(0, 13).Select(i => ($"FzPad{i}.cs", Behaviour($"FzPad{i}", $"        v += {i};\n"))))
             .ToList();
@@ -132,7 +132,7 @@ namespace UdonSharpPlus.Tests
 
         // ---- 編集 ----------------------------------------------------------------------------------
 
-        private sealed class Fuzz
+        internal sealed class Fuzz
         {
             public System.Random Rng;
             public List<(string File, string Text)> Files;
@@ -234,7 +234,7 @@ namespace UdonSharpPlus.Tests
         };
 
         /// <summary>編集を 1 つ当てて、その説明を返す</summary>
-        private static string Edit(Fuzz z)
+        internal static string Edit(Fuzz z)
         {
             System.Random r = z.Rng;
             int n = ++z.Counter, k = r.Next(1, 50), roll = r.Next(100);

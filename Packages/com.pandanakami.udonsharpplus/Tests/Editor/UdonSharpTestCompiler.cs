@@ -50,6 +50,12 @@ namespace UdonSharpPlus.Tests
         /// <summary>UdonAssembly（AssemblyModule.BuildUasmStr の結果）</summary>
         public string Uasm;
 
+        /// <summary>
+        /// 変わらないプログラムの作り直しを飛ばす（#234）ときの指紋（ProgramSkip.Fingerprints）。
+        /// 前のコンパイルと同じなら、ほかの出力もすべて同じでなければならない
+        /// </summary>
+        public string Fingerprint;
+
         /// <summary>ヒープの初期値（定数・リフレクション用の値など）。シンボル名 → 値</summary>
         public SortedDictionary<string, string> HeapDefaults = new SortedDictionary<string, string>(StringComparer.Ordinal);
 
@@ -180,6 +186,9 @@ namespace UdonSharpPlus.Tests
         /// <summary>生成（Emit）を、U# と同じくプログラムごとに並列で行う（既定は順番。結果の比べやすさのため）</summary>
         public static bool ParallelEmit;
 
+        /// <summary>プログラムの指紋（ProgramResult.Fingerprint。#234）を出す（既定は出さない。時間がかかるため）</summary>
+        public static bool ComputeFingerprints;
+
         public static CompileResult Compile(params TestSource[] sources) => Compile(EditorDefines, sources);
 
         public static CompileResult Compile(string[] defines, params TestSource[] sources) => Compile(defines, null, sources);
@@ -279,6 +288,9 @@ namespace UdonSharpPlus.Tests
 
             Property(contextType, "ModuleBindings").SetValue(context, bindings);
 
+            // 書き換える前のソース（指紋の材料。本物は ProgramSkip.CaptureOriginals で控える。#234）
+            var originals = files.ToDictionary(f => f.Path, f => ProgramSkip.Hash(f.Text), StringComparer.Ordinal);
+
             // 本パッケージの書き換え（通常は LoadSyntaxTreesAndCreateModules の Postfix で行われる）
             // コンパイル時の注意（#118）は、コンソールに出さずに Logs に入れる（テストの仮のファイルなので、コンソールのリンクは開けない）
             Notices.Output = text => result.Logs.Add("Log: " + text);
@@ -358,6 +370,15 @@ namespace UdonSharpPlus.Tests
 
                 if ((int)Property(contextType, "ErrorCount").GetValue(context) == 0)
                 {
+                    // 本物の U# でも、Emit の前（EmitAllPrograms の前置き）に出す
+                    var fingerprints = new Dictionary<INamedTypeSymbol, string>(SymbolEqualityComparer.Default);
+                    if (ComputeFingerprints)
+                    {
+                        string[] fingerprintList = ProgramSkip.Fingerprints(context, roots.Select(r => r.Type).ToList(), originals);
+                        for (int i = 0; i < roots.Count; i++)
+                            fingerprints[roots[i].Type] = fingerprintList[i];
+                    }
+
                     // ---- Emit ---------------------------------------------------------
                     phaseProperty.SetValue(context, Enum.Parse(phaseType, "Emit"));
                     if (ParallelEmit)
@@ -369,7 +390,10 @@ namespace UdonSharpPlus.Tests
                             ProgramResult program = EmitProgram(context, contextType, compilerType, assemblyModuleType, emitContextType, typeSymbolType,
                                 root.Type, root.Binding, assemblyModuleField);
                             if (program != null)
+                            {
+                                program.Fingerprint = fingerprints.TryGetValue(root.Type, out string fp) ? fp : null;
                                 emitted.Add(program);
+                            }
                         });
                         result.Programs.AddRange(emitted.OrderBy(p => p.TypeName, StringComparer.Ordinal));
                     }
@@ -380,7 +404,10 @@ namespace UdonSharpPlus.Tests
                             ProgramResult program = EmitProgram(context, contextType, compilerType, assemblyModuleType, emitContextType, typeSymbolType,
                                 rootType, binding, assemblyModuleField);
                             if (program != null)
+                            {
+                                program.Fingerprint = fingerprints.TryGetValue(rootType, out string fp) ? fp : null;
                                 result.Programs.Add(program);
+                            }
                         }
                     }
                 }

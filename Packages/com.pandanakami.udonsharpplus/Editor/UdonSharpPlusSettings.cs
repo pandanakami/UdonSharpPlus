@@ -23,6 +23,7 @@ namespace UdonSharpPlus
             public string language = "en";                              // "en" / "ja"
             public bool noticesEnabled = true;
             public bool incrementalCompile = true;                     // 変更分だけ書き換える（#204）。ファイルにないとき（前の版の設定）も、この値になる
+            public bool skipUnchangedPrograms;                         // 変わらないプログラムの、U# の Emit と反映を飛ばす（#234）。incrementalCompile がオンのときだけ効く。既定はオフ
             public List<string> enabledNotices = new List<string>();    // 既定では出さないが、出すもの
             public List<string> disabledNotices = new List<string>();   // 既定では出すが、出さないもの
         }
@@ -39,6 +40,19 @@ namespace UdonSharpPlus
 
         /// <summary>書き換えを、変更したファイルの分だけにするか（false なら、毎回全部。#204）</summary>
         internal static bool IncrementalCompile => Load().incrementalCompile;
+
+        /// <summary>
+        /// 変わらないプログラムの、U# の Emit と反映を飛ばすか（#234）。変更分だけの書き換え（IncrementalCompile）がオンのときだけ true になりうる。
+        /// 飛ばすのは、Plus が変更分だけで書き換えた回だけ（全部を書き換えた回は、U# も全部作り直す）
+        /// </summary>
+        internal static bool SkipUnchangedPrograms
+        {
+            get
+            {
+                Data data = Load();
+                return data.incrementalCompile && data.skipUnchangedPrograms;
+            }
+        }
 
         /// <summary>文言を日本語にするか</summary>
         internal static bool Japanese => JapaneseOverride ?? Load().language == "ja";
@@ -135,6 +149,18 @@ namespace UdonSharpPlus
             EditorGUILayout.LabelField(Loc.T("UdonSharp Plus の書き換えの時間を減らします。正しくコンパイルされない（直したのに反映されない、身に覚えのないエラーが出る、など）ときは、オフにしてください。",
                 "Reduces the time of the UdonSharp Plus lowering. If something does not compile correctly (a fix is not reflected, an unexpected error appears, ...), turn this off."), EditorStyles.wordWrappedMiniLabel);
 
+            bool skipPrograms;
+            using (new EditorGUI.DisabledScope(!incremental))
+            using (new EditorGUI.IndentLevelScope())
+            {
+                skipPrograms = EditorGUILayout.ToggleLeft(new GUIContent(Loc.T("変わらないプログラムの作り直しを飛ばす（試験的）", "Skip rebuilding unchanged programs (experimental)"),
+                    Loc.T("オン：変更分だけで書き換えた回に、書き換えたあとのソース（自分と、基底・使う型）が前回と同じプログラムは、U# の Udon プログラムを作る段と反映を飛ばし、前回のプログラムを使います。全部を書き換えた回と、アップロードのビルドは、すべて作り直します",
+                        "On: when only what changed was lowered, programs whose lowered source (their own and that of their base and used types) is the same as last time skip the U# program building and applying, and reuse the previous program. When everything is lowered, and on upload builds, every program is rebuilt")),
+                    incremental && data.skipUnchangedPrograms);
+                EditorGUILayout.LabelField(Loc.T("U# 自体のコンパイルの時間を減らします。「変更分だけコンパイルする」がオンのときだけ使えます。動きが前と変わらない（直したのに反映されない、など）ときは、オフにしてください。",
+                    "Reduces the time of the U# compile itself. Available only when \"Compile only what changed\" is on. If the behaviour does not change (a fix is not reflected, ...), turn this off."), EditorStyles.wordWrappedMiniLabel);
+            }
+
             EditorGUILayout.Space();
             EditorGUILayout.LabelField(Loc.T("コンパイル時の注意", "Compile-time notices"), EditorStyles.boldLabel);
             EditorGUILayout.HelpBox(
@@ -185,6 +211,8 @@ namespace UdonSharpPlus
                     language = language == 1 ? "ja" : "en",
                     noticesEnabled = reset || all,
                     incrementalCompile = incremental,
+                    // 変更分だけをオフにしている間は、触れられないので前の値を残す
+                    skipUnchangedPrograms = incremental ? skipPrograms : data.skipUnchangedPrograms,
                     enabledNotices = reset ? new List<string>() : enabled.OrderBy(s => s, StringComparer.Ordinal).ToList(),
                     disabledNotices = reset ? new List<string>() : disabled.OrderBy(s => s, StringComparer.Ordinal).ToList(),
                 });

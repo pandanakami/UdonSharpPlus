@@ -138,6 +138,7 @@ internal static volatile bool LogEnabled;
                     File.Delete(path);
                 _launchDone = false;
                 _launchDirty = true;
+                ProgramSkip.Clear();   // U# も、すべて作り直す（#234）
             }
             catch (Exception e)
             {
@@ -363,6 +364,9 @@ internal static volatile bool LogEnabled;
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 _rewritten = null;
                 bool done = TryProcessCore(bindings, fields, original, runSubset, context);
+                // 変更分だけで済んだ回だけ、U# の変わらないプログラムの作り直しを飛ばせる（#234）
+                if (done)
+                    ProgramSkip.MarkIncremental(context);
                 // このあとの U# のコンパイルで、書き換えなかったファイルにエラーが出たら、全部でやり直す（OnLog）
                 // テスト（設定を差し替えているとき）では見張らない（ほかのテストのエラーで、本物のコンパイルを始めないように）
                 if (done && EnabledOverride == null)
@@ -1890,6 +1894,9 @@ internal static volatile bool LogEnabled;
         /// <summary>書き換えの結果が変わりうるものの版：Unity・SDK・このパッケージ・参照するアセンブリ（プロジェクトのエディターのアセンブリは除く）</summary>
         // Unity の API（パッケージの版など）はメインスレッドからしか呼べないので、読み込み時に控える（書き換えはワーカースレッドで動く）
         private static string _versions = "";
+
+        /// <summary>Unity・SDK・このパッケージの版（U# のプログラムの指紋にも入れる。#234）</summary>
+        internal static string Versions => _versions;
 
         [InitializeOnLoadMethod]
         private static void CaptureVersions()

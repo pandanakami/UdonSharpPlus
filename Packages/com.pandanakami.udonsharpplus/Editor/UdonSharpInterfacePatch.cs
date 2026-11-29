@@ -43,6 +43,7 @@ namespace UdonSharpPlus
                 LoweredFieldSerializerPatch.Apply(harmony);
                 UpgradeGuardPatch.Apply(harmony);
                 LoweringProgress.Apply(harmony);   // 進捗バー（#256）。当てられなくても、ほかは止めない
+                ProgramSkip.Apply(harmony);        // 変わらないプログラムの作り直しを飛ばす（#234）。当てられなくても、ほかは止めない
                 Enabled = true;
             }
             catch (Exception e)
@@ -73,7 +74,10 @@ namespace UdonSharpPlus
                 if (UpgradeGuardPatch.ConsumeSkip())
                     return;
                 if (__result is Array bindings)
+                {
+                    ProgramSkip.CaptureOriginals(__instance, bindings);   // 書き換える前のソース（#234）
                     InterfaceLowering.Process(bindings, UdonSharpInternals.BindingTree, UdonSharpInternals.BindingSourceText, __instance);
+                }
             }
             catch (Exception e)
             {
