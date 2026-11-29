@@ -559,6 +559,7 @@ internal static volatile bool LogEnabled;
                 // 見るのは、前回の結果にない宣言が増えたかだけ。材料のファイルは、周りのファイルが揃っていないので、
                 // 写し（ほかのファイルが使う型引数の分など）が減ることがあるが、それは前回の結果のほうが揃っている。
                 // 生成した型（__Anon_・__dlg_ など）の定義は、最初に使うファイルに置くので、材料のファイルに移ることがある。それは除く（上の families で扱う）
+                List<string> outsideOutputs = null;
                 foreach (int k in order)
                 {
                     if (dirty.Contains(k) || !oldByPath.TryGetValue(current[k].path, out Record was))
@@ -572,13 +573,37 @@ internal static volatile bool LogEnabled;
                     // ジェネリックメソッドの写し（Pick__string など。名前の途中に __）が減ったら、そのファイルも書き換え直す（#248）。
                     // 材料のファイルは、使う側が揃っていないと写しが減って見える。書き換え直すファイルにすると、それを使うファイル
                     // （拡張メソッドを呼ぶファイルも。名前を宣言に入れている）がすべて材料に入るので、次の回の写しの組は全部のときと同じになる。
-                    // 最後の使う側がやめたときに、前回の写しが残っていた。写し（__cls_…）は、前回の結果のほうが揃っているので見ない
-                    if (declaredBefore.Except(declaredNow).Any(d =>
+                    // 最後の使う側がやめたときに、前回の写しが残っていた。写し（__cls_…）は、前回の結果のほうが揃っているので見ない。
+                    // 書き換えに入れなかったファイルが、前回の結果でまだその写しを使っているなら、減ったのは見かけだけなので、書き換え直さない
+                    // （FeatureTests で、匿名型を型引数にした写しを持つファイルが材料に入るたびに、使うファイルがすべて入って全部に切り替わっていた。#255）
+                    List<string> gone = declaredBefore.Except(declaredNow).Where(d =>
                     {
                         string member = d.Substring(d.IndexOf('.') + 1);
                         return !member.StartsWith("__", StringComparison.Ordinal) && member.IndexOf("__", StringComparison.Ordinal) > 0;
-                    }))
-                        stale.Add(k);
+                    }).ToList();
+                    if (gone.Count > 0)
+                    {
+                        if (outsideOutputs == null)
+                            outsideOutputs = Enumerable.Range(0, n).Where(i => !inSubset.Contains(i)).Select(OldOutput).Where(o => o != null).ToList();
+                        HashSet<string> copiesBefore = MethodCopyNames(was.output);
+                        List<string> goneMethods = copiesBefore.Except(MethodCopyNames(now)).ToList();
+                        bool Apparent(string d)
+                        {
+                            // d は「クラス.名前」のあとに引数の数（DeclaredNames）。写しのメソッドでないもの（フィールドなど）は、見かけとは言えない
+                            string m = goneMethods.FirstOrDefault(g => d.StartsWith(g, StringComparison.Ordinal) && d.Length > g.Length && d.Substring(g.Length).All(char.IsDigit));
+                            if (m == null)
+                                return false;
+                            // 普通のクラスのメソッドは、使うビヘイビアの中にすべて写す（__cls_…_XUtil__…）。書き換え直したファイルがそのクラスの写しを持つと、
+                            // 材料の出力で減った写しは、そのファイルにも入らない。そのときは、これまでどおり宣言したファイルを書き換え直す
+                            // （IncrementalFuzzTests で見つけた。using static で Twice を呼ぶファイルに、Pick__int の写しがなかった）
+                            string host = "_" + m.Substring(0, m.IndexOf('.')) + "__";
+                            if (dirty.Any(i => outputs[i].IndexOf(host, StringComparison.Ordinal) >= 0 || (OldOutput(i) ?? "").IndexOf(host, StringComparison.Ordinal) >= 0))
+                                return false;
+                            return CopyUsedOutside(m, copiesBefore, outsideOutputs);
+                        }
+                        if (!gone.All(Apparent))
+                            stale.Add(k);
+                    }
                 }
                 // ジェネリックの型の写し（SwBox__int など）の組が変わったら（型引数を使い始めた・使わなくなった）、宣言したファイルを書き換え直す（#243。前は全部）。
                 // 宣言したファイルが入るときは、その型を使うファイルもすべて入れる（Closure）ので、ここでの組は全体のものと同じ。
@@ -594,13 +619,7 @@ internal static volatile bool LogEnabled;
                     string now = ((SyntaxTree)fields.Tree.GetValue(bindings.GetValue(k))).GetText().ToString();
                     if (now == was.output)
                         continue;
-                    // 写し（クラスの名前.メソッドの名前）
-                    IEnumerable<string> MethodCopies(string text) => CSharpSyntaxTree.ParseText(text).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
-                        .Where(m => m.Parent is TypeDeclarationSyntax t && !t.Identifier.ValueText.StartsWith("__", StringComparison.Ordinal)
-                            && !m.Identifier.ValueText.StartsWith("__", StringComparison.Ordinal) && m.Identifier.ValueText.IndexOf("__", StringComparison.Ordinal) > 0)
-                        .Select(m => ((TypeDeclarationSyntax)m.Parent).Identifier.ValueText + "." + m.Identifier.ValueText);
-                    var methodsNow = new HashSet<string>(MethodCopies(now), StringComparer.Ordinal);
-                    var methodsBefore = new HashSet<string>(MethodCopies(was.output), StringComparer.Ordinal);
+                    HashSet<string> methodsNow = MethodCopyNames(now), methodsBefore = MethodCopyNames(was.output);
                     var moved = methodsNow.Except(methodsBefore).Concat(methodsBefore.Except(methodsNow)).ToList();
                     // 材料として入れただけのファイルは、使う側が揃っていないので、写しが減って見えることがある。
                     // そのファイルは上の検査で書き換え直すファイルになるので、使うファイルを足すのは、書き換え直す回（結果が確かなとき）だけにする
@@ -903,6 +922,53 @@ internal static volatile bool LogEnabled;
                     }
             }
             return names;
+        }
+
+        /// <summary>ジェネリックメソッドの写し（クラスの名前.メソッドの名前。Pick__string など、名前の途中に __）</summary>
+        private static HashSet<string> MethodCopyNames(string text) => new HashSet<string>(CSharpSyntaxTree.ParseText(text ?? "").GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(m => m.Parent is TypeDeclarationSyntax t && !t.Identifier.ValueText.StartsWith("__", StringComparison.Ordinal)
+                && !m.Identifier.ValueText.StartsWith("__", StringComparison.Ordinal) && m.Identifier.ValueText.IndexOf("__", StringComparison.Ordinal) > 0)
+            .Select(m => ((TypeDeclarationSyntax)m.Parent).Identifier.ValueText + "." + m.Identifier.ValueText), StringComparer.Ordinal);
+
+        /// <summary>
+        /// ジェネリックメソッドの写し（copy は「クラス.名前」）を、ほかのファイルの出力が呼んでいるか。
+        /// 呼び出しは、ビヘイビアの中の写し（__cls_…_XUtil__Pick__int__引数の型）か、名前（Pick__int）で探す。
+        /// 普通のクラスを使うビヘイビアは、そのクラスの写しをすべて持つので、写したメソッド（__cls_…）の中の呼び出しは数えない
+        /// （その写しが要るかは、ほかのファイルで決まる）。同じクラスの、名前が長い写し（Pick__int__float など）とも読める名前も数えない。
+        /// どちらも、書き換え直す側に倒す
+        /// </summary>
+        private static bool CopyUsedOutside(string copy, HashSet<string> copiesOfTheFile, List<string> outputs)
+        {
+            int dot = copy.IndexOf('.');
+            string owner = copy.Substring(0, dot), name = copy.Substring(dot + 1), host = "_" + owner + "__" + name;
+            List<string> longer = copiesOfTheFile.Where(c => c.StartsWith(owner + "." + name + "__", StringComparison.Ordinal))
+                .Select(c => c.Substring(dot + 1)).ToList();
+            bool Calls(string id)
+            {
+                string rest;
+                if (id == name)
+                    rest = id;
+                else
+                {
+                    int at = id.StartsWith("__cls_", StringComparison.Ordinal) ? id.IndexOf(host, StringComparison.Ordinal) : -1;
+                    if (at < 0)
+                        return false;
+                    rest = id.Substring(at + owner.Length + 3);
+                    if (rest.Length > name.Length && !rest.Substring(name.Length).StartsWith("__", StringComparison.Ordinal))
+                        return false;
+                }
+                return !longer.Any(l => rest.StartsWith(l, StringComparison.Ordinal) && (rest.Length == l.Length || rest.Substring(l.Length).StartsWith("__", StringComparison.Ordinal)));
+            }
+            foreach (string text in outputs)
+            {
+                if (text.IndexOf(name, StringComparison.Ordinal) < 0)
+                    continue;
+                foreach (IdentifierNameSyntax id in CSharpSyntaxTree.ParseText(text).GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>())
+                    if (Calls(id.Identifier.ValueText)
+                        && !id.Ancestors().OfType<MethodDeclarationSyntax>().Any(m => m.Identifier.ValueText.StartsWith("__cls_", StringComparison.Ordinal)))
+                        return true;
+            }
+            return false;
         }
 
         /// <summary>

@@ -432,6 +432,41 @@ public class XHold { public IXShape S; public int Get() { return S == null ? 0 :
         }
 
         /// <summary>
+        /// 宣言したファイル（XLib.cs）が材料に入るだけのとき（XB は同じファイルの enum だけを使う）、書き換えに入れなかったファイル（XA）が使う写しは、
+        /// 材料の出力では減って見える。XA が前回の結果でまだ使っているなら、XLib.cs は書き換え直さない（#255。FeatureTests で、匿名型を型引数にした
+        /// 写しを持つファイルが材料に入るたびに、使うファイルがすべて入って全部に切り替わっていた）。
+        /// XB が XLib の写しを持つ（XLib のメソッドを呼ぶ）ときは、減った写しが XB にも入らないので、これまでどおり書き換え直す
+        /// </summary>
+        [TestCase("Debug.Log(XLib.Pick<string>(\"a\", \"b\", true));", "", true, TestName = "MethodCopy_UsedOnlyOutsideTheSubset")]
+        [TestCase("Debug.Log(\"s\".Same());", "", true, TestName = "MethodCopy_ExtensionUsedOnlyOutsideTheSubset")]
+        [TestCase("Debug.Log(XLib.Pick<string>(\"a\", \"b\", true));", " v += XLib.Twice(v);", false, TestName = "MethodCopy_UsedOutsideButTheEditedFileHostsTheClass")]
+        public void CopiesUsedOutsideTheSubsetDoNotRelowerTheirFile(string a, string extraB, bool onlyTheEditedFile)
+        {
+            const string lib = @"public static class XLib
+{
+    public static T Pick<T>(T a, T b, bool first) { return first ? a : b; }
+    public static T Same<T>(this T v) { return v; }
+    public static int Twice(int x) { return x * 2; }
+}
+public enum XKind { One, Two }";
+            TestSource[] Files(string b) => new[]
+            {
+                new TestSource("XLib.cs", lib),
+                new TestSource("XA.cs", CrossBehaviour("XA", "", a)), new TestSource("XB.cs", CrossBehaviour("XB", "", b + extraB)),
+            }.Concat(Enumerable.Range(0, 6).Select(i => new TestSource($"XPad{i}.cs",
+                $"using UdonSharp;\npublic class XPad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
+            Lower("base", Files("XKind k = XKind.Two; v += (int)k;"));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = Files("XKind k = XKind.Two; v += (int)k + 1;");
+            var (texts, summary) = Lower("inc", edited);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+            Assert.That(summary, Does.StartWith("incremental"));
+            if (onlyTheEditedFile)
+                Assert.That(summary, Does.StartWith("incremental (changed 1, rewritten 1,"));
+        }
+
+        /// <summary>
         /// 普通のクラス（static クラス）のメソッドは、使うビヘイビアの中にすべて写すので、ジェネリックメソッドの写しが減ると、
         /// そのクラスを使うほかのビヘイビア（XA・XD。減った写しは呼ばない）の中の写しも減る（#251 の自動の比べで見つけた。前回の結果が残っていた）
         /// </summary>
