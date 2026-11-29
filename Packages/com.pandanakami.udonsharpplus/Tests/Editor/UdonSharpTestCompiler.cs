@@ -189,6 +189,9 @@ namespace UdonSharpPlus.Tests
         /// <summary>プログラムの指紋（ProgramResult.Fingerprint。#234）を出す（既定は出さない。時間がかかるため）</summary>
         public static bool ComputeFingerprints;
 
+        /// <summary>U# のコンパイルの設定のビルドの対象（null なら今の対象。U# の入口によって NoTarget のこともある。#234）</summary>
+        public static BuildTarget? BuildTargetOverride;
+
         public static CompileResult Compile(params TestSource[] sources) => Compile(EditorDefines, sources);
 
         public static CompileResult Compile(string[] defines, params TestSource[] sources) => Compile(defines, null, sources);
@@ -260,7 +263,7 @@ namespace UdonSharpPlus.Tests
 
             // ---- Setup ---------------------------------------------------------
             object options = Activator.CreateInstance(optionsType);
-            Property(optionsType, "CurrentBuildTarget").SetValue(options, EditorUserBuildSettings.activeBuildTarget);
+            Property(optionsType, "CurrentBuildTarget").SetValue(options, BuildTargetOverride ?? EditorUserBuildSettings.activeBuildTarget);
             object context = Activator.CreateInstance(contextType, All, null, new[] { options }, null);
 
             Method(udonInterfaceType, "AssemblyCacheInit").Invoke(null, null);

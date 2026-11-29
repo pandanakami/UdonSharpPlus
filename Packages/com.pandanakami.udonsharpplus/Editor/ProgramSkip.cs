@@ -302,14 +302,21 @@ namespace UdonSharpPlus
         {
             var text = new StringBuilder();
             text.Append("v").Append(StoreVersion).Append('|').Append(IncrementalLowering.Versions).Append('\n');
+            // コンパイルの設定。並列に組むか（ConcurrentBuild）は、結果に関わらない。
+            // ビルドの対象（CurrentBuildTarget）は、U# の入口で違う（CompileAllCsPrograms は NoTarget、CompileSync は今の対象）が、
+            // 効くのは各アセンブリのプリプロセッサのシンボル（UdonSharpUtils.GetProjectDefines）だけなので、そちらで見る
             object options = _options?.GetValue(context);
             if (options != null)
                 foreach (PropertyInfo p in options.GetType().GetProperties().OrderBy(p => p.Name, StringComparer.Ordinal))
-                    if (p.Name != "ConcurrentBuild")
+                    if (p.Name != "ConcurrentBuild" && p.Name != "CurrentBuildTarget")
                         text.Append(p.Name).Append('=').Append(p.GetValue(options)).Append('\n');
-            SyntaxTree first = trees.FirstOrDefault();
-            if (first?.Options is CSharpParseOptions parse)
-                text.Append("defines=").Append(string.Join(";", parse.PreprocessorSymbolNames.OrderBy(s => s, StringComparer.Ordinal))).Append('\n');
+            // プリプロセッサのシンボル（アセンブリごとに違うので、全部の組）
+            var defines = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (SyntaxTree tree in trees)
+                if (tree.Options is CSharpParseOptions parse)
+                    defines.Add(string.Join(";", parse.PreprocessorSymbolNames.OrderBy(s => s, StringComparer.Ordinal)));
+            foreach (string set in defines)
+                text.Append("defines=").Append(set).Append('\n');
             // Behaviour の継承の表（U# は、継承されている型かどうかで、型の番号の配列・GetComponent の作り方を変える）
             foreach (string line in roots.Select(r =>
                          {

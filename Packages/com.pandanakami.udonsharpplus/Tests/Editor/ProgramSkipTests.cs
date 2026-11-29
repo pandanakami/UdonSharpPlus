@@ -156,6 +156,45 @@ namespace UdonSharpPlus.Tests
             Assert.That(same, Does.Not.Contain("SkLonely"));
         }
 
+        /// <summary>
+        /// ビルドの対象（CurrentBuildTarget）だけが違う（U# の入口で、CompileAllCsPrograms は NoTarget、CompileSync は今の対象）なら、指紋は変わらない。
+        /// ビルドの対象が効くのはプリプロセッサのシンボルだけで、それは指紋に入っている
+        /// </summary>
+        [Test]
+        public void TheBuildTargetAloneDoesNotChangeTheFingerprint()
+        {
+            List<(string File, string Text)> files = Material();
+            UdonSharpTestCompiler.BuildTargetOverride = UnityEditor.BuildTarget.NoTarget;
+            CompileResult noTarget;
+            try
+            {
+                noTarget = Compile(files);
+            }
+            finally
+            {
+                UdonSharpTestCompiler.BuildTargetOverride = null;
+            }
+            CompileResult current = Compile(files);
+            List<string> same = AssertSameFingerprintMeansSameOutput(noTarget, current, "ビルドの対象だけが違う");
+            Assert.That(same.Count, Is.EqualTo(current.Programs.Count), "どのプログラムも飛ばせる");
+        }
+
+        /// <summary>プリプロセッサのシンボルが違えば、指紋が変わる（#if で中身が変わりうる）</summary>
+        [Test]
+        public void DifferentDefinesChangeTheFingerprint()
+        {
+            List<(string File, string Text)> files = Material();
+            files[files.FindIndex(f => f.File == "SkLonely.cs")] = ("SkLonely.cs", Head + "public class SkLonely : UdonSharpBehaviour\n{\n" +
+                "    private void Start()\n    {\n#if SK_EXTRA\n        Debug.Log(2);\n#else\n        Debug.Log(1);\n#endif\n    }\n}\n");
+            TestSource[] sources = files.Select(f => new TestSource(f.File, f.Text)).ToArray();
+            CompileResult plain = UdonSharpTestCompiler.Compile(UdonSharpTestCompiler.EditorDefines, sources);
+            CompileResult extra = UdonSharpTestCompiler.Compile(UdonSharpTestCompiler.EditorDefines.Concat(new[] { "SK_EXTRA" }).ToArray(), sources);
+            Assert.That(plain.HasErrors || extra.HasErrors, Is.False);
+            List<string> same = AssertSameFingerprintMeansSameOutput(plain, extra, "シンボルを足す");
+            Assert.That(same, Is.Empty, "シンボルが違えば、どのプログラムも作り直す");
+            Assert.That(Output(extra["SkLonely"]), Is.Not.EqualTo(Output(plain["SkLonely"])), "#if で SkLonely の出力が変わる（変わらないなら、テストの形を見直す）");
+        }
+
         // ---- 自動の比べ ----------------------------------------------------------------------------
 
         /// <summary>
