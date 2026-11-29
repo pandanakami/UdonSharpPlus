@@ -50,9 +50,12 @@ namespace UdonSharpPlus
             get
             {
                 Data data = Load();
-                return data.incrementalCompile && data.skipUnchangedPrograms;
+                return SkipEffective(data.incrementalCompile, data.skipUnchangedPrograms);
             }
         }
+
+        /// <summary>ファイルの 2 つの設定から、作り直しを飛ばすか（「変更分だけ」がオフなら、飛ばす設定がオンでも飛ばさない）</summary>
+        internal static bool SkipEffective(bool incrementalCompile, bool skipUnchangedPrograms) => incrementalCompile && skipUnchangedPrograms;
 
         /// <summary>文言を日本語にするか</summary>
         internal static bool Japanese => JapaneseOverride ?? Load().language == "ja";

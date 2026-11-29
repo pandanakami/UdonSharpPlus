@@ -369,7 +369,7 @@ namespace UdonSharpPlus
         // ---- 保存 --------------------------------------------------------------------------------
 
         [Serializable]
-        private sealed class Entry
+        internal sealed class Entry
         {
             public string key;           // ソースのパス
             public int asset;            // プログラムのアセットの InstanceID（エディターを起動している間だけ同じ）
@@ -384,10 +384,18 @@ namespace UdonSharpPlus
             public List<Entry> entries = new List<Entry>();
         }
 
+        /// <summary>テストで、エディターの起動ごとの印を差し替える</summary>
+        internal static string SessionOverride;
+
+        /// <summary>テストで、設定（変わらないプログラムの作り直しを飛ばす）を差し替える</summary>
+        internal static bool? EnabledOverride;
+
         private static string Session
         {
             get
             {
+                if (SessionOverride != null)
+                    return SessionOverride;
                 using (var process = System.Diagnostics.Process.GetCurrentProcess())
                     return process.Id + "@" + process.StartTime.ToUniversalTime().Ticks;
             }
@@ -509,9 +517,9 @@ namespace UdonSharpPlus
         /// <summary>作り直すプログラムの binding（元の配列と同じ型）。すべて作り直すなら null</summary>
         private static Array Decide(Array bindings, object context)
         {
-            if (!Available || !UdonSharpPlusSettings.SkipUnchangedPrograms)
+            if (!Available || !(EnabledOverride ?? UdonSharpPlusSettings.SkipUnchangedPrograms))
             {
-                Clear();
+                Plan(false, false, Array.Empty<Program>());
                 return null;
             }
 
@@ -529,28 +537,14 @@ namespace UdonSharpPlus
             string[] fingerprints = Fingerprints(context, roots.Select(r => r.Type).ToList(), originals);
 
             bool incremental = IsIncremental(context) && originals != null;
-            Dictionary<string, Entry> stored = incremental ? ReadStore() : new Dictionary<string, Entry>(StringComparer.Ordinal);
-            var emit = new List<int>();
+            var programs = roots.Select((r, i) => new Program { Key = r.Key, Asset = InstanceId(r.Asset), Fingerprint = fingerprints[i] }).ToList();
+            PlanResult plan = Plan(true, incremental, programs);
             var skipped = new HashSet<object>(ReferenceComparer.Instance);
-            var pending = new List<Entry>();
-            for (int i = 0; i < roots.Count; i++)
-            {
-                int asset = InstanceId(roots[i].Asset);
-                bool same = incremental && asset != 0 && stored.TryGetValue(roots[i].Key, out Entry e) && e.asset == asset && e.fingerprint == fingerprints[i];
-                if (same)
-                {
-                    skipped.Add(roots[i].Asset);
-                    continue;
-                }
-                emit.Add(i);
-                stored.Remove(roots[i].Key);
-                if (asset != 0)
-                    pending.Add(new Entry { key = roots[i].Key, asset = asset, fingerprint = fingerprints[i] });
-            }
-            // 作り直すプログラムの控えは、先に消しておく（コンパイルが途中で止まると、アセットのプログラムは前回の指紋と合わなくなる）
-            WriteStore(stored);
+            foreach (int i in plan.Skip)
+                skipped.Add(roots[i].Asset);
+            List<int> emit = plan.Emit;
             _skipped = skipped;
-            _pending = pending;
+            _pending = plan.Pending;
             LastSummary = (incremental ? "" : "all (full lowering) · ") + $"rebuilt {emit.Count} · skipped {skipped.Count}";
             if (IncrementalLowering.LogEnabled)
                 Debug.Log("[UdonSharpPlus] " + Loc.T($"プログラム：作り直し {emit.Count} · 飛ばし {skipped.Count}", $"Programs: rebuilt {emit.Count} · skipped {skipped.Count}")
@@ -562,6 +556,66 @@ namespace UdonSharpPlus
             for (int i = 0; i < emit.Count; i++)
                 result.SetValue(bindings.GetValue(emit[i]), i);
             return result;
+        }
+
+        /// <summary>プログラム 1 つ分の、飛ばすかを決める材料</summary>
+        internal sealed class Program
+        {
+            public string Key;           // ソースのパス
+            public int Asset;            // プログラムのアセットの InstanceID（取れなければ 0）
+            public string Fingerprint;
+        }
+
+        internal sealed class PlanResult
+        {
+            public readonly List<int> Emit = new List<int>();     // 作り直す（programs の添え字）
+            public readonly List<int> Skip = new List<int>();     // 飛ばす
+            public readonly List<Entry> Pending = new List<Entry>();   // 成功したら控えに入れる（Commit）
+        }
+
+        /// <summary>
+        /// どのプログラムを飛ばすかを決め、作り直すプログラムの控えを先に消す（コンパイルが途中で止まると、アセットのプログラムは前回の指紋と合わなくなるため）。
+        /// 飛ばすのは、設定がオン・変更分だけの書き換え・アセットが同じ・指紋が同じ、がそろったものだけ。
+        /// 設定がオフなら控えを消し、全部の書き換えの回は控えを空にする（どちらも、すべて作り直す）
+        /// </summary>
+        internal static PlanResult Plan(bool enabled, bool incremental, IReadOnlyList<Program> programs)
+        {
+            var result = new PlanResult();
+            if (!enabled)
+            {
+                Clear();
+                result.Emit.AddRange(Enumerable.Range(0, programs.Count));
+                return result;
+            }
+            Dictionary<string, Entry> stored = incremental ? ReadStore() : new Dictionary<string, Entry>(StringComparer.Ordinal);
+            for (int i = 0; i < programs.Count; i++)
+            {
+                Program p = programs[i];
+                bool same = incremental && p.Asset != 0 && p.Key != null && stored.TryGetValue(p.Key, out Entry e) && e.asset == p.Asset && e.fingerprint == p.Fingerprint;
+                if (same)
+                {
+                    result.Skip.Add(i);
+                    continue;
+                }
+                result.Emit.Add(i);
+                if (p.Key != null)
+                    stored.Remove(p.Key);
+                if (p.Asset != 0 && p.Key != null)
+                    result.Pending.Add(new Entry { key = p.Key, asset = p.Asset, fingerprint = p.Fingerprint });
+            }
+            WriteStore(stored);
+            return result;
+        }
+
+        /// <summary>プログラムの反映まで成功した：作り直したプログラムの指紋を控えに入れる</summary>
+        internal static void Commit(IReadOnlyList<Entry> pending)
+        {
+            if (pending == null || pending.Count == 0)
+                return;
+            Dictionary<string, Entry> stored = ReadStore();
+            foreach (Entry e in pending)
+                stored[e.key] = e;
+            WriteStore(stored);
         }
 
         // Object.GetInstanceID() は、メインスレッドの外（Emit はワーカースレッドで動く）では使えないので、フィールドを直接読む
@@ -594,12 +648,7 @@ namespace UdonSharpPlus
         {
             List<Entry> pending = _pending;
             _pending = null;
-            if (pending == null || pending.Count == 0)
-                return;
-            Dictionary<string, Entry> stored = ReadStore();
-            foreach (Entry e in pending)
-                stored[e.key] = e;
-            WriteStore(stored);
+            Commit(pending);
         }
 
         /// <summary>U# のコンパイルの後始末（成功しても失敗しても通る）</summary>
