@@ -61,14 +61,8 @@ namespace UdonSharpPlus
         /// <summary>UdonSharp を含む VRChat SDK（com.vrchat.worlds）のバージョン</summary>
         internal static string SdkVersion()
         {
-            try
-            {
-                return UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(Serializer).Assembly)?.version ?? Loc.T("不明", "unknown");
-            }
-            catch (Exception)
-            {
-                return Loc.T("不明", "unknown");
-            }
+            // package.json を直接読む（PackageInfo.FindForAssembly は、読み込みの直後に null を返すことがある。#257）
+            return PackageJson.VersionOf(typeof(Serializer).Assembly) ?? Loc.T("不明", "unknown");
         }
 
         private static void Postfix(object __instance, object __result)

@@ -1902,7 +1902,7 @@ internal static volatile bool LogEnabled;
                 Application.logMessageReceived += OnLog;
                 var assembly = typeof(IncrementalLowering).Assembly;
                 _versions = Application.unityVersion + "|" + UdonSharpInterfacePatch.SdkVersion() + "|"
-                    + UnityEditor.PackageManager.PackageInfo.FindForAssembly(assembly)?.version + "|" + new FileInfo(assembly.Location).LastWriteTimeUtc.Ticks;
+                    + PackageJson.VersionOf(assembly) + "|" + new FileInfo(assembly.Location).LastWriteTimeUtc.Ticks;
             }
             catch (Exception)
             {

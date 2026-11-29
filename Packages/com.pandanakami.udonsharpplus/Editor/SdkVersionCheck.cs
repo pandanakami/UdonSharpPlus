@@ -41,11 +41,8 @@ namespace UdonSharpPlus
         /// <summary>本パッケージの package.json の vpmDependencies にある com.vrchat.worlds の範囲。読めなければ null</summary>
         public static string ExpectedRange()
         {
-            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(SdkVersionCheck).Assembly);
-            if (package == null)
-                return null;
-            string path = Path.Combine(package.resolvedPath, "package.json");
-            if (!File.Exists(path))
+            string path = PackageJson.PathOf(typeof(SdkVersionCheck).Assembly);   // #257
+            if (path == null)
                 return null;
             Match m = Regex.Match(File.ReadAllText(path), "\"" + Regex.Escape(SdkPackage) + "\"\\s*:\\s*\"([^\"]+)\"");
             return m.Success ? m.Groups[1].Value.Trim() : null;

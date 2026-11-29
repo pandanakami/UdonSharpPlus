@@ -38,6 +38,24 @@ namespace UdonSharpPlus.Tests
             Assert.That(SdkVersionCheck.ExpectedRange(), Is.Not.Null.And.Not.Empty);
         }
 
+        /// <summary>
+        /// 版は、asmdef の場所から上へたどった package.json を直接読む（#257。PackageInfo.FindForAssembly は、読み込みの直後に null を返すことがある）。
+        /// SDK（UdonSharp の入ったアセンブリ）と本パッケージの、どちらも取れ、パッケージマネージャーの版と同じ
+        /// </summary>
+        [Test]
+        public void PackageVersionsAreReadFromPackageJson()
+        {
+            System.Reflection.Assembly sdk = System.Linq.Enumerable.First(System.AppDomain.CurrentDomain.GetAssemblies(), a => a.GetName().Name == "UdonSharp.Editor");
+            foreach (System.Reflection.Assembly assembly in new[] { sdk, typeof(SdkVersionCheck).Assembly })
+            {
+                string path = PackageJson.PathOf(assembly);
+                Assert.That(path, Does.EndWith("package.json"), assembly.GetName().Name);
+                Assert.That(PackageJson.VersionOf(assembly), Is.EqualTo(UnityEditor.PackageManager.PackageInfo.FindForAssembly(assembly)?.version), assembly.GetName().Name);
+            }
+            Assert.That(System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(PackageJson.PathOf(sdk))),
+                Does.StartWith(SdkVersionCheck.SdkPackage), "Packages/com.vrchat.worlds（PackageCache なら com.vrchat.worlds@版）");
+        }
+
         /// <summary>今のプロジェクトの SDK は、動作を確かめた範囲の中（範囲外なら、package.json の更新を忘れている）</summary>
         [Test]
         public void CurrentSdkIsInRange()
