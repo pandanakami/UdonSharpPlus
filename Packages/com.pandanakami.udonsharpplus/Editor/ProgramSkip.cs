@@ -548,7 +548,10 @@ namespace UdonSharpPlus
             LastSummary = (incremental ? "" : "all (full lowering) · ") + $"rebuilt {emit.Count} · skipped {skipped.Count}";
             if (IncrementalLowering.LogEnabled)
                 Debug.Log("[UdonSharpPlus] " + Loc.T($"プログラム：作り直し {emit.Count} · 飛ばし {skipped.Count}", $"Programs: rebuilt {emit.Count} · skipped {skipped.Count}")
-                          + (incremental ? "" : Loc.T("（全部を書き換えた回）", " (full lowering)")));
+                          + (incremental
+                              ? Loc.T($"（控えにない {plan.NotStored} · アセットが違う {plan.AssetChanged} · 指紋が違う {plan.FingerprintChanged}）",
+                                  $" (not stored {plan.NotStored} · asset changed {plan.AssetChanged} · fingerprint changed {plan.FingerprintChanged})")
+                              : Loc.T("（全部を書き換えた回）", " (full lowering)")));
             if (skipped.Count == 0)
                 return null;
 
@@ -571,6 +574,7 @@ namespace UdonSharpPlus
             public readonly List<int> Emit = new List<int>();     // 作り直す（programs の添え字）
             public readonly List<int> Skip = new List<int>();     // 飛ばす
             public readonly List<Entry> Pending = new List<Entry>();   // 成功したら控えに入れる（Commit）
+            public int NotStored, AssetChanged, FingerprintChanged;   // 作り直した理由（ログ用。全部の書き換えの回・設定がオフの回は数えない）
         }
 
         /// <summary>
@@ -591,11 +595,22 @@ namespace UdonSharpPlus
             for (int i = 0; i < programs.Count; i++)
             {
                 Program p = programs[i];
-                bool same = incremental && p.Asset != 0 && p.Key != null && stored.TryGetValue(p.Key, out Entry e) && e.asset == p.Asset && e.fingerprint == p.Fingerprint;
+                Entry e = null;
+                bool found = incremental && p.Key != null && stored.TryGetValue(p.Key, out e);
+                bool same = found && p.Asset != 0 && e.asset == p.Asset && e.fingerprint == p.Fingerprint;
                 if (same)
                 {
                     result.Skip.Add(i);
                     continue;
+                }
+                if (incremental)
+                {
+                    if (!found)
+                        result.NotStored++;
+                    else if (p.Asset == 0 || e.asset != p.Asset)
+                        result.AssetChanged++;
+                    else
+                        result.FingerprintChanged++;
                 }
                 result.Emit.Add(i);
                 if (p.Key != null)
