@@ -64,10 +64,13 @@ namespace UdonSharpPlus
             try
             {
                 // 大きいファイルから先に渡す（最後に大きいファイルが 1 つだけ残らないように）
+                // 進捗（#256）：問い合わせたところの数で、段の中の下準備の分を進める
+                int total = work.Sum(w => w.Size), finished = 0;
                 Parallel.ForEach(work.OrderByDescending(w => w.Size), new ParallelOptions { MaxDegreeOfParallelism = Parallelism }, w =>
                 {
                     foreach (ExpressionSyntax seed in w.Seeds)
                         w.Model.GetTypeInfo(seed);
+                    LoweringProgress.Prebinding(System.Threading.Interlocked.Add(ref finished, w.Size), total);
                 });
             }
             catch (AggregateException)

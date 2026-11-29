@@ -42,6 +42,7 @@ namespace UdonSharpPlus
                 DebugInfoPatch.Apply(harmony);
                 LoweredFieldSerializerPatch.Apply(harmony);
                 UpgradeGuardPatch.Apply(harmony);
+                LoweringProgress.Apply(harmony);   // 進捗バー（#256）。当てられなくても、ほかは止めない
                 Enabled = true;
             }
             catch (Exception e)

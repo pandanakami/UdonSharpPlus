@@ -89,6 +89,7 @@ namespace UdonSharpPlus
             for (int i = 0; i < trees.Count; i++)
             {
                 SyntaxTree tree = trees[i];
+                LoweringProgress.Files(i, trees.Count);   // 右下の進捗バー（#256。長い段なので、ファイルの数でも進める）
                 if (!selection.Trees[i])
                 {
                     result.Add(tree);

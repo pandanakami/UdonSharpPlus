@@ -89,12 +89,14 @@ namespace UdonSharpPlus
                 try
                 {
                     var watch = System.Diagnostics.Stopwatch.StartNew();
+                    LoweringProgress.Begin();   // 右下の進捗バー（#256）
                     ProcessCore(bindings, treeField, sourceTextField, context);
                     if (IncrementalLowering.LogEnabled)
                         UnityEngine.Debug.Log($"[UdonSharpPlus] {Loc.T("書き換えの時間", "Lowering time")}: {watch.ElapsedMilliseconds} ms ({bindings.Length} files)");
                 }
                 finally
                 {
+                    LoweringProgress.End();
                     Compilations.Clear();
                 }
             }
@@ -115,6 +117,11 @@ namespace UdonSharpPlus
             // partial のクラスのフィールドの並び（Roslyn はファイルの順に並べる）がそれで変わり、プログラムのアセットが毎回書き変わるので、
             // ファイルのパスの順に並べ替える（#164）。U# はこの配列（CompilationContext.ModuleBindings と同じもの）をそのまま使う
             SortByFilePath(bindings);
+            // 進捗（#256）：変更分だけの書き換えの 1 回か、変わったファイルを調べるところ（全部になるときは、下で全部の 1 回を始める）
+            if (IncrementalLowering.SubsetMode)
+                LoweringProgress.Pass(true, bindings.Length);
+            else
+                LoweringProgress.Checking();
             var original = new List<SyntaxTree>(bindings.Length);
             foreach (object b in bindings)
                 original.Add((SyntaxTree)treeField.GetValue(b));
@@ -125,6 +132,8 @@ namespace UdonSharpPlus
             {
                 return;
             }
+            if (!IncrementalLowering.SubsetMode)
+                LoweringProgress.Pass(false, bindings.Length);
             // 一部のファイルだけの書き換えを試して戻ってきたときのために、状態を作り直す
             InterfaceNaming.ImplementationKeys = new HashSet<string>();
             SourceMap.Clear();
@@ -145,10 +154,12 @@ namespace UdonSharpPlus
             SourceMap.SetFileKeys(fileKeys);
 
             // コンパイル時の注意（#118）。書き換える前の元のソースから探し、最後にエラーがなければ出す
+            LoweringProgress.Enter(LoweringProgress.Stage.Notices);
             Notices.Found notices = Notices.Scan(original, GetMetadataReferences(), UdonSharpPlusSettings.IsEnabled);
 
             // パターンのラベル（when・関係・or など）を含む switch 文 → if で決めた番号の switch（#198）。UdonSharp はパターンのラベルを黙って読み飛ばす。
             // 書き換えたあとはふつうの C# なので、ほかの段より前に置く
+            LoweringProgress.Enter(LoweringProgress.Stage.Switch);
             if (SwitchLowering.MayHavePatternSwitches(current))
             {
                 current = SwitchLowering.Run(current, diagnostics, GetMetadataReferences());
@@ -157,6 +168,7 @@ namespace UdonSharpPlus
 
             // 匿名型（new { ... }）→ メンバーの並びごとの普通のクラス（#70）。ジェネリクスの前に 1 回（匿名型を型引数にするジェネリックメソッドのため）、
             // 型引数を使う匿名型はジェネリクスのあとにもう 1 回（型引数が決まってから）
+            LoweringProgress.Enter(LoweringProgress.Stage.AnonymousBefore);
             int anonymousCount = 0;
             if (AnonymousTypeLowering.MayHaveAnonymousTypes(current))
             {
@@ -165,6 +177,7 @@ namespace UdonSharpPlus
             }
 
             // 0) ユーザー定義のジェネリクス → 型引数ごとのコピー（#59）。後の段はジェネリクスのないコードを見る
+            LoweringProgress.Enter(LoweringProgress.Stage.Generics);
             List<SyntaxTree> beforeCopies = current;
             if (GenericLowering.MayHaveGenerics(current))
             {
@@ -174,6 +187,7 @@ namespace UdonSharpPlus
 
             // 匿名型の 2 回目。デリゲートの段は、匿名型を知らなくてよいよう、その前に置く。
             // 1 回目で匿名型を作っていれば、new { ... } が残っていなくても動かす（型引数が匿名型になった List<T>.Contains などを、コピーの中で見つけるため。#71）
+            LoweringProgress.Enter(LoweringProgress.Stage.AnonymousAfter);
             if (anonymousCount > 0 || AnonymousTypeLowering.MayHaveAnonymousTypes(current))
             {
                 current = AnonymousTypeLowering.Run(current, diagnostics, GetMetadataReferences(), ref anonymousCount, beforeGenerics: false, beforeCopies);
@@ -182,6 +196,7 @@ namespace UdonSharpPlus
 
             // UniTask の async / await（#207）→ コルーチン。UniTask を使わないプロジェクトでは何もしない（UniTask のアセンブリは参照しない）。
             // タプルの段より前に置く：await UniTask.WhenAll(A(), B()) の値（タプル）を、タプルの式で書くので、あとのタプルの段に書き換えさせる
+            LoweringProgress.Enter(LoweringProgress.Stage.Async);
             if (AsyncLowering.MayHaveAsync(current))
             {
                 current = AsyncLowering.Run(current, diagnostics, GetMetadataReferences());
@@ -190,6 +205,7 @@ namespace UdonSharpPlus
 
             // タプル → 要素の型の並びごとの普通のクラス（#82）。ジェネリクスのコピーのあとに 1 回（タプルは型として書けるので、型引数のままコピーでき、
             // ジェネリックメソッドの型の推論（Pick((3, 4))）も、元のタプルの型のまま行える）。匿名型の 2 回目のあと（匿名型を要素にするタプルのため）
+            LoweringProgress.Enter(LoweringProgress.Stage.Tuples);
             if (TupleLowering.MayHaveTuples(current))
             {
                 int tupleCount = 0;
@@ -199,6 +215,7 @@ namespace UdonSharpPlus
 
             // ユーザー定義の演算子・変換 → 名前の付いた static メソッドと、その呼び出し（#105）。ジェネリクスのコピーとタプルの段のあと
             // （コピーの中の演算子と、タプルの == が生成する要素の == も書き換えるため）。普通のクラスの段より前（メソッドとしてコピーさせるため）
+            LoweringProgress.Enter(LoweringProgress.Stage.Operators);
             if (OperatorLowering.MayHaveOperators(current))
             {
                 current = OperatorLowering.Run(current, diagnostics, GetMetadataReferences());
@@ -206,11 +223,13 @@ namespace UdonSharpPlus
             }
 
             // コルーチンの下ごしらえ（#107）：WaitUntil・WaitWhile のラムダを、デリゲートの段より前にふつうの文にする
+            LoweringProgress.Enter(LoweringProgress.Stage.CoroutinePrepare);
             current = CoroutineLowering.Prepare(current, diagnostics, GetMetadataReferences());
             SourceMap.RegisterTrees(current);
 
             // ソースで宣言したデリゲート → object[] と、呼び出しの static クラス・中継メソッド（#69 / #119）。
             // 生成するコードは普通のクラス・インタフェースの型のままなので、それらの段より前に置く
+            LoweringProgress.Enter(LoweringProgress.Stage.Delegates);
             if (DelegateLowering.MayHaveDelegates(current))
             {
                 current = DelegateLowering.Run(current, diagnostics, GetMetadataReferences());
@@ -220,6 +239,7 @@ namespace UdonSharpPlus
             // 1) インタフェース → 2) 汎用クラス（#49）の順に書き換える。どちらも行数を変えず、tree の並びも変えない。
             // インタフェースの段は、汎用クラスの実装への振り分けを普通の C#（((Bullet)x).M(a)）で書き、
             // 汎用クラスの段がそれをコピーの呼び出しにする（#50）
+            LoweringProgress.Enter(LoweringProgress.Stage.Interfaces);
             var rewrittenClasses = new List<RewrittenClass>();
             var classNumbers = new Dictionary<string, int>();
             if (current.Any(t => TypeDeclarations.Of<InterfaceDeclarationSyntax>(t.GetRoot()).Any()))
@@ -241,6 +261,7 @@ namespace UdonSharpPlus
 
             var usedClasses = new HashSet<string>();
             var uses = new List<(int User, string Tag, int Declarer)>();
+            LoweringProgress.Enter(LoweringProgress.Stage.Classes);
             if (ClassLowering.MayHaveClasses(current))
             {
                 current = ClassLowering.Run(current, diagnostics, GetMetadataReferences(), usedClasses, classNumbers, uses);
@@ -272,6 +293,7 @@ namespace UdonSharpPlus
             current = RestoreUnusedClasses(current, rewrittenClasses, usedClasses);
 
             // 3) List / Dictionary → DataList / DataDictionary（#56）。汎用クラスのコピーの中も含め、UdonSharpBehaviour の中を書き換える
+            LoweringProgress.Enter(LoweringProgress.Stage.Collections);
             if (CollectionLowering.MayHaveCollections(current))
             {
                 current = CollectionLowering.Run(current, diagnostics, GetMetadataReferences());
@@ -279,18 +301,21 @@ namespace UdonSharpPlus
             }
 
             // コルーチン → 状態機械と遅れのイベント（#107）。状態に入れる値の型が Udon の型になっているよう、ほかの段のあとに置く
+            LoweringProgress.Enter(LoweringProgress.Stage.Coroutines);
             if (CoroutineLowering.MayHaveCoroutines(current))
             {
                 current = CoroutineLowering.Run(current, diagnostics, GetMetadataReferences());
                 SourceMap.RegisterTrees(current);
             }
 
+            LoweringProgress.Enter(LoweringProgress.Stage.HelperNames);
             // 4) 基底と派生の UdonSharpBehaviour の両方にできた同じ名前の生成メソッドは、派生の側の名前を変える（#111）
             if (!diagnostics.HasErrors)
             {
                 current = InheritedHelperNames.Run(current, GetMetadataReferences());
                 SourceMap.RegisterTrees(current);
             }
+            LoweringProgress.Enter(LoweringProgress.Stage.Finish);
 
             LastHadErrors = diagnostics.HasErrors;
             // 一部のファイルだけの書き換え（#204）でエラーが出たら、結果は使わず、呼んだ側が全部を書き換え直す（エラーはそちらで出す）

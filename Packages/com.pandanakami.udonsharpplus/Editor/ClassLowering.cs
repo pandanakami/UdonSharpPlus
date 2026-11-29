@@ -96,8 +96,11 @@ namespace UdonSharpPlus
 
             // UdonSharpBehaviour ごとに、使う汎用クラス（推移的に）を求める
             var hosts = new Dictionary<INamedTypeSymbol, (ClassDeclarationSyntax Host, List<ClassInfo> Used)>(SymbolEqualityComparer.Default);
+            // 右下の進捗バー（#256。長い段なので、ファイルの数でも進める）：使うクラスを求める回と、書き換える回の 2 回たどる
+            int visited = 0;
             foreach (SyntaxTree tree in trees)
             {
+                LoweringProgress.Files(visited++, trees.Count, 0, 2);
                 SemanticModel model = compilation.Model(tree);
                 foreach (var decl in TypeDeclarations.Of<ClassDeclarationSyntax>(tree.GetRoot()))
                 {
@@ -147,6 +150,7 @@ namespace UdonSharpPlus
             var result = new List<SyntaxTree>(trees.Count);
             foreach (SyntaxTree tree in trees)
             {
+                LoweringProgress.Files(visited++ - trees.Count, trees.Count, 1, 2);
                 SemanticModel model = compilation.Model(tree);
                 var rewriter = new Rewriter(context, model, null, null, hosts);
                 SyntaxNode newRoot = rewriter.Visit(tree.GetRoot());
