@@ -59,7 +59,7 @@ namespace UdonSharpPlus
             {
                 // アセットの読み込みの手伝いのプロセス（AssetImportWorker）も、エディターのコードを読み込んで U# のコンパイルを走らせる。
                 // 控え（Library の下）を本体と取り合わないように、そちらでは使わない
-                if (UnityEditor.AssetDatabase.IsAssetImportWorkerProcess())
+                if (ImportWorker.Active)
                     return;
                 Type compiler = AccessTools.TypeByName("UdonSharp.Compiler.UdonSharpCompilerV1");
                 Type programAsset = AccessTools.TypeByName("UdonSharp.UdonSharpProgramAsset");

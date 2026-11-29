@@ -104,7 +104,8 @@ internal static volatile bool LogEnabled;
 
         // ---- 使うか ----------------------------------------------------------------------
 
-        internal static bool Enabled => EnabledOverride ?? UdonSharpPlusSettings.IncrementalCompile;
+        // AssetImportWorker の中では、キャッシュを読まない・書かない（毎回全部。#258）
+        internal static bool Enabled => EnabledOverride ?? (!ImportWorker.Active && UdonSharpPlusSettings.IncrementalCompile);
 
         // SessionState は、メインスレッドからしか触れない（書き換えはワーカースレッドで動く）ので、読み込み時に読み、書くのは update で行う
         private static volatile bool _launchDone;
@@ -131,6 +132,9 @@ internal static volatile bool LogEnabled;
         /// <summary>メニューの「全部コンパイル」：キャッシュを消し、このあとのコンパイルを全部にする</summary>
         internal static void Clear()
         {
+            // AssetImportWorker の中では消さない（本体のキャッシュ・控えなので。#258）
+            if (ImportWorker.Active)
+                return;
             try
             {
                 string path = CachePathOverride ?? CachePath;
@@ -308,6 +312,9 @@ internal static volatile bool LogEnabled;
         /// </summary>
         internal static void OnLog(string message, string stackTrace, LogType type)
         {
+            // AssetImportWorker の中では、変更分だけの書き換えをしないので、見張らない（#258）
+            if (ImportWorker.Active)
+                return;
             HashSet<string> watching = _watching;
             // エラーなく終わった（U# は、エラーがあると、この行を出さない）。見張りをやめる
             if (watching != null && type == LogType.Log && message != null && message.StartsWith("[<color=#0c824c>UdonSharp</color>] Compile of ", StringComparison.Ordinal))

@@ -45,8 +45,8 @@ namespace UdonSharpPlus
         /// <summary>書き換え後のソースの出力先（テストでは一時フォルダに差し替える。#100）</summary>
         internal static string DumpDir = Path.Combine("Library", "UdonSharpPlus");
 
-        /// <summary>書き換え後のソースを DumpDir に出すか（テストでは止める）</summary>
-        internal static bool DumpEnabled = true;
+        /// <summary>書き換え後のソースを DumpDir に出すか（テストでは止める。AssetImportWorker の中では、本体の出力を消さないよう出さない。#258）</summary>
+        internal static bool DumpEnabled = !ImportWorker.IsCurrent;
 
         /// <summary>直前の書き換えでエラーが出たか（変更分だけのコンパイルの確かめ用。#204）</summary>
         internal static bool LastHadErrors;

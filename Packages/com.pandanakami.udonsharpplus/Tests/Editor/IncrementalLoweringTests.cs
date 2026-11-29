@@ -651,6 +651,55 @@ public enum XKind { One, Two }";
             }
         }
 
+        /// <summary>
+        /// AssetImportWorker の中（#258）では、変更分だけの書き換えを使わず（キャッシュを読まない・書かない）、本体のキャッシュを消さず、
+        /// U# のエラーを見張らない（見張ると、worker の中のエラーで本体のキャッシュを消して、本体の次のコンパイルが全部になっていた）
+        /// </summary>
+        [Test]
+        public void AnAssetImportWorkerLeavesTheCacheAlone()
+        {
+            Action saved = IncrementalLowering.Recompile;
+            int recompiled = 0;
+            IncrementalLowering.Recompile = () => recompiled++;
+            File.WriteAllText(IncrementalLowering.CachePathOverride, "{}");
+            IncrementalLowering.EnabledOverride = null;
+            ImportWorker.Override = true;
+            try
+            {
+                Assert.That(IncrementalLowering.Enabled, Is.False, "設定がオンでも、変更分だけの書き換えを使わない");
+                IncrementalLowering.Clear();
+                Assert.That(File.Exists(IncrementalLowering.CachePathOverride), Is.True, "本体のキャッシュを消さない");
+                IncrementalLowering.Watching = new System.Collections.Generic.HashSet<string> { "Assets/Edited.cs" };
+                IncrementalLowering.OnLog("[<color=#FF00FF>UdonSharp</color>] Assets/Other.cs(10,1): error CS0246: y", "", UnityEngine.LogType.Error);
+                Assert.That(recompiled, Is.EqualTo(0), "エラーを見張らない（やり直さない）");
+            }
+            finally
+            {
+                ImportWorker.Override = null;
+                IncrementalLowering.Recompile = saved;
+                IncrementalLowering.Watching = null;
+            }
+        }
+
+        /// <summary>AssetImportWorker は、コマンドラインの「-name AssetImportWorkerN」で見分ける（ワーカースレッドからも読めるように）</summary>
+        [TestCase("Unity.exe -adb2 -batchMode -noUpm -name AssetImportWorker0 -projectPath E:/p -logFile Logs/AssetImportWorker0.log", true)]
+        [TestCase("Unity.exe -name AssetImportWorker12", true)]
+        [TestCase("Unity.exe -projectPath E:/p -accept-apiupdate", false)]
+        [TestCase("Unity.exe -batchmode -projectPath E:/p -runTests -testPlatform EditMode", false)]
+        [TestCase("Unity.exe -name", false)]
+        [TestCase("Unity.exe -name SomethingElse", false)]
+        public void AssetImportWorkersAreFoundByTheCommandLine(string commandLine, bool expected)
+        {
+            Assert.That(ImportWorker.Detect(commandLine.Split(' ')), Is.EqualTo(expected));
+        }
+
+        /// <summary>このエディター（テストを流している本体）は、AssetImportWorker ではない</summary>
+        [Test]
+        public void ThisEditorIsNotAnAssetImportWorker()
+        {
+            Assert.That(ImportWorker.IsCurrent, Is.False);
+        }
+
         // ---- 警告・注意（前回の結果を使ったファイルの分も、出し直す） ----
 
         /// <summary>警告の出るファイル（インタフェースのプロパティは未対応の警告）</summary>
