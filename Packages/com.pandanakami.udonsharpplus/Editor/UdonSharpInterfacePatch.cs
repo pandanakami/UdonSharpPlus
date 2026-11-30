@@ -73,6 +73,10 @@ namespace UdonSharpPlus
                 // UdonSharp の自動アップグレードが読み込むときは書き換えない（ソースに書き戻されるため。#84）
                 if (UpgradeGuardPatch.ConsumeSkip())
                     return;
+                // AssetImportWorker の中の U# のコンパイルは、U# のライブラリ（UdonSharp.Lib）を見つけられずにエラーで終わり、結果も使われない。
+                // 書き換え（全部で 50 秒前後）は本体と CPU を取り合うだけなので、しない（#259）
+                if (ImportWorker.Active)
+                    return;
                 if (__result is Array bindings)
                 {
                     ProgramSkip.CaptureOriginals(__instance, bindings);   // 書き換える前のソース（#234）
