@@ -199,8 +199,10 @@ namespace UdonSharpPlus.Tests
 
         /// <summary>
         /// 変更分だけの書き換えの自動の比べ（IncrementalFuzzTests）の材料と編集を使い、編集を重ねる。
-        /// 毎段、指紋が前の段と同じプログラムは、出力も前の段と同じことを確かめる。飛ばせたプログラムが実際にあることも数える
+        /// 毎段、指紋が前の段と同じプログラムは、出力も前の段と同じことを確かめる。飛ばせたプログラムが実際にあることも数える。
+        /// 長い（2 個で約 1.5〜2.5 分）ので、カテゴリー RandomEdits を付け、CI では外す（#260。手元の全部のテスト・push の前の最終確認では流す）
         /// </summary>
+        [Category("RandomEdits")]
         [TestCase(1, 20)]
         [TestCase(2, 20)]
         public void RandomEditsNeverKeepTheFingerprintOfAChangedProgram(int seed, int steps)

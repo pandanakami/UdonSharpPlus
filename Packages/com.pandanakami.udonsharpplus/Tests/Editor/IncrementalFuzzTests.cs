@@ -15,6 +15,9 @@ namespace UdonSharpPlus.Tests
     ///
     /// 見つかった形は材料・編集に足す。そのとき、同じ仕組みで起きうるほかの形がないかも考えて、それも足す。
     /// FeatureTests を材料にした自動の比べ（FeatureTestsFuzzTests。Explicit）は、push の前の最終確認で、Editor/ の下を変えたときだけ流す（#254）
+    ///
+    /// 自動の比べ（RandomEditsMatchTheFullLowering）は長い（3 個で約 6 分）ので、カテゴリー RandomEdits を付け、CI（.github/workflows/test.yml）では -testCategory で外す（#260）。
+    /// 手元の全部のテスト・都度の確かめ・push の前の最終確認では流す（運用は Wiki の「テストの運用」）
     /// </summary>
     public class IncrementalFuzzTests
     {
@@ -391,6 +394,7 @@ namespace UdonSharpPlus.Tests
         /// 材料にランダムな編集を steps 段重ね、毎回、変更分だけの結果が全部のときと同じかを見る。
         /// 全部の書き換えでもエラーになる編集は取り消す。変更分だけが途中で全部に切り替わった段は、出力が全部のものなので比べない
         /// </summary>
+        [Category("RandomEdits")]
         [TestCase(1, 25)]
         [TestCase(2, 25)]
         [TestCase(3, 25)]

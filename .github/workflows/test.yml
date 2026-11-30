@@ -57,7 +57,8 @@ jobs:
           testMode: EditMode
           customImage: unityci/editor:ubuntu-2022.3.22f1-windows-mono-3
           # FeatureTestsFuzz（FeatureTests を材料にした長い比べ。Explicit）は、アセンブリで絞ると流れてしまうので、カテゴリーで外す（Redmine #254）
-          customParameters: -buildTarget StandaloneWindows64 -assemblyNames UdonSharpPlus.Editor.Tests -testCategory !FeatureTestsFuzz
+          # RandomEdits（変更分だけ・作り直しの飛ばしの自動の比べ。約 8 分）は、手元で流すので CI では外す（Redmine #260。カテゴリーは正規表現の部分一致なので、名前を重ねない）
+          customParameters: -buildTarget StandaloneWindows64 -assemblyNames UdonSharpPlus.Editor.Tests -testCategory !FeatureTestsFuzz;!RandomEdits
           githubToken: ${{ secrets.GITHUB_TOKEN }}
           checkName: EditMode Test Results
 
