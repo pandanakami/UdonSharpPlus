@@ -11,11 +11,19 @@ New
 
 - Incremental compile (experimental): only the files you changed and the files related to them are lowered, so the time UdonSharp Plus takes in a compile becomes a fraction of what it was (how much depends on the project). It is on by default. Builds for upload and some edits (adding a file, changing an interface, ...) still lower everything. If something does not compile correctly, turn off "Compile only what changed" in Project Settings > Udon Sharp Plus. See "変更分だけのコンパイル" in Documentation~/README.md.
 
+Fixes
+
+- A MonoBehaviour (or any class other than an UdonSharpBehaviour or a plain class) that implements an interface from your project was a compile error ("Implementing an interface in anything other than an UdonSharpBehaviour or a plain class is not supported"), even when UdonSharp never used it. UdonSharp Plus now leaves such classes as they are.
+
 ### 日本語
 
 新しく使えるもの
 
 - 変更分だけのコンパイル（試験的）：変えたファイルと、それに関係するファイルだけを書き換えるので、コンパイルのときの UdonSharp Plus での処理時間が、数分の 1 になります（どれだけ縮むかはプロジェクトによります）。既定はオンです。アップロード時のビルドや、一部の編集（ファイルを足す、インタフェースを変える、など）では、全部を書き換えます。正しくコンパイルされないときは、Project Settings > Udon Sharp Plus の「変更分だけコンパイルする」をオフにしてください。詳しくは Documentation~/README.md の「変更分だけのコンパイル」を見てください。
+
+直したこと
+
+- MonoBehaviour など、UdonSharpBehaviour と普通のクラス以外のクラスがプロジェクトのインタフェースを実装すると、UdonSharp から使っていなくても、コンパイルエラー（「UdonSharpBehaviour と普通のクラス以外でのインタフェース実装は未対応です」）になっていました。そのクラスには手を入れないようにしました。
 
 ## [0.1.7]
 

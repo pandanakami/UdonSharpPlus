@@ -198,8 +198,8 @@ public class AsyOther : UdonSharpBehaviour
     public int n;
     void Start() { n = 1; }
 }");
-            // MonoBehaviour のクラスがインターフェースを実装すること自体は、別の段のエラー。ここでは、async のインターフェースのエラーが出ないことだけ見る
-            Assert.That(r.Diagnostics.Any(d => d.Contains("インターフェースの async メソッド")), Is.False, string.Join("\n", r.Diagnostics));
+            // MonoBehaviour のクラスがインターフェースを実装しても、インタフェースの段は手を入れない（#261）ので、エラーは何も出ない
+            Assert.That(r.HasErrors, Is.False, string.Join("\n", r.Diagnostics));
         }
 
         [Test]

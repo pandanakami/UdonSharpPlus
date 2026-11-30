@@ -1327,8 +1327,10 @@ namespace UdonSharpPlus
                 if (classSymbol == null)
                     return visited;
 
-                // 実装側：基底リストから対象インタフェースを外すだけ（名前の固定化はコンストラクタパッチ側）
-                if (node.BaseList != null)
+                // 実装側：基底リストから対象インタフェースを外すだけ（名前の固定化はコンストラクタパッチ側）。
+                // UdonSharpBehaviour と普通のクラス以外（MonoBehaviour など）は、インタフェースを実装していても手を入れない。
+                // インタフェースの宣言も、そのクラスの中身も元のままなので C# として通り、Udon の呼び出しの振り分けにも入らない（#261）
+                if (node.BaseList != null && rewriteMembers)
                 {
                     var keep = new List<BaseTypeSyntax>();
                     bool removed = false;
@@ -1345,8 +1347,6 @@ namespace UdonSharpPlus
                     if (removed)
                     {
                         Changed = true;
-                        if (!IsUdonSharpBehaviour(classSymbol) && !plainClass)
-                            Error(node, Loc.T($"'{classSymbol.Name}' : UdonSharpBehaviour と普通のクラス以外でのインタフェース実装は未対応です", $"'{classSymbol.Name}' : Implementing an interface in anything other than an UdonSharpBehaviour or a plain class is not supported"));
 
                         // 行数を変えないよう、元の最後の型の後ろのトリビア（改行など）を引き継ぐ
                         SyntaxTriviaList trailing = node.BaseList.Types.Last().GetTrailingTrivia();
