@@ -78,6 +78,11 @@ public class TupleUse : UdonSharpBehaviour
         [TestCase("var t = (1, 2); int.TryParse(\"1\", out t.Item1);", "タプルの要素への代入は未対応です")]
         [TestCase("var arr = new (int, int)[1]; arr[0].Item2 = 1;", "タプルの要素への代入は未対応です")]
         [TestCase("_list[0].Item1 = 1;", "タプルの要素への代入は未対応です")]
+        // 分解代入の受け側がタプルの要素（#269）。名前付きの要素は C# の CS1061 に、Item は検査をすり抜けて通っていた
+        [TestCase("(int a, int b) p = (1, 2); (p.a, p.b) = (p.b, p.a);", "'a' : タプルの要素への代入は未対応です")]
+        [TestCase("var t = (1, 2); (t.Item1, t.Item2) = (t.Item2, t.Item1);", "'Item1' : タプルの要素への代入は未対応です")]
+        [TestCase("var t = (1, 2); int x; (x, (t.Item2, _)) = (1, (2, 3));", "'Item2' : タプルの要素への代入は未対応です")]
+        [TestCase("var t = (1, 2); ((t.Item1), _) = (3, 4);", "'Item1' : タプルの要素への代入は未対応です")]
         [TestCase("var t = (1, 2); int c = t.CompareTo((1, 2));", "タプルの CompareTo は未対応です")]
         [TestCase("var t = (1, 2); IComparable c = t;", "object・インタフェースとして使うこと")]
         [TestCase("var t = (1, 2); var r = t switch { _ => 1 };", "タプルの switch は未対応です")]

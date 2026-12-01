@@ -675,7 +675,7 @@ namespace UdonSharpPlus
                 {
                     if (IsWritten(node))
                     {
-                        Error(node, Loc.T($"'{node.Name}' : タプルの要素への代入は未対応です（C# ではタプルは値型で、代入のたびにコピーされますが、ここでは参照になるため）。タプルを作り直してください（t = (5, t.Item2) など）", $"'{node.Name}' : Assigning to a tuple element is not supported (in C# tuples are value types and are copied on every assignment, but here they are references). Build a new tuple instead (t = (5, t.Item2) and so on)"));
+                        Error(node, ElementAssignmentMessage(node.Name.ToString()));
                         return node;
                     }
                     string item = (field.CorrespondingTupleField ?? field).Name;
@@ -686,6 +686,16 @@ namespace UdonSharpPlus
                     return visited.WithName(SyntaxFactory.IdentifierName(item).WithTriviaFrom(visited.Name));
                 }
                 return base.VisitMemberAccessExpression(node);
+            }
+
+            private static string ElementAssignmentMessage(string name) =>
+                Loc.T($"'{name}' : タプルの要素への代入は未対応です（C# ではタプルは値型で、代入のたびにコピーされますが、ここでは参照になるため）。タプルを作り直してください（t = (5, t.Item2) など）", $"'{name}' : Assigning to a tuple element is not supported (in C# tuples are value types and are copied on every assignment, but here they are references). Build a new tuple instead (t = (5, t.Item2) and so on)");
+
+            private static ExpressionSyntax Unparenthesize(ExpressionSyntax e)
+            {
+                while (e is ParenthesizedExpressionSyntax p)
+                    e = p.Expression;
+                return e;
             }
 
             private static bool IsWritten(ExpressionSyntax e)
@@ -1069,6 +1079,14 @@ namespace UdonSharpPlus
                             if (target is DeclarationExpressionSyntax || target is TupleExpressionSyntax)
                             {
                                 Error(target, Loc.T("この形の分解は未対応です", "This form of deconstruction is not supported"));
+                                return false;
+                            }
+                            // 受け側がタプルの要素（(p.a, p.b) = ...）なら、ふつうの代入（p.a = 3）と同じくエラー（#269）
+                            if (Unparenthesize(target) is MemberAccessExpressionSyntax access
+                                && (_model.SymbolInfoOf(access).Symbol ?? _model.SymbolInfoOf(access).CandidateSymbols.FirstOrDefault()) is IFieldSymbol field
+                                && field.ContainingType != null && field.ContainingType.IsTupleType)
+                            {
+                                Error(access, ElementAssignmentMessage(access.Name.ToString()));
                                 return false;
                             }
                             sb.Append($"{Location(target)} = {item}; ");
