@@ -317,5 +317,31 @@ public class PmAnchor : UdonSharpBehaviour
             string bases = baseType + (implements == "" ? "" : ", " + implements);
             AssertCompiles(Usings + extra + (editor ? "\n#if UNITY_EDITOR" : "") + "\npublic class PmOther : " + bases + "\n{\n    " + members + "\n\n    public void Run()\n    {\n        " + body + "\n    }\n}\n" + (editor ? "#endif\n" : ""));
         }
+
+        // ---- 列：struct の中（#266） ----
+
+        /// <summary>U# と関係のない struct PmStruct の中に書く（UdonSharpBehaviour から struct を使うのはエラー。StructErrors）。C# として通ればよい</summary>
+        [TestCase("int Use(IPmOwn x) { return 0; }", "IPmOwn o = null; Debug.Log(Use(o));", "public interface IPmOwn { int A(); }\npublic class PmOwnImpl : IPmOwn { public int A() { return 1; } }\n", "", TestName = "Struct_1_1_InterfaceDeclarationAndParameterWithoutCall")]
+        [TestCase("public int P { get; set; } static int _n; static PmStruct() { _n = 1; } public PmStruct(int p) { P = p; } static int Next() { return ++_n; }", "P = 2; Debug.Log(P + Next() + this.P);", "", "", TestName = "Struct_1_2_ConstructorPropertyStaticField")]
+        [TestCase("int[] _a; public int this[int i] { get { return _a[i]; } set { _a[i] = value; } } public override bool Equals(object o) { return o is PmStruct; } public override int GetHashCode() { return 1; }", "_a = new int[2]; this[0] = 1; Debug.Log(this[0] + GetHashCode() + (Equals(this) ? 1 : 0));", "", "", TestName = "Struct_1_2_EqualsGetHashCodeIndexer")]
+        [TestCase("", "var p = new PmPt { X = 1 }; p.X++; Debug.Log(p.X);", "public struct PmPt { public int X; }\n", "", TestName = "Struct_1_2_OtherStruct")]
+        [TestCase("T Id<T>(T v) { return v; } static T Pick<T>(T a, T b) where T : System.IComparable<T> { return a.CompareTo(b) > 0 ? a : b; }", "Debug.Log(Id(1) + Id(\"a\") + Pick(1, 2));", "", "", TestName = "Struct_1_3_GenericMethodWithConstraint")]
+        [TestCase("List<int> _l; Dictionary<string, int> _d;", "_l = new List<int>(); _d = new Dictionary<string, int>(); _l.Add(1); _d[\"a\"] = 1; foreach (var x in _l) Debug.Log(x); var h = new HashSet<int> { 1 }; Debug.Log(_l.Count + _d.Count + h.Count);", "", "", TestName = "Struct_1_4_Collections")]
+        [TestCase("", "var l = new List<int> { 1, 2, 3 }; l.RemoveAll(x => x > 2); l.Sort((a, b) => b - a); Debug.Log(l.Where(x => x > 1).Sum());", "", "", TestName = "Struct_1_5_LambdaAndLinq")]
+        [TestCase("public IEnumerator Co() { yield return null; yield return new WaitForSeconds(1f); } IEnumerable<int> Seq() { yield return 1; yield return 2; }", "var e = Co(); e.MoveNext(); Debug.Log(Seq().Sum());", "", "", TestName = "Struct_1_9_IteratorMethods")]
+        [TestCase("async UniTask<int> Add(int a, int b) { await UniTask.Yield(); return a + b; }", "Add(1, 2).Forget();", "", "", TestName = "Struct_1_10_UniTaskMethods")]
+        [TestCase("", "int k = 3; switch (k) { case > 2 and < 5: Debug.Log(k); break; case 1 or 2: break; } var s = k switch { 1 => \"a\", _ => \"b\" }; Debug.Log(s);", "", "", TestName = "Struct_1_12_PatternSwitch")]
+        [TestCase("", "object o = 1; switch (o) { case int i when i > 0: Debug.Log(i); break; case string t: break; } if (o is int n && n > 0) Debug.Log(n);", "", "", TestName = "Struct_1_12_ObjectPatternSwitch")]
+        [TestCase("void R(ref int a, out int b, params int[] c) { a++; b = c.Length; }", "int a = 1; R(ref a, out var b, 1, 2); try { throw new System.Exception(); } catch (System.Exception e) { Debug.Log(e.Message); } finally { } using (var sw = new System.IO.StringWriter()) { sw.Write(a + b); }", "", "", TestName = "Struct_1_RefOutParamsTryUsing")]
+        [TestCase("", "var go = new GameObject(); var t = go.GetComponent<Transform>(); Debug.Log(t.position);", "", "", TestName = "Struct_1_UnityObjects")]
+        [TestCase("public PmPeer peer; ", "var q = peer; q.V = 2; Debug.Log(q.A() + q.V);", "", "", TestName = "Struct_2_1_BehaviourMembers")]
+        [TestCase("public PmPeer peer; ", "var q = peer; Debug.Log(q.Sum(q));", "", "", TestName = "Struct_2_2_BehaviourInterfaceParameter")]
+        [TestCase("public PmPeer peer; ", "var q = peer; q.Self(); q.Many();", "", "", TestName = "Struct_2_2_BehaviourInterfaceReturnIgnored")]
+        [TestCase("public PmPeer peer; ", "var q = peer; var (n, s) = q.Tup(); (int, string) t = q.Tup(); Debug.Log(n + s + t.Item1 + q.Tup().Item2);", "", "", TestName = "Struct_2_5_BehaviourTupleReturn")]
+        public void InUnrelatedStruct(string members, string body, string extra, string implements)
+        {
+            string bases = implements == "" ? "" : " : " + implements;
+            AssertCompiles(Usings + extra + "\npublic struct PmStruct" + bases + "\n{\n    " + members + "\n\n    public void Run()\n    {\n        " + body + "\n    }\n}\n");
+        }
     }
 }
