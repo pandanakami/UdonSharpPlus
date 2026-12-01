@@ -14,6 +14,7 @@ New
 Fixes
 
 - A MonoBehaviour (or any class other than an UdonSharpBehaviour or a plain class) that implements an interface from your project was a compile error ("Implementing an interface in anything other than an UdonSharpBehaviour or a plain class is not supported"), even when UdonSharp never used it. UdonSharp Plus now leaves such classes as they are.
+- C# in types that never become Udon programs could fail to compile with UdonSharp Plus: MonoBehaviours, ScriptableObjects, editor classes inside `#if UNITY_EDITOR`, structs, and plain classes that no UdonSharpBehaviour uses. For example, putting a plain class that an UdonSharpBehaviour also uses into an interface variable was error CS0266, and lambdas, `event` and `?.Invoke` were reported as not supported. UdonSharp Plus now passes these types to UdonSharp with their bodies empty and does not lower or check them, so any C# that Unity compiles works there. See "U# と関係のないコード" in Documentation~/README.md.
 
 ### 日本語
 
@@ -24,6 +25,7 @@ Fixes
 直したこと
 
 - MonoBehaviour など、UdonSharpBehaviour と普通のクラス以外のクラスがプロジェクトのインタフェースを実装すると、UdonSharp から使っていなくても、コンパイルエラー（「UdonSharpBehaviour と普通のクラス以外でのインタフェース実装は未対応です」）になっていました。そのクラスには手を入れないようにしました。
+- Udon にならない型の中の C# が、UdonSharp Plus のせいでコンパイルできないことがありました。対象は、MonoBehaviour・ScriptableObject・`#if UNITY_EDITOR` の中のエディタ用クラス・struct・UdonSharpBehaviour から使わない普通のクラスです。たとえば、UdonSharpBehaviour でも使う普通のクラスをインタフェースの変数に入れると CS0266 になり、ラムダ・`event`・`?.Invoke` は未対応のエラーになっていました。これらの型は、中身を空にして UdonSharp に渡し、書き換えも検査もしないようにしました。Unity でコンパイルできる C# なら、そのまま使えます。詳しくは Documentation~/README.md の「U# と関係のないコード」を見てください。
 
 ## [0.1.7]
 

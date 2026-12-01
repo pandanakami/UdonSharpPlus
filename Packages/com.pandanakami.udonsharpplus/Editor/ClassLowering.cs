@@ -84,14 +84,20 @@ namespace UdonSharpPlus
 
         /// <summary>書き換えた tree の一覧を返す（変わらない tree はそのまま）</summary>
         /// <param name="usedClasses">UdonSharpBehaviour から使われる汎用クラスの型タグを入れて返す</param>
+        /// <param name="declarations">汎用クラスの宣言（tree の番号・宣言の最初の行・名前・型タグ。partial は宣言ごと）を入れて返す。使わないクラスの中身を空にするのに使う（#267）</param>
         public static List<SyntaxTree> Run(List<SyntaxTree> trees, InterfaceLowering.LoweringDiagnostics diagnostics,
             IEnumerable<MetadataReference> references, HashSet<string> usedClasses = null, IReadOnlyDictionary<string, int> classNumbers = null,
-            List<(int User, string Tag, int Declarer)> uses = null)
+            List<(int User, string Tag, int Declarer)> uses = null, List<(int Tree, int Line, string Name, string Tag)> declarations = null)
         {
             var compilation = Compilations.For(trees, references);
             Prebind.Run(compilation, trees);
 
             var classes = CollectClasses(compilation, trees);
+            if (declarations != null)
+                foreach (ClassInfo c in classes.Values)
+                    foreach (SyntaxReference r in c.Symbol.DeclaringSyntaxReferences)
+                        if (r.GetSyntax() is ClassDeclarationSyntax d)
+                            declarations.Add((trees.IndexOf(r.SyntaxTree), d.GetLocation().GetLineSpan().StartLinePosition.Line, d.Identifier.ValueText, c.Tag));
             var context = new Context(compilation, classes, diagnostics, classNumbers);
 
             // UdonSharpBehaviour ごとに、使う汎用クラス（推移的に）を求める
@@ -133,12 +139,12 @@ namespace UdonSharpPlus
 
             // ユーザー定義の構造体は未対応（U# も対応しておらず、使うと内部の例外になる）。使われるものだけエラーにする（#54）
             foreach (INamedTypeSymbol st in context.Structs.OrderBy(t => TagOf(t), StringComparer.Ordinal))
-                diagnostics.Error(st.Locations.FirstOrDefault(l => l.IsInSource), Loc.T($"'{st.Name}' : ユーザー定義の構造体は未対応です", $"'{st.Name}' : User-defined structs are not supported"));
+                diagnostics.ErrorOnUse(st.Locations.FirstOrDefault(l => l.IsInSource), Loc.T($"'{st.Name}' : ユーザー定義の構造体は未対応です", $"'{st.Name}' : User-defined structs are not supported"));
 
             // 外部のクラス（ScriptableObject・MonoBehaviour・Exception など）を継承したクラスも、U# では内部の例外になるのでエラーにする（#55）。
             // ソース上の普通のクラスを継承したものは、汎用クラスの検査（Validate）でエラーにしている
             foreach (INamedTypeSymbol cls in context.ExternalDerived.OrderBy(t => TagOf(t), StringComparer.Ordinal))
-                diagnostics.Error(cls.Locations.FirstOrDefault(l => l.IsInSource),
+                diagnostics.ErrorOnUse(cls.Locations.FirstOrDefault(l => l.IsInSource),
                     Loc.T($"'{cls.Name}' : {cls.BaseType?.Name} を継承したクラスは、UdonSharpBehaviour の中で使えません", $"'{cls.Name}' : A class derived from {cls.BaseType?.Name} cannot be used in an UdonSharpBehaviour"));
 
             if (hosts.Values.All(h => h.Used.Count == 0))
@@ -159,6 +165,31 @@ namespace UdonSharpPlus
                     : tree);
             }
 
+            return result;
+        }
+
+        /// <summary>
+        /// 元のソースで、UdonSharpBehaviour から（推移的に）届く汎用クラスの型タグ（#267）。汎用クラスの段と同じ求め方。
+        /// ここに入らないクラスは、書き換えの段より前に中身を空にする（段が生成するコード（デリゲートの振り分けなど）で
+        /// 「使う」側に入るのを防ぐため）。インタフェースを実装するクラスは、インタフェースの段の振り分けで使われうるので入れる
+        /// </summary>
+        internal static HashSet<string> ReachableTags(CSharpCompilation compilation, IReadOnlyList<SyntaxTree> trees)
+        {
+            var treeList = trees as List<SyntaxTree> ?? trees.ToList();
+            var classes = CollectClasses(compilation, treeList);
+            var context = new Context(compilation, classes, new InterfaceLowering.LoweringDiagnostics(), null);
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            foreach (SyntaxTree tree in treeList)
+            {
+                SemanticModel model = compilation.Model(tree);
+                foreach (var decl in TypeDeclarations.Of<ClassDeclarationSyntax>(tree.GetRoot()))
+                    if (model.GetDeclaredSymbol(decl) is INamedTypeSymbol usb && InterfaceLowering.IsUdonSharpBehaviour(usb))
+                        foreach (ClassInfo c in context.Closure(context.Referenced(decl, model)))
+                            result.Add(c.Tag);
+            }
+            foreach (ClassInfo c in classes.Values)
+                if (c.Symbol.AllInterfaces.Length > 0)
+                    result.Add(c.Tag);
             return result;
         }
 

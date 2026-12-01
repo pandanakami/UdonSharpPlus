@@ -157,6 +157,16 @@ namespace UdonSharpPlus
             LoweringProgress.Enter(LoweringProgress.Stage.Notices);
             Notices.Found notices = Notices.Scan(original, GetMetadataReferences(), UdonSharpPlusSettings.IsEnabled);
 
+            // U# と関係のない MonoBehaviour・ScriptableObject・エディタ用クラスなどと struct、UdonSharpBehaviour から届かない普通のクラスは、
+            // 中身を空にする（#267）。Udon にならないので、書き換えの段にも検査にも入れない（宣言は残す。そこに出たエラーは下で落とす）。
+            // 変更分だけの書き換えでは、ほかのファイル（今回は書き換えない）から使われるクラスも届くものに入れる
+            var stubbed = new NonUdonStubs.Ranges();
+            HashSet<string> reachable = ClassLowering.ReachableTags(Compilations.For(current, GetMetadataReferences()), current);
+            if (IncrementalLowering.ActivePins != null)
+                reachable.UnionWith(IncrementalLowering.ActiveOutsideUses ?? (IEnumerable<string>)IncrementalLowering.ActivePins.usedClasses);
+            current = NonUdonStubs.StubOtherTypes(current, GetMetadataReferences(), reachable, stubbed);
+            SourceMap.RegisterTrees(current);
+
             // パターンのラベル（when・関係・or など）を含む switch 文 → if で決めた番号の switch（#198）。UdonSharp はパターンのラベルを黙って読み飛ばす。
             // 書き換えたあとはふつうの C# なので、ほかの段より前に置く
             LoweringProgress.Enter(LoweringProgress.Stage.Switch);
@@ -261,10 +271,11 @@ namespace UdonSharpPlus
 
             var usedClasses = new HashSet<string>();
             var uses = new List<(int User, string Tag, int Declarer)>();
+            var plainDeclarations = new List<(int Tree, int Line, string Name, string Tag)>();
             LoweringProgress.Enter(LoweringProgress.Stage.Classes);
             if (ClassLowering.MayHaveClasses(current))
             {
-                current = ClassLowering.Run(current, diagnostics, GetMetadataReferences(), usedClasses, classNumbers, uses);
+                current = ClassLowering.Run(current, diagnostics, GetMetadataReferences(), usedClasses, classNumbers, uses, plainDeclarations);
                 SourceMap.RegisterTrees(current);
             }
             // 変更分だけの書き換え（#204・#243）：どのファイルがどのクラスを使うかを、ファイルのパスで渡す
@@ -291,6 +302,11 @@ namespace UdonSharpPlus
             // （使われないクラスは書き換えず、検査もしない。#49 と同じ）
             diagnostics.DropUnusedOwners(usedClasses);
             current = RestoreUnusedClasses(current, rewrittenClasses, usedClasses);
+            // 使われない普通のクラスは、中身も空にする（#267）。元に戻すだけでは、ほかの段の書き換え（タプル・デリゲートなど）が中に残り、
+            // U# でも使う型（U# 向けの形になる）と元の C# のコードが合わずに通らないことがある
+            current = NonUdonStubs.StubUnusedPlainClasses(current, original, plainDeclarations, usedClasses, stubbed);
+            SourceMap.RegisterTrees(current);
+            diagnostics.DropInside(stubbed);
 
             // 3) List / Dictionary → DataList / DataDictionary（#56）。汎用クラスのコピーの中も含め、UdonSharpBehaviour の中を書き換える
             LoweringProgress.Enter(LoweringProgress.Stage.Collections);
@@ -307,6 +323,12 @@ namespace UdonSharpPlus
                 current = CoroutineLowering.Run(current, diagnostics, GetMetadataReferences());
                 SourceMap.RegisterTrees(current);
             }
+
+            // 中身を空にした型の宣言を、元のソースの宣言（中身は空）に戻す。宣言に残った段の書き換えが、元の C# と合わないため（#267）
+            current = NonUdonStubs.RestoreDeclarations(current, original, stubbed);
+            SourceMap.RegisterTrees(current);
+            // 中身を空にした型の宣言に、あとの段が出したもの
+            diagnostics.DropInside(stubbed);
 
             LoweringProgress.Enter(LoweringProgress.Stage.HelperNames);
             // 4) 基底と派生の UdonSharpBehaviour の両方にできた同じ名前の生成メソッドは、派生の側の名前を変える（#111）
@@ -658,9 +680,21 @@ namespace UdonSharpPlus
             public void InsertErrors(int index, IEnumerable<(Location Location, string Message)> errors) =>
                 _entries.InsertRange(index, errors.Select(e => (true, e.Location, e.Message, (string)null)));
 
+            /// <summary>
+            /// 中身を空にした型（#267）の中の位置に出すが、UdonSharpBehaviour から使ったことによるエラー
+            /// （ユーザー定義の構造体・外部のクラスを継承したクラスを使った、など）。DropInside で捨てない
+            /// </summary>
+            public void ErrorOnUse(Location location, string message) => _entries.Add((true, location, message, UseOwner));
+
+            private const string UseOwner = "\0use";
+
             /// <summary>汎用クラスの中で出たもののうち、使われないクラスのものを捨てる</summary>
             public void DropUnusedOwners(HashSet<string> usedClasses) =>
-                _entries.RemoveAll(e => e.Owner != null && !usedClasses.Contains(e.Owner));
+                _entries.RemoveAll(e => e.Owner != null && e.Owner != UseOwner && !usedClasses.Contains(e.Owner));
+
+            /// <summary>中身を空にした型（#267）の中で出たものを捨てる（その型は Udon にならないので、書き換えの段の検査は要らない）</summary>
+            public void DropInside(NonUdonStubs.Ranges ranges) =>
+                _entries.RemoveAll(e => e.Owner != UseOwner && ranges.Contains(e.Location));
 
             /// <param name="context">U# の CompilationContext（null ならログに出す）</param>
             /// <param name="targets">U# に渡す tree（binding と同じ並び）。位置を同じ binding のこの tree に移す</param>
