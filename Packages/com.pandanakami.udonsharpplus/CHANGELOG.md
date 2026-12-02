@@ -20,6 +20,7 @@ Fixes
 - A plain class that implements an interface UdonSharp also uses was always lowered and checked, even when no UdonSharpBehaviour used it, so `event`, indexers, `?.Invoke` and so on in it were errors. Such a class is now treated like other plain classes UdonSharp does not use (its body is left out), and the interface calls only dispatch to implementing classes that UdonSharpBehaviours use. Interface calls in UdonSharpBehaviours that call such interfaces become a little smaller.
 - An interface in the base list of a class wrapped in `#if` (for example `#if UNITY_EDITOR` / `, IShape` / `#endif` on its own lines) was a compile error in the editor (CS1028 / CS1027), because removing the interface from the base list also removed the `#if` or the `#endif`.
 - A `record` anywhere in the project could stop UdonSharp Plus with an internal exception (for example a lambda inside a record), and using a record from an UdonSharpBehaviour was an internal exception of UdonSharp. Records are now treated like structs: UdonSharp Plus leaves them out (their bodies are empty for UdonSharp), and using one from an UdonSharpBehaviour is the error "Records are not supported. Use a class instead".
+- Keyword names written with `@` were a compile error in two places: an interface method or its parameters named like a keyword (`int @int()`, `Get(int @class)`), and the variable of a `foreach` over a `List` / `Dictionary` (`foreach (var @in in list)`).
 
 ### 日本語
 
@@ -36,6 +37,7 @@ Fixes
 - UdonSharp でも使うインタフェースを実装する普通のクラスは、UdonSharpBehaviour から使っていなくても書き換え・検査していたので、中に `event`・インデクサー・`?.Invoke` などを書くとエラーになっていました。ほかの使わない普通のクラスと同じに扱い（中身を空にして渡します）、インタフェースの呼び出しは、UdonSharpBehaviour から使う実装クラスにだけ振り分けるようにしました。そのインタフェースを呼ぶ UdonSharpBehaviour では、振り分けのコードが少し小さくなります。
 - クラスの基底の一覧のインタフェースを `#if` で囲むと（`#if UNITY_EDITOR` / `, IShape` / `#endif` をそれぞれの行に書く形など）、エディタでのコンパイルがエラー（CS1028・CS1027）になっていました。基底の一覧からインタフェースを外すときに、`#if` か `#endif` まで消していたためです。
 - プロジェクトのどこかに `record` があると（record の中のラムダなど）、UdonSharp Plus が内部の例外で止まることがありました。また、UdonSharpBehaviour から record を使うと、UdonSharp の内部の例外になっていました。record は struct と同じ扱いにし（UdonSharp には中身を空にして渡します）、UdonSharpBehaviour から使うと「record は未対応です。普通のクラス（class）にしてください」のエラーにしました。
+- `@` を付けたキーワードの名前が、2 か所でコンパイルエラーになっていました。インタフェースのメソッドとその引数の名前（`int @int()`、`Get(int @class)`）と、`List`・`Dictionary` の `foreach` の変数（`foreach (var @in in list)`）です。
 
 ## [0.1.7]
 

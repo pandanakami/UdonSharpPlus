@@ -991,13 +991,13 @@ namespace UdonSharpPlus
                 {
                     string l = Temp("l");
                     header = $"{DataListType} {l} = (({DataListType})({Text(Visit(node.Expression))})[2]); int {n} = {l}.Count; for (int {i} = 0; {i} < {n}; {i}++) {{ ";
-                    itemDeclaration = $"{TypeText(variable.Type)} {variable.Name} = ({TypeText(variable.Type)})({Unwrap($"{l}[{i}]", ((INamedTypeSymbol)type).TypeArguments[1])}); ";
+                    itemDeclaration = $"{TypeText(variable.Type)} {node.Identifier.Text} = ({TypeText(variable.Type)})({Unwrap($"{l}[{i}]", ((INamedTypeSymbol)type).TypeArguments[1])}); ";
                 }
                 else if (list)
                 {
                     string l = Temp("l");
                     header = $"{DataListType} {l} = {Text(Visit(node.Expression))}; int {n} = {l}.Count; for (int {i} = 0; {i} < {n}; {i}++) {{ ";
-                    itemDeclaration = $"{TypeText(variable.Type)} {variable.Name} = ({TypeText(variable.Type)})({Unwrap($"{l}[{i}]", Element(type))}); ";
+                    itemDeclaration = $"{TypeText(variable.Type)} {node.Identifier.Text} = ({TypeText(variable.Type)})({Unwrap($"{l}[{i}]", Element(type))}); ";
                 }
                 else if (keys || values)
                 {
@@ -1012,7 +1012,7 @@ namespace UdonSharpPlus
                     string l = Temp("l");
                     header = $"{DataListType} {l} = ({source}).{(keys ? "GetKeys" : "GetValues")}(); int {n} = {l}.Count; for (int {i} = 0; {i} < {n}; {i}++) {{ ";
                     ITypeSymbol element = keys ? KeyOf(dictionary) : ValueOf(dictionary);
-                    itemDeclaration = $"{TypeText(variable.Type)} {variable.Name} = ({TypeText(variable.Type)})({Unwrap($"{l}[{i}]", element)}); ";
+                    itemDeclaration = $"{TypeText(variable.Type)} {node.Identifier.Text} = ({TypeText(variable.Type)})({Unwrap($"{l}[{i}]", element)}); ";
                 }
                 else
                 {

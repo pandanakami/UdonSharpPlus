@@ -1519,6 +1519,10 @@ namespace UdonSharpPlus
                 return visited;
             }
 
+            /// <summary>キーワードと同じ名前（@int など）は @ を付けて書く（#275）</summary>
+            private static string Ident(string name) =>
+                SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
+
             private string BuildCallHelper(MethodInfo m)
             {
                 var ps = m.Symbol.Parameters;
@@ -1528,7 +1532,7 @@ namespace UdonSharpPlus
                 sb.Append($"private static {ret} {m.CallHelper}({ErasedType} __t");
                 for (int i = 0; i < ps.Length; i++)
                 {
-                    sb.Append($", {TypeName(ps[i].Type)} {ps[i].Name}");
+                    sb.Append($", {TypeName(ps[i].Type)} {Ident(ps[i].Name)}");
                     if (ps[i].DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is ParameterSyntax p && p.Default != null)
                         sb.Append(' ').Append(p.Default.WithoutTrivia().ToFullString());
                 }
@@ -1536,7 +1540,7 @@ namespace UdonSharpPlus
                 sb.Append(") { ");
 
                 // 汎用クラス（#50）：普通の C# で呼ぶ。この後の段で、そのクラスのメソッドのコピーの呼び出しになる
-                string args = string.Join(", ", ps.Select(p => p.Name));
+                string args = string.Join(", ", ps.Select(p => Ident(p.Name)));
                 if (_classImpls.TryGetValue(m.HelperKey ?? m.Signature, out var classes) && UseSwitch(classes))
                 {
                     // 実装クラスが多いとき（#65）：汎用クラスのインスタンスかを 1 回だけ確かめ、型番号（[1]）の switch で振り分ける。
@@ -1546,7 +1550,7 @@ namespace UdonSharpPlus
                     foreach (INamedTypeSymbol c in classes)
                     {
                         string name = c.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                        string call = $"(({name})__t).{m.Symbol.Name}({args})";
+                        string call = $"(({name})__t).{Ident(m.Symbol.Name)}({args})";
                         sb.Append($"case {_classNumbers[ClassLowering.TagOf(c)]}: ");
                         sb.Append(m.HasReturn ? $"return {call}; " : $"{call}; return; ");
                     }
@@ -1557,7 +1561,7 @@ namespace UdonSharpPlus
                     foreach (INamedTypeSymbol c in classes)
                     {
                         string name = c.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                        string call = $"(({name})__t).{m.Symbol.Name}({args})";
+                        string call = $"(({name})__t).{Ident(m.Symbol.Name)}({args})";
                         sb.Append(m.HasReturn
                             ? $"if (__t is {name}) return {call}; "
                             : $"if (__t is {name}) {{ {call}; return; }} ");
@@ -1567,7 +1571,7 @@ namespace UdonSharpPlus
                 // UdonSharpBehaviour：プログラム変数とイベントで呼ぶ
                 sb.Append($"{UsbType} __u = ({UsbType})__t; ");
                 for (int i = 0; i < ps.Length; i++)
-                    sb.Append($"__u.SetProgramVariable(\"{m.ParamField(i)}\", {ps[i].Name}); ");
+                    sb.Append($"__u.SetProgramVariable(\"{m.ParamField(i)}\", {Ident(ps[i].Name)}); ");
                 sb.Append($"__u.SendCustomEvent(\"{m.Export}\"); ");
                 if (m.HasReturn)
                     sb.Append($"return ({ret})__u.GetProgramVariable(\"{m.RetField}\"); ");
