@@ -18,6 +18,7 @@ Fixes
 - Deconstructing into tuple elements (`(t.x, t.y) = (t.y, t.x);`) is now the same error as assigning to an element ("Assigning to a tuple element is not supported"). Before, named elements gave error CS1061, and `(t.Item1, t.Item2) = ...` compiled without an error even though the tuple is a reference here, so a copy of the tuple could change too.
 - Inside a plain class used from UdonSharp, putting an UdonSharpBehaviour's `List` / `Dictionary` (a field or a return value) into a `List` variable or field, passing a `List` to its method, and using the return value of its method that returns a tuple were C# errors (CS0029, CS1503, CS1061). The same code inside an UdonSharpBehaviour already worked.
 - A plain class that implements an interface UdonSharp also uses was always lowered and checked, even when no UdonSharpBehaviour used it, so `event`, indexers, `?.Invoke` and so on in it were errors. Such a class is now treated like other plain classes UdonSharp does not use (its body is left out), and the interface calls only dispatch to implementing classes that UdonSharpBehaviours use. Interface calls in UdonSharpBehaviours that call such interfaces become a little smaller.
+- An interface in the base list of a class wrapped in `#if` (for example `#if UNITY_EDITOR` / `, IShape` / `#endif` on its own lines) was a compile error in the editor (CS1028 / CS1027), because removing the interface from the base list also removed the `#if` or the `#endif`.
 
 ### 日本語
 
@@ -32,6 +33,7 @@ Fixes
 - タプルの要素への分解代入（`(t.x, t.y) = (t.y, t.x);`）を、要素への代入と同じエラー（「タプルの要素への代入は未対応です」）にしました。これまでは、名前付きの要素では C# の CS1061 になり、`(t.Item1, t.Item2) = ...` はエラーにならずに通っていました（ここではタプルが参照なので、コピーしたはずのタプルまで変わることがありました）。
 - UdonSharp から使う普通のクラスの中で、UdonSharpBehaviour の `List`・`Dictionary`（フィールド・戻り値）を `List` の変数・フィールドに入れる、そのメソッドに `List` を渡す、タプルを返すそのメソッドの戻り値を使う、と C# のエラー（CS0029・CS1503・CS1061）になっていました。UdonSharpBehaviour の中では、もともと通っていました。
 - UdonSharp でも使うインタフェースを実装する普通のクラスは、UdonSharpBehaviour から使っていなくても書き換え・検査していたので、中に `event`・インデクサー・`?.Invoke` などを書くとエラーになっていました。ほかの使わない普通のクラスと同じに扱い（中身を空にして渡します）、インタフェースの呼び出しは、UdonSharpBehaviour から使う実装クラスにだけ振り分けるようにしました。そのインタフェースを呼ぶ UdonSharpBehaviour では、振り分けのコードが少し小さくなります。
+- クラスの基底の一覧のインタフェースを `#if` で囲むと（`#if UNITY_EDITOR` / `, IShape` / `#endif` をそれぞれの行に書く形など）、エディタでのコンパイルがエラー（CS1028・CS1027）になっていました。基底の一覧からインタフェースを外すときに、`#if` か `#endif` まで消していたためです。
 
 ## [0.1.7]
 

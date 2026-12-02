@@ -147,6 +147,27 @@ public class IncOther : UdonSharpBehaviour
         }
 
         /// <summary>
+        /// #if UNITY_EDITOR で囲んだエディタ用クラスだけのファイルを足す・消す（#273。#249 の手順の 3）。
+        /// 足しても消しても、全部の書き換えと同じになり、エラーが出ない
+        /// </summary>
+        [Test]
+        public void AddingAndRemovingAFileOfEditorClasses()
+        {
+            TestSource[] withProbe = CompileVariantTests.Sources("EditorClassesInTheirOwnFile");
+            TestSource[] without = withProbe.Where(s => s.FileName != "PlusEditorProbe.cs").ToArray();
+            Assert.That(without.Length, Is.EqualTo(withProbe.Length - 1));
+
+            Lower("base", without);
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            var (added, summary) = Lower("added", withProbe);
+            Assert.That(added, Is.EqualTo(Full("full-added", withProbe)), summary);
+
+            var (removed, again) = Lower("removed", without);
+            Assert.That(removed, Is.EqualTo(Full("full-removed", without)), again);
+        }
+
+        /// <summary>
         /// 書き換え直したファイルは、次のコンパイル（変わったファイルがなくても）でも「書き換え直した」ままにする。
         /// U# は 1 回のコンパイルで書き換えを 2 回呼ぶことがあり、2 回目に忘れると、本当のエラーで全部をやり直してしまう
         /// </summary>

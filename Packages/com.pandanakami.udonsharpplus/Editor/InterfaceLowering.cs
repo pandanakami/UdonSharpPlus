@@ -1402,6 +1402,63 @@ namespace UdonSharpPlus
 
             // ---- クラス ---------------------------------------------------------
 
+            /// <summary>
+            /// 基底の一覧から remove の型を外す。外すトークン（型・区切りの「,」・全部外すなら「:」）のトリビア（改行・プリプロセッサ指令など）は、
+            /// 並びを変えずに次に残るトークンの前（なければ最後に残るトークンのうしろ）へ移す。行数を変えず、基底の一覧を #if で囲む形
+            /// （`class C : UdonSharpBehaviour` の次の行から `#if UNITY_EDITOR` / `, IShape` / `#endif`）も壊さない（#273）
+            /// </summary>
+            private static ClassDeclarationSyntax WithoutBaseTypes(ClassDeclarationSyntax visited, List<BaseTypeSyntax> remove)
+            {
+                BaseListSyntax list = visited.BaseList;
+                var keep = list.Types.Where(t => !remove.Contains(t)).ToList();
+                var pending = new List<SyntaxTrivia>();
+                SyntaxTriviaList Take(SyntaxTriviaList before)
+                {
+                    SyntaxTriviaList result = SyntaxFactory.TriviaList(pending).AddRange(before);
+                    pending.Clear();
+                    return result;
+                }
+
+                if (keep.Count == 0)
+                {
+                    // 「:」から全部外す。トリビアはクラス名のうしろへ
+                    foreach (SyntaxToken t in list.DescendantTokens())
+                    {
+                        pending.AddRange(t.LeadingTrivia);
+                        pending.AddRange(t.TrailingTrivia);
+                    }
+                    return visited.WithBaseList(null)
+                        .WithIdentifier(visited.Identifier.WithTrailingTrivia(visited.Identifier.TrailingTrivia.AddRange(pending)));
+                }
+
+                // 残す型は、それぞれのトークンのトリビアの前に、それまでに外したトークンのトリビアを付ける。区切りは、残す型の間に新しく置く
+                var newTypes = new List<SyntaxNodeOrToken>();
+                foreach (SyntaxNodeOrToken item in list.Types.GetWithSeparators())
+                {
+                    if (item.IsNode && keep.Contains((BaseTypeSyntax)item.AsNode()))
+                    {
+                        SyntaxNode type = item.AsNode();
+                        if (newTypes.Count > 0)
+                            newTypes.Add(SyntaxFactory.Token(SyntaxKind.CommaToken).WithTrailingTrivia(SyntaxFactory.Space));
+                        newTypes.Add(type.WithLeadingTrivia(Take(type.GetLeadingTrivia())));
+                    }
+                    else
+                    {
+                        foreach (SyntaxToken t in item.IsNode ? item.AsNode().DescendantTokens() : new[] { item.AsToken() })
+                        {
+                            pending.AddRange(t.LeadingTrivia);
+                            pending.AddRange(t.TrailingTrivia);
+                        }
+                    }
+                }
+                if (pending.Count > 0)
+                {
+                    SyntaxNode last = newTypes[newTypes.Count - 1].AsNode();
+                    newTypes[newTypes.Count - 1] = last.WithTrailingTrivia(last.GetTrailingTrivia().AddRange(pending));
+                }
+                return visited.WithBaseList(list.WithTypes(SyntaxFactory.SeparatedList<BaseTypeSyntax>(SyntaxFactory.NodeOrTokenList(newTypes))));
+            }
+
             public override SyntaxNode VisitClassDeclaration(ClassDeclarationSyntax node)
             {
                 var classSymbol = _model.GetDeclaredSymbol(node);
@@ -1426,33 +1483,19 @@ namespace UdonSharpPlus
                 // インタフェースの宣言も、そのクラスの中身も元のままなので C# として通り、Udon の呼び出しの振り分けにも入らない（#261）
                 if (node.BaseList != null && rewriteMembers)
                 {
-                    var keep = new List<BaseTypeSyntax>();
-                    bool removed = false;
-
+                    var remove = new List<BaseTypeSyntax>();
                     for (int i = 0; i < node.BaseList.Types.Count; i++)
                     {
                         ITypeSymbol baseType = _model.GetTypeInfo(node.BaseList.Types[i].Type).Type;
                         if (AsTarget(baseType) != null)
-                            removed = true;
-                        else
-                            keep.Add(visited.BaseList.Types[i]);
+                            remove.Add(visited.BaseList.Types[i]);
                     }
 
-                    if (removed)
+                    if (remove.Count > 0)
                     {
                         Changed = true;
 
-                        // 行数を変えないよう、元の最後の型の後ろのトリビア（改行など）を引き継ぐ
-                        SyntaxTriviaList trailing = node.BaseList.Types.Last().GetTrailingTrivia();
-                        if (keep.Count > 0)
-                        {
-                            keep[keep.Count - 1] = keep[keep.Count - 1].WithTrailingTrivia(trailing);
-                            visited = visited.WithBaseList(visited.BaseList.WithTypes(SyntaxFactory.SeparatedList(keep)));
-                        }
-                        else
-                        {
-                            visited = visited.WithBaseList(null).WithIdentifier(visited.Identifier.WithTrailingTrivia(trailing));
-                        }
+                        visited = WithoutBaseTypes(visited, remove);
                     }
                 }
 
