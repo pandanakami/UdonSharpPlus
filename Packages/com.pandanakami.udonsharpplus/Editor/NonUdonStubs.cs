@@ -22,6 +22,8 @@ namespace UdonSharpPlus
     /// 空にするもの：メソッド・コンストラクタ・デストラクタ・演算子・アクセサーの本体（throw null にする）、
     /// const 以外のフィールド・自動実装プロパティ・イベントの初期化子。宣言（名前・型・引数・基底の一覧・属性）は残す。
     /// 行数は変えない（書き換えの段と位置の対応は、行で行うため）
+    ///
+    /// U# から使う普通のクラスも、汎用クラスの段で UdonSharpBehaviour の中に写したあと、元の宣言の中身を空にする（#268。StubUsedPlainClasses）
     /// </summary>
     internal static class NonUdonStubs
     {
@@ -102,10 +104,25 @@ namespace UdonSharpPlus
         /// declarations は汎用クラスの段が見た普通のクラスの宣言（tree の番号・宣言の最初の行・名前・型タグ）。tree の行数は段の間で変わらない
         /// </summary>
         public static List<SyntaxTree> StubUnusedPlainClasses(List<SyntaxTree> trees, IReadOnlyList<SyntaxTree> original,
-            IEnumerable<(int Tree, int Line, string Name, string Tag)> declarations, HashSet<string> usedClasses, Ranges ranges)
+            IEnumerable<(int Tree, int Line, string Name, string Tag)> declarations, HashSet<string> usedClasses, Ranges ranges) =>
+            StubPlainClasses(trees, original, declarations.Where(d => !usedClasses.Contains(d.Tag)), ranges);
+
+        /// <summary>
+        /// 汎用クラスの段のあとに、U# から使う普通のクラスの元の宣言の中身を空にする（#268）。
+        /// 中身は、使う UdonSharpBehaviour の中に写したもの（__cls_… のメソッド）が Udon になり、元の宣言の中身はどこからも呼ばれない。
+        /// 残すと、ほかの段が途中まで書き換えた形（タプルのクラスなど）のまま C# としてコンパイルされ、U# の側の形
+        /// （UdonSharpBehaviour の List は DataList、タプルの戻り値は object[]）と合わずに通らない。
+        /// 宣言は今の（書き換えた）宣言のまま残す。検査のエラーは写しと元の宣言で出ているので、範囲には入れない（エラーは落とさない）
+        /// </summary>
+        public static List<SyntaxTree> StubUsedPlainClasses(List<SyntaxTree> trees, IReadOnlyList<SyntaxTree> original,
+            IEnumerable<(int Tree, int Line, string Name, string Tag)> declarations, HashSet<string> usedClasses) =>
+            StubPlainClasses(trees, original, declarations.Where(d => usedClasses.Contains(d.Tag)), null);
+
+        private static List<SyntaxTree> StubPlainClasses(List<SyntaxTree> trees, IReadOnlyList<SyntaxTree> original,
+            IEnumerable<(int Tree, int Line, string Name, string Tag)> declarations, Ranges ranges)
         {
             var result = new List<SyntaxTree>(trees);
-            foreach (var group in declarations.Where(d => !usedClasses.Contains(d.Tag) && d.Tree >= 0 && d.Tree < trees.Count && d.Tree < original.Count).GroupBy(d => d.Tree))
+            foreach (var group in declarations.Where(d => d.Tree >= 0 && d.Tree < trees.Count && d.Tree < original.Count).GroupBy(d => d.Tree))
             {
                 SyntaxTree tree = trees[group.Key];
                 var all = TypeDeclarations.Of<ClassDeclarationSyntax>(tree.GetRoot()).ToList();
@@ -113,8 +130,12 @@ namespace UdonSharpPlus
                 var found = new HashSet<TypeDeclarationSyntax>();
                 foreach (var d in group)
                 {
-                    // 段が生成したクラス（タプル・デリゲートの呼び出しなど。1 行で、ほかのコードと同じ行に置く）は空にしない。元のソースにある宣言だけ
-                    if (!source.Any(c => !(c.Parent is TypeDeclarationSyntax) && Matches(c, d.Name, d.Line)))
+                    // 使わないクラスでは、段が生成したクラス（タプル・デリゲートの呼び出しなど。1 行で、ほかのコードと同じ行に置く）は空にしない。
+                    // 範囲に入れると、同じ行のエラーまで落ちるため。元のソースにある宣言だけ。
+                    // 使うクラス（ranges が null）では、ジェネリッククラスの写し（中身はユーザーのコード）も空にする（範囲には入れない）。
+                    // 段が U# の形で作るクラス（__dlg_…・__Tuple_… など。名前が __ で始まる）は、型がそろっているので残す
+                    if (!source.Any(c => !(c.Parent is TypeDeclarationSyntax) && Matches(c, d.Name, d.Line))
+                        && (ranges != null || d.Name.StartsWith("__", System.StringComparison.Ordinal)))
                         continue;
                     ClassDeclarationSyntax target = all.FirstOrDefault(c =>
                         c.Identifier.ValueText == d.Name && c.GetLocation().GetLineSpan().StartLinePosition.Line == d.Line);
@@ -261,8 +282,9 @@ namespace UdonSharpPlus
         {
             if (targets.Count == 0)
                 return tree;
-            foreach (TypeDeclarationSyntax t in targets)
-                ranges.Add(treeIndex, t);
+            if (ranges != null)
+                foreach (TypeDeclarationSyntax t in targets)
+                    ranges.Add(treeIndex, t);
             SyntaxNode newRoot = tree.GetRoot().ReplaceNodes(targets, (original, _) => new Stubber().Visit(original));
             return CSharpSyntaxTree.ParseText(newRoot.ToFullString(), (CSharpParseOptions)tree.Options, tree.FilePath, Encoding.UTF8);
         }

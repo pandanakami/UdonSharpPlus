@@ -305,6 +305,8 @@ namespace UdonSharpPlus
             // 使われない普通のクラスは、中身も空にする（#267）。元に戻すだけでは、ほかの段の書き換え（タプル・デリゲートなど）が中に残り、
             // U# でも使う型（U# 向けの形になる）と元の C# のコードが合わずに通らないことがある
             current = NonUdonStubs.StubUnusedPlainClasses(current, original, plainDeclarations, usedClasses, stubbed);
+            // 使う普通のクラスも、元の宣言の中身は空にする（写しが Udon になる。残すと、U# の側の List・タプルの形と合わない。#268）
+            current = NonUdonStubs.StubUsedPlainClasses(current, original, plainDeclarations, usedClasses);
             SourceMap.RegisterTrees(current);
             diagnostics.DropInside(stubbed);
 
