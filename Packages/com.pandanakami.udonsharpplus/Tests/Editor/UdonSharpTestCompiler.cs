@@ -18,10 +18,21 @@ namespace UdonSharpPlus.Tests
         public readonly string FileName;
         public readonly string Text;
 
-        public TestSource(string fileName, string text)
+        /// <summary>
+        /// このファイルだけに足すシンボル（null なら足さない）。U# はアセンブリ（Assembly-CSharp・U# Assembly Definition を付けた asmdef）ごとの
+        /// シンボルで解析するので、asmdef の Define Constraints・Version Defines のあるファイルを真似る（#272）
+        /// </summary>
+        public readonly string[] Defines;
+
+        /// <summary>
+        /// FileName が "Assets/" か "Packages/" で始まるときは、そのパスに置く（U# の asmdef をパッケージの中に置く場合など。#272）。
+        /// ほかは "Assets/UdonSharpPlusTests/" の下に置く
+        /// </summary>
+        public TestSource(string fileName, string text, string[] defines = null)
         {
             FileName = fileName;
             Text = text;
+            Defines = defines;
         }
     }
 
@@ -194,6 +205,10 @@ namespace UdonSharpPlus.Tests
 
         public static CompileResult Compile(params TestSource[] sources) => Compile(EditorDefines, sources);
 
+        /// <summary>テストのソースを置くパス（TestSource.FileName の説明を参照）</summary>
+        private static string PathOf(string fileName) =>
+            fileName.StartsWith("Assets/", StringComparison.Ordinal) || fileName.StartsWith("Packages/", StringComparison.Ordinal) ? fileName : SourceDir + fileName;
+
         public static CompileResult Compile(string[] defines, params TestSource[] sources) => Compile(defines, null, sources);
 
         /// <summary>
@@ -277,13 +292,16 @@ namespace UdonSharpPlus.Tests
                 .WithLanguageVersion(LanguageVersion.CSharp9);
 
             // テストのソースのあとに、U# 自身のライブラリのソースを足す（本物の U# と同じ。#78）
-            var files = sources.Select(s => (Path: SourceDir + s.FileName, s.Text)).Concat(LibrarySources()).ToArray();
+            var files = sources.Select(s => (Path: PathOf(s.FileName), s.Text, s.Defines))
+                .Concat(LibrarySources().Select(l => (l.Path, l.Text, Defines: (string[])null))).ToArray();
             Array bindings = Array.CreateInstance(bindingType, files.Length);
             for (int i = 0; i < files.Length; i++)
             {
                 object binding = Activator.CreateInstance(bindingType);
-                // U# と同じくパスなしでパースする（ファイル名は binding.filePath にだけ持つ）
-                treeField.SetValue(binding, CSharpSyntaxTree.ParseText(files[i].Text, parseOptions));
+                // U# と同じくパスなしでパースする（ファイル名は binding.filePath にだけ持つ）。シンボルはアセンブリごと（#272）
+                CSharpParseOptions fileOptions = files[i].Defines == null ? parseOptions
+                    : parseOptions.WithPreprocessorSymbols(defines.Concat(files[i].Defines).Distinct());
+                treeField.SetValue(binding, CSharpSyntaxTree.ParseText(files[i].Text, fileOptions));
                 filePathField.SetValue(binding, files[i].Path);
                 sourceTextField.SetValue(binding, files[i].Text);
                 bindings.SetValue(binding, i);

@@ -73,7 +73,10 @@ public class IncOther : UdonSharpBehaviour
             string summary = IncrementalLowering.LastSummary;
             string[] texts = sources.Select(s =>
             {
-                string path = Path.Combine(dir, "Assets", "UdonSharpPlusTests", s.FileName);
+                // パスを書いたソース（U# の asmdef の真似。#272）は、そのパスに出る
+                string path = s.FileName.StartsWith("Assets/", StringComparison.Ordinal) || s.FileName.StartsWith("Packages/", StringComparison.Ordinal)
+                    ? Path.Combine(dir, s.FileName)
+                    : Path.Combine(dir, "Assets", "UdonSharpPlusTests", s.FileName);
                 return File.Exists(path) ? File.ReadAllText(path) : s.Text;
             }).ToArray();
             return (texts, summary);
@@ -114,6 +117,33 @@ public class IncOther : UdonSharpBehaviour
             var (texts, summary) = Lower("inc", Sources(edited, Other, CounterSource));
             Assert.That(summary, Does.StartWith("incremental (changed 1, rewritten 1,"));
             Assert.That(texts, Is.EqualTo(Full("full", Sources(edited, Other, CounterSource))));
+        }
+
+        /// <summary>
+        /// U# の asmdef（パッケージの中に置き、そのアセンブリだけのシンボルがある）のファイルと、Assembly-CSharp のファイルを、
+        /// それぞれ編集しても、全部の書き換えと同じになる（#272）
+        /// </summary>
+        [Test]
+        public void EditingFilesInAnUdonSharpAsmdefStaysCorrect()
+        {
+            TestSource[] Files(string library, string user) => new[]
+            {
+                new TestSource("Packages/com.example.mylib/Runtime/Library.cs", library, new[] { "MYLIB" }),
+                new TestSource("AsmUser.cs", user),
+            };
+            string library0 = AssemblyPlacementTests.Library, user0 = AssemblyPlacementTests.User;
+            Lower("base", Files(library0, user0));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            string user1 = user0.Replace("sq.L.Add(2);", "sq.L.Add(7);");
+            var (texts, summary) = Lower("inc1", Files(library0, user1));
+            Assert.That(summary, Does.StartWith("incremental"));
+            Assert.That(texts, Is.EqualTo(Full("full1", Files(library0, user1))), summary);
+
+            string library1 = library0.Replace("return S * S;", "return S * S + 1;");
+            (texts, summary) = Lower("inc2", Files(library1, user1));
+            Assert.That(summary, Does.StartWith("incremental"));
+            Assert.That(texts, Is.EqualTo(Full("full2", Files(library1, user1))), summary);
         }
 
         /// <summary>
