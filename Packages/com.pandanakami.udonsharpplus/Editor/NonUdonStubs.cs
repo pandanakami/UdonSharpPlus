@@ -11,7 +11,7 @@ namespace UdonSharpPlus
     /// U# と関係のない型の中身を空にして、U# に渡す（Redmine #267）。
     ///
     /// 対象は、UdonSharpBehaviour でも「U# から使う普通のクラス」でもない型：MonoBehaviour・ScriptableObject・エディタ用クラスなど
-    /// （ソースの外のクラスを継承したクラス）、struct、U# から使わない普通のクラス（static クラスも）。
+    /// （ソースの外のクラスを継承したクラス）、struct、record（#274）、U# から使わない普通のクラス（static クラスも）。
     /// これらは Udon にならず、U# は宣言（型・メンバー）を型を調べるのに使うだけ。U# が C# として実際に走らせるのは
     /// UdonSharpBehaviour のフィールドの初期化子だけで（AssembleProgram）、そこから届く普通のクラスは「U# から使う」側に入り、
     /// MonoBehaviour・ScriptableObject・struct は UdonSharpBehaviour の中で使えない（エラー）ので、中身を空にしても変わらない。
@@ -246,7 +246,7 @@ namespace UdonSharpPlus
             d.Identifier.ValueText == name && d.SyntaxTree.GetLineSpan(d.Span).StartLinePosition.Line == line;
 
         private static bool MayHaveOtherTypes(SyntaxTree tree) =>
-            TypeDeclarations.Of<TypeDeclarationSyntax>(tree.GetRoot()).Any(d => d is StructDeclarationSyntax || d is ClassDeclarationSyntax);
+            TypeDeclarations.Of<TypeDeclarationSyntax>(tree.GetRoot()).Any(d => d is StructDeclarationSyntax || d is ClassDeclarationSyntax || d is RecordDeclarationSyntax);
 
         /// <summary>
         /// struct か、UdonSharpBehaviour でも普通のクラスでもないクラス（ソースの外のクラスを継承したもの。属性は除く）か、
@@ -257,7 +257,8 @@ namespace UdonSharpPlus
             // 入れ子の型は、外の型と一緒に扱う（UdonSharpBehaviour・使うクラスの中の型は、外の型の検査でエラーにするので残す）
             if (decl.Parent is TypeDeclarationSyntax)
                 return false;
-            if (decl is StructDeclarationSyntax)
+            // record も Udon にならない（U# でも未対応。#274）。書き換えの段は class の宣言だけを扱うので、中身が残ると段の中で落ちる
+            if (decl is StructDeclarationSyntax || decl is RecordDeclarationSyntax)
                 return true;
             if (!(decl is ClassDeclarationSyntax))
                 return false;

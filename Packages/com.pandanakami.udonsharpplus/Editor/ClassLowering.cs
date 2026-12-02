@@ -75,7 +75,7 @@ namespace UdonSharpPlus
         /// </summary>
         public static bool MayHaveClasses(IEnumerable<SyntaxTree> trees) =>
             trees.Any(t => t.GetRoot().DescendantNodes(n => !(n is BlockSyntax))
-                .Any(n => n is StructDeclarationSyntax
+                .Any(n => n is StructDeclarationSyntax || n is RecordDeclarationSyntax
                           || n is ClassDeclarationSyntax c && (c.BaseList == null || c.Modifiers.Any(SyntaxKind.StaticKeyword)
                                                                || !c.BaseList.Types.Any(b => b.Type.ToString().EndsWith("UdonSharpBehaviour", StringComparison.Ordinal)))));
 
@@ -140,6 +140,11 @@ namespace UdonSharpPlus
             // ユーザー定義の構造体は未対応（U# も対応しておらず、使うと内部の例外になる）。使われるものだけエラーにする（#54）
             foreach (INamedTypeSymbol st in context.Structs.OrderBy(t => TagOf(t), StringComparer.Ordinal))
                 diagnostics.ErrorOnUse(st.Locations.FirstOrDefault(l => l.IsInSource), Loc.T($"'{st.Name}' : ユーザー定義の構造体は未対応です", $"'{st.Name}' : User-defined structs are not supported"));
+
+            // record も未対応（U# の内部の例外になる。#274）。普通のクラスにすれば使える
+            foreach (INamedTypeSymbol rec in context.Records.OrderBy(t => TagOf(t), StringComparer.Ordinal))
+                diagnostics.ErrorOnUse(rec.Locations.FirstOrDefault(l => l.IsInSource),
+                    Loc.T($"'{rec.Name}' : record は未対応です。普通のクラス（class）にしてください", $"'{rec.Name}' : Records are not supported. Use a class instead"));
 
             // 外部のクラス（ScriptableObject・MonoBehaviour・Exception など）を継承したクラスも、U# では内部の例外になるのでエラーにする（#55）。
             // ソース上の普通のクラスを継承したものは、汎用クラスの検査（Validate）でエラーにしている
@@ -234,9 +239,17 @@ namespace UdonSharpPlus
         /// <summary>型ごとに 1 回だけ調べる（#165）</summary>
         private static readonly TypeFact PlainClassFact = new TypeFact(t => ComputeIsPlainClass((INamedTypeSymbol)t));
 
+        /// <summary>
+        /// record か（#274）。シンボルの上では普通のクラスと同じに見えるが、宣言の構文が違い（RecordDeclarationSyntax）、
+        /// 書き換えの段は class の宣言だけを扱うので、普通のクラスには入れない。U# でも未対応（内部の例外になる）
+        /// </summary>
+        internal static bool IsRecord(INamedTypeSymbol symbol) =>
+            symbol.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is RecordDeclarationSyntax);
+
         private static bool ComputeIsPlainClass(INamedTypeSymbol symbol)
         {
-            if (symbol.TypeKind != TypeKind.Class || InterfaceLowering.IsUdonSharpBehaviour(symbol) || InterfaceLowering.IsUdonSharpLibrary(symbol))
+            if (symbol.TypeKind != TypeKind.Class || InterfaceLowering.IsUdonSharpBehaviour(symbol) || InterfaceLowering.IsUdonSharpLibrary(symbol)
+                || IsRecord(symbol))
                 return false;
 
             for (INamedTypeSymbol t = symbol.BaseType; t != null; t = t.BaseType)
@@ -270,6 +283,9 @@ namespace UdonSharpPlus
 
             /// <summary>同じく、外部のクラスを継承したユーザー定義クラス（#55）</summary>
             public readonly HashSet<INamedTypeSymbol> ExternalDerived = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+            /// <summary>同じく、record（#274）</summary>
+            public readonly HashSet<INamedTypeSymbol> Records = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
 
             /// <summary>
             /// UdonSharpBehaviour ごとの、置いた is / as / null 確認のヘルパーの名前。partial なら、宣言ごとに使うものを置くので、
@@ -399,6 +415,8 @@ namespace UdonSharpPlus
                 {
                     if (named.TypeKind == TypeKind.Struct)
                         Structs.Add(named.OriginalDefinition);
+                    else if (IsRecord(named))
+                        Records.Add(named.OriginalDefinition);
                     else if (named.TypeKind == TypeKind.Class && !named.IsStatic && !IsPlainClass(named)
                              && !InterfaceLowering.IsUdonSharpBehaviour(named) && !IsAttribute(named))
                         ExternalDerived.Add(named.OriginalDefinition);

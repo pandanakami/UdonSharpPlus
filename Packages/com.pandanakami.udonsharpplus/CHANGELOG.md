@@ -19,6 +19,7 @@ Fixes
 - Inside a plain class used from UdonSharp, putting an UdonSharpBehaviour's `List` / `Dictionary` (a field or a return value) into a `List` variable or field, passing a `List` to its method, and using the return value of its method that returns a tuple were C# errors (CS0029, CS1503, CS1061). The same code inside an UdonSharpBehaviour already worked.
 - A plain class that implements an interface UdonSharp also uses was always lowered and checked, even when no UdonSharpBehaviour used it, so `event`, indexers, `?.Invoke` and so on in it were errors. Such a class is now treated like other plain classes UdonSharp does not use (its body is left out), and the interface calls only dispatch to implementing classes that UdonSharpBehaviours use. Interface calls in UdonSharpBehaviours that call such interfaces become a little smaller.
 - An interface in the base list of a class wrapped in `#if` (for example `#if UNITY_EDITOR` / `, IShape` / `#endif` on its own lines) was a compile error in the editor (CS1028 / CS1027), because removing the interface from the base list also removed the `#if` or the `#endif`.
+- A `record` anywhere in the project could stop UdonSharp Plus with an internal exception (for example a lambda inside a record), and using a record from an UdonSharpBehaviour was an internal exception of UdonSharp. Records are now treated like structs: UdonSharp Plus leaves them out (their bodies are empty for UdonSharp), and using one from an UdonSharpBehaviour is the error "Records are not supported. Use a class instead".
 
 ### 日本語
 
@@ -34,6 +35,7 @@ Fixes
 - UdonSharp から使う普通のクラスの中で、UdonSharpBehaviour の `List`・`Dictionary`（フィールド・戻り値）を `List` の変数・フィールドに入れる、そのメソッドに `List` を渡す、タプルを返すそのメソッドの戻り値を使う、と C# のエラー（CS0029・CS1503・CS1061）になっていました。UdonSharpBehaviour の中では、もともと通っていました。
 - UdonSharp でも使うインタフェースを実装する普通のクラスは、UdonSharpBehaviour から使っていなくても書き換え・検査していたので、中に `event`・インデクサー・`?.Invoke` などを書くとエラーになっていました。ほかの使わない普通のクラスと同じに扱い（中身を空にして渡します）、インタフェースの呼び出しは、UdonSharpBehaviour から使う実装クラスにだけ振り分けるようにしました。そのインタフェースを呼ぶ UdonSharpBehaviour では、振り分けのコードが少し小さくなります。
 - クラスの基底の一覧のインタフェースを `#if` で囲むと（`#if UNITY_EDITOR` / `, IShape` / `#endif` をそれぞれの行に書く形など）、エディタでのコンパイルがエラー（CS1028・CS1027）になっていました。基底の一覧からインタフェースを外すときに、`#if` か `#endif` まで消していたためです。
+- プロジェクトのどこかに `record` があると（record の中のラムダなど）、UdonSharp Plus が内部の例外で止まることがありました。また、UdonSharpBehaviour から record を使うと、UdonSharp の内部の例外になっていました。record は struct と同じ扱いにし（UdonSharp には中身を空にして渡します）、UdonSharpBehaviour から使うと「record は未対応です。普通のクラス（class）にしてください」のエラーにしました。
 
 ## [0.1.7]
 
