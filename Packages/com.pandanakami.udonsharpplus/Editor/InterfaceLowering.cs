@@ -56,7 +56,8 @@ namespace UdonSharpPlus
             public INamedTypeSymbol Symbol;
             public string Key;
             public readonly List<long> ImplTypeIds = new List<long>();   // 実装クラス (具象) の U# 型ID
-            public readonly List<INamedTypeSymbol> ImplClasses = new List<INamedTypeSymbol>();   // 実装する汎用クラス（#50）
+            public readonly List<INamedTypeSymbol> ImplClasses = new List<INamedTypeSymbol>();   // 実装する汎用クラスのうち、振り分けに入れるもの（UdonSharpBehaviour から届くもの。#50・#270）
+            public readonly List<INamedTypeSymbol> AllImplClasses = new List<INamedTypeSymbol>();   // 実装する汎用クラス全部（型番号はこれで振る。届くかが変わっても、ほかのクラスの番号が変わらないよう。#270）
             public string IsHelper => $"__if_{Key}__is";
             public string AsHelper => $"__if_{Key}__as";
             public readonly List<MethodInfo> Methods = new List<MethodInfo>();
@@ -161,7 +162,21 @@ namespace UdonSharpPlus
             // 中身を空にする（#267）。Udon にならないので、書き換えの段にも検査にも入れない（宣言は残す。そこに出たエラーは下で落とす）。
             // 変更分だけの書き換えでは、ほかのファイル（今回は書き換えない）から使われるクラスも届くものに入れる
             var stubbed = new NonUdonStubs.Ranges();
-            HashSet<string> reachable = ClassLowering.ReachableTags(Compilations.For(current, GetMetadataReferences()), current);
+            var reachPerTree = new List<HashSet<string>>();
+            HashSet<string> reachable = ClassLowering.ReachableTags(Compilations.For(current, GetMetadataReferences()), current, reachPerTree);
+            // 変更分だけの書き換え（#270）：ファイルごとの届くクラスを覚える（U# が同じファイルを 2 つ入れていることがあるので、まとめる）
+            var reachByFile = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            for (int i = 0; i < reachPerTree.Count && i < fileKeys.Length; i++)
+            {
+                if (!reachByFile.TryGetValue(fileKeys[i], out HashSet<string> tags))
+                    reachByFile[fileKeys[i]] = tags = new HashSet<string>(StringComparer.Ordinal);
+                tags.UnionWith(reachPerTree[i]);
+            }
+            IncrementalLowering.CollectedReach = reachByFile;
+            if (IncrementalLowering.ActivePins != null && IncrementalLowering.ActiveOutsideReach != null)
+                reachable.UnionWith(IncrementalLowering.ActiveOutsideReach);
+            // インタフェースの段の振り分けに入れる普通のクラス（#270）。UdonSharpBehaviour から届くものだけ
+            var reachableImplementers = new HashSet<string>(reachable, StringComparer.Ordinal);
             if (IncrementalLowering.ActivePins != null)
                 reachable.UnionWith(IncrementalLowering.ActiveOutsideUses ?? (IEnumerable<string>)IncrementalLowering.ActivePins.usedClasses);
             current = NonUdonStubs.StubOtherTypes(current, GetMetadataReferences(), reachable, stubbed);
@@ -254,7 +269,7 @@ namespace UdonSharpPlus
             var classNumbers = new Dictionary<string, int>();
             if (current.Any(t => TypeDeclarations.Of<InterfaceDeclarationSyntax>(t.GetRoot()).Any()))
             {
-                current = LowerInterfaces(current, diagnostics, rewrittenClasses, classNumbers);
+                current = LowerInterfaces(current, diagnostics, rewrittenClasses, classNumbers, reachableImplementers);
                 SourceMap.RegisterTrees(current);
             }
 
@@ -522,8 +537,9 @@ namespace UdonSharpPlus
 
         /// <summary>インタフェースの書き換え。書き換えた tree の一覧を返す（変わらない tree はそのまま）</summary>
         /// <param name="classNumbers">汎用クラスの型番号（型タグ → 番号）を入れて返す（#65）</param>
+        /// <param name="reachableImplementers">振り分けに入れる普通のクラスの型タグ（UdonSharpBehaviour から届くもの。#270）。ジェネリッククラスの写しは宣言の型タグで見る</param>
         private static List<SyntaxTree> LowerInterfaces(List<SyntaxTree> trees, LoweringDiagnostics diagnostics, List<RewrittenClass> rewrittenClasses,
-            Dictionary<string, int> classNumbers)
+            Dictionary<string, int> classNumbers, HashSet<string> reachableImplementers)
         {
             var compilation = Compilations.For(trees, GetMetadataReferences());
 
@@ -532,7 +548,8 @@ namespace UdonSharpPlus
                 return trees;
             Prebind.Run(compilation, trees);
 
-            CollectImplementers(compilation, trees, interfaces, diagnostics);
+            var changedImplementers = new List<INamedTypeSymbol>();
+            CollectImplementers(compilation, trees, interfaces, diagnostics, reachableImplementers, changedImplementers);
 
             // 呼び出しの補助メソッドは、同じシグネチャなら別のインタフェースのメソッドとも共有するので、
             // 汎用クラスへの振り分けは、そのシグネチャのメソッドを持つインタフェースを実装する全クラスにする
@@ -561,29 +578,41 @@ namespace UdonSharpPlus
                     }
                 }
             }
-            var classImpls = new Dictionary<string, List<INamedTypeSymbol>>();
-            foreach (InterfaceInfo info in interfaces.Values)
-                foreach (MethodInfo m in info.Methods)
-                {
-                    if (!classImpls.TryGetValue(m.HelperKey, out var list))
-                        classImpls[m.HelperKey] = list = new List<INamedTypeSymbol>();
-                    foreach (INamedTypeSymbol c in info.ImplClasses)
-                        if (!list.Contains(c, SymbolEqualityComparer.Default))
-                            list.Add(c);
-                }
-            foreach (var list in classImpls.Values)
-                list.Sort((a, b) => string.CompareOrdinal(a.ToDisplayString(), b.ToDisplayString()));
+            // 補助メソッドごとの、振り分ける汎用クラス（UdonSharpBehaviour から届くもの。#270）と、型番号を振る汎用クラス（実装するもの全部）
+            Dictionary<string, List<INamedTypeSymbol>> ImplsByHelper(Func<InterfaceInfo, List<INamedTypeSymbol>> of)
+            {
+                var map = new Dictionary<string, List<INamedTypeSymbol>>();
+                foreach (InterfaceInfo info in interfaces.Values)
+                    foreach (MethodInfo m in info.Methods)
+                    {
+                        if (!map.TryGetValue(m.HelperKey, out var list))
+                            map[m.HelperKey] = list = new List<INamedTypeSymbol>();
+                        foreach (INamedTypeSymbol c in of(info))
+                            if (!list.Contains(c, SymbolEqualityComparer.Default))
+                                list.Add(c);
+                    }
+                foreach (var list in map.Values)
+                    list.Sort((a, b) => string.CompareOrdinal(a.ToDisplayString(), b.ToDisplayString()));
+                return map;
+            }
+            var classImpls = ImplsByHelper(i => i.ImplClasses);
 
             var blocks = new List<NumberBlock>();
-            AssignClassNumbers(classImpls.Values, classNumbers, blocks);
+            AssignClassNumbers(ImplsByHelper(i => i.AllImplClasses).Values, classNumbers, blocks);
             // 枠の写しへ振り分ける補助メソッド（変更分だけのとき、番号が変わったら、それを呼ぶファイルも書き換える。#243）
             foreach (NumberBlock b in blocks)
             {
                 var members = new HashSet<string>(b.Members, StringComparer.Ordinal);
-                b.Helpers = interfaces.Values.Where(i => i.ImplClasses.Any(c => members.Contains(ClassLowering.TagOf(c))))
+                b.Helpers = interfaces.Values.Where(i => i.AllImplClasses.Any(c => members.Contains(ClassLowering.TagOf(c))))
                     .SelectMany(i => new[] { i.IsHelper, i.AsHelper }.Concat(i.Methods.Select(m => m.CallHelper)))
                     .Distinct().OrderBy(h => h, StringComparer.Ordinal).ToList();
             }
+            // 変更分だけの書き換え（#270）：振り分けに入るかが前回と変わったクラスの、インタフェースの補助メソッド。それを持つファイルを書き換え直す
+            if (IncrementalLowering.ActivePins != null && changedImplementers.Count > 0)
+                IncrementalLowering.ChangedImplementerHelpers = interfaces.Values
+                    .Where(i => i.AllImplClasses.Any(c => changedImplementers.Contains(c, SymbolEqualityComparer.Default)))
+                    .SelectMany(i => new[] { i.IsHelper, i.AsHelper }.Concat(i.Methods.Select(m => m.CallHelper)))
+                    .Distinct().OrderBy(h => h, StringComparer.Ordinal).ToList();
             // 変更分だけの書き換え（#204）：型番号は、見えるクラスの組で変わるので、全部のときの番号を使う
             if (IncrementalLowering.ActivePins != null)
             {
@@ -843,7 +872,8 @@ namespace UdonSharpPlus
         ///    オーバーライド元もたどって登録する。
         /// </summary>
         private static void CollectImplementers(CSharpCompilation compilation, List<SyntaxTree> trees,
-            Dictionary<INamedTypeSymbol, InterfaceInfo> interfaces, LoweringDiagnostics diagnostics)
+            Dictionary<INamedTypeSymbol, InterfaceInfo> interfaces, LoweringDiagnostics diagnostics, HashSet<string> reachableImplementers,
+            List<INamedTypeSymbol> changedImplementers)
         {
             var fullTypeFormat = (SymbolDisplayFormat)UdonSharpInternals.FullTypeFormat.GetValue(null);
             var getTypeId = UdonSharpInternals.GetTypeId;
@@ -863,7 +893,7 @@ namespace UdonSharpPlus
                     if (!IsUdonSharpBehaviour(cls))
                     {
                         if (ClassLowering.IsPlainClass(cls))
-                            CollectClassImplementer(cls, interfaces, diagnostics, reported);
+                            CollectClassImplementer(cls, interfaces, diagnostics, reported, IsReachableImplementer(cls, interfaces, reachableImplementers, changedImplementers));
                         continue;
                     }
 
@@ -901,19 +931,47 @@ namespace UdonSharpPlus
         }
 
         /// <summary>
+        /// 普通のクラスを振り分けに入れるか（#270）。UdonSharpBehaviour から届かないクラスは、インスタンスが Udon にないので入れない
+        /// （中身は #267 と同じく空にして渡す）。ジェネリッククラスの写しは、宣言が届くかで見る。
+        /// 変更分だけの書き換えでは、前回と振り分けに入るかが変わった（初めて使う・最後の使いをやめた）クラスを changed に入れる。
+        /// そのインタフェースの補助メソッドを持つファイルは、書き換え直す（書き換えないファイルの振り分けが、前回の組のままになるため）
+        /// </summary>
+        private static bool IsReachableImplementer(INamedTypeSymbol cls, Dictionary<INamedTypeSymbol, InterfaceInfo> interfaces, HashSet<string> reachable,
+            List<INamedTypeSymbol> changed)
+        {
+            if (reachable == null)
+                return true;
+            string tag = ClassLowering.TagOf(cls);
+            bool now = reachable.Contains(tag)
+                || GenericLowering.CopyDeclarations.TryGetValue(tag, out string declaration) && reachable.Contains(declaration);
+            // 前回の組：振り分けに入るクラスは UdonSharpBehaviour から使われるので、使われる普通のクラスの組（覚えた値）に入っている
+            if (IncrementalLowering.ActivePins != null && now != IncrementalLowering.ActivePins.usedClasses.Contains(tag)
+                && cls.AllInterfaces.Any(i => interfaces.ContainsKey(i.OriginalDefinition)))
+                changed?.Add(cls);
+            return now;
+        }
+
+        /// <summary>
         /// インタフェースを実装する汎用クラス（#50）。呼び出しは普通の C# の呼び出しにする（Udon 上の名前は関係ない）ので、
         /// オーバーロードの制約はない。明示的インタフェース実装だけは、((Bullet)x).M(a) で呼べないので未対応
         /// </summary>
+        /// <param name="reachable">振り分けに入れるか（IsReachableImplementer）。入れないクラスも、型番号は振る（AllImplClasses）</param>
         private static void CollectClassImplementer(INamedTypeSymbol cls, Dictionary<INamedTypeSymbol, InterfaceInfo> interfaces,
-            LoweringDiagnostics diagnostics, HashSet<ISymbol> reported)
+            LoweringDiagnostics diagnostics, HashSet<ISymbol> reported, bool reachable)
         {
             foreach (INamedTypeSymbol implemented in cls.AllInterfaces)
             {
                 if (!interfaces.TryGetValue(implemented.OriginalDefinition, out var info))
                     continue;
 
-                if (!cls.IsAbstract && !cls.IsStatic && !info.ImplClasses.Contains(cls, SymbolEqualityComparer.Default))
-                    info.ImplClasses.Add(cls);
+                if (!cls.IsAbstract && !cls.IsStatic && !info.AllImplClasses.Contains(cls, SymbolEqualityComparer.Default))
+                {
+                    info.AllImplClasses.Add(cls);
+                    if (reachable)
+                        info.ImplClasses.Add(cls);
+                }
+                if (!reachable)
+                    continue;
 
                 foreach (MethodInfo m in info.Methods)
                 {

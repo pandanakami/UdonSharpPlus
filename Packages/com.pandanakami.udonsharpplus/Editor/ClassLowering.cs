@@ -171,9 +171,12 @@ namespace UdonSharpPlus
         /// <summary>
         /// 元のソースで、UdonSharpBehaviour から（推移的に）届く汎用クラスの型タグ（#267）。汎用クラスの段と同じ求め方。
         /// ここに入らないクラスは、書き換えの段より前に中身を空にする（段が生成するコード（デリゲートの振り分けなど）で
-        /// 「使う」側に入るのを防ぐため）。インタフェースを実装するクラスは、インタフェースの段の振り分けで使われうるので入れる
+        /// 「使う」側に入るのを防ぐため）。
+        /// インタフェースを実装するクラスも、ここに入るものだけをインタフェースの段の振り分けに入れる（#270）。
+        /// インスタンスは new でしか作れず、届かないコードは Udon で動かないので、届かないクラスのインスタンスは Udon にない
         /// </summary>
-        internal static HashSet<string> ReachableTags(CSharpCompilation compilation, IReadOnlyList<SyntaxTree> trees)
+        /// <param name="perTree">tree ごとの、その tree の UdonSharpBehaviour から届くクラスを入れて返す（変更分だけの書き換えで、ほかのファイルの分に使う）</param>
+        internal static HashSet<string> ReachableTags(CSharpCompilation compilation, IReadOnlyList<SyntaxTree> trees, List<HashSet<string>> perTree = null)
         {
             var treeList = trees as List<SyntaxTree> ?? trees.ToList();
             var classes = CollectClasses(compilation, treeList);
@@ -181,15 +184,15 @@ namespace UdonSharpPlus
             var result = new HashSet<string>(StringComparer.Ordinal);
             foreach (SyntaxTree tree in treeList)
             {
+                var mine = new HashSet<string>(StringComparer.Ordinal);
                 SemanticModel model = compilation.Model(tree);
                 foreach (var decl in TypeDeclarations.Of<ClassDeclarationSyntax>(tree.GetRoot()))
                     if (model.GetDeclaredSymbol(decl) is INamedTypeSymbol usb && InterfaceLowering.IsUdonSharpBehaviour(usb))
                         foreach (ClassInfo c in context.Closure(context.Referenced(decl, model)))
-                            result.Add(c.Tag);
+                            mine.Add(c.Tag);
+                result.UnionWith(mine);
+                perTree?.Add(mine);
             }
-            foreach (ClassInfo c in classes.Values)
-                if (c.Symbol.AllInterfaces.Length > 0)
-                    result.Add(c.Tag);
             return result;
         }
 

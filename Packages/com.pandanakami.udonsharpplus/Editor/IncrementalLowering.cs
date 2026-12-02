@@ -25,7 +25,7 @@ namespace UdonSharpPlus
     /// </summary>
     internal static class IncrementalLowering
     {
-        private const int CacheVersion = 8;   // キャッシュの形を変えたら上げる（2：警告・注意、3：覚えた型番号など、5：ジェネリックの型、6：拡張メソッドの名前を宣言に入れる、7：ファイルごとの使うクラス、8：型番号の枠）
+        private const int CacheVersion = 9;   // キャッシュの形を変えたら上げる（2：警告・注意、3：覚えた型番号など、5：ジェネリックの型、6：拡張メソッドの名前を宣言に入れる、7：ファイルごとの使うクラス、8：型番号の枠、9：ファイルごとの届くクラス）
         internal const string CachePath = "Library/UdonSharpPlusCache/lowering-cache.json";
         private const string LaunchKey = "UdonSharpPlus.IncrementalLowering.Compiled";
 
@@ -84,6 +84,7 @@ internal static volatile bool LogEnabled;
             public string[] used;     // 使っている名前
             public string[] bases;    // 基底の型の名前
             public string[] classUses;   // このファイルの UdonSharpBehaviour が使う普通のクラスの型タグ（書き換えの結果から。#243）
+            public string[] reach;       // このファイルの UdonSharpBehaviour から届く普通のクラスの型タグ（元のソースから。インタフェースの振り分けを除く。#270）
             public bool behavioursOnly;
             public bool declaresInterface;   // インタフェースを宣言している
             public bool relowered;    // 最後の全部の書き換えのあと、変更分だけで書き換え直した（U# のエラーは、本当のエラー）
@@ -236,6 +237,26 @@ internal static volatile bool LogEnabled;
 
         /// <summary>変更分だけの書き換えの間、書き換えに入れなかったファイルが使う普通のクラス（前回の結果）</summary>
         internal static HashSet<string> ActiveOutsideUses;
+
+        /// <summary>最後の書き換えで、ファイル（パス）ごとの、その UdonSharpBehaviour から届く普通のクラス（ClassLowering.ReachableTags。#270）</summary>
+        internal static Dictionary<string, HashSet<string>> CollectedReach;
+
+        /// <summary>
+        /// 変更分だけの書き換えの間、書き換えに入れなかったファイルの UdonSharpBehaviour から届く普通のクラス（前回の結果。#270）。
+        /// ActiveOutsideUses と違い、インタフェースの振り分けで使うクラスを含まない（振り分けに入れるクラスを決めるのに使う）
+        /// </summary>
+        internal static HashSet<string> ActiveOutsideReach;
+
+        /// <summary>
+        /// 変更分だけの書き換えで、インタフェースの振り分けに入るかが前回と変わった（初めて使う・最後の使いをやめた）普通のクラスの、
+        /// インタフェースの補助メソッドの名前（#270）。前回の結果にこれを持つファイルを、書き換え直す
+        /// </summary>
+        internal static List<string> ChangedImplementerHelpers;
+
+        private static string[] ReachOf(string path) =>
+            CollectedReach != null && CollectedReach.TryGetValue(path, out HashSet<string> tags)
+                ? tags.OrderBy(t => t, StringComparer.Ordinal).ToArray()
+                : Array.Empty<string>();
 
         /// <summary>変更分だけの書き換えで、型番号の枠の中で振り直した番号（写しの型タグ → 番号。#243）</summary>
         internal static Dictionary<string, int> ActiveNumberOverrides;
@@ -515,6 +536,8 @@ internal static volatile bool LogEnabled;
                 var inSubset = new HashSet<int>(order);
                 var outsideUses = new HashSet<string>(Enumerable.Range(0, n).Where(i => !inSubset.Contains(i))
                     .SelectMany(i => oldByPath.TryGetValue(current[i].path, out Record o) && o.classUses != null ? o.classUses : Array.Empty<string>()), StringComparer.Ordinal);
+                var outsideReach = new HashSet<string>(Enumerable.Range(0, n).Where(i => !inSubset.Contains(i))
+                    .SelectMany(i => oldByPath.TryGetValue(current[i].path, out Record o) && o.reach != null ? o.reach : Array.Empty<string>()), StringComparer.Ordinal);
                 SubsetMode = true;
                 SubsetHadErrors = false;
                 try
@@ -523,7 +546,10 @@ internal static volatile bool LogEnabled;
                     _runNotices = null;
                     ActivePins = cache.pins ?? new Pins();
                     ActiveOutsideUses = outsideUses;
+                    ActiveOutsideReach = outsideReach;
                     CollectedUses = null;
+                    CollectedReach = null;
+                    ChangedImplementerHelpers = null;
                     PinMiss = null;
                     runSubset(sub);
                 }
@@ -532,9 +558,11 @@ internal static volatile bool LogEnabled;
                     SubsetMode = false;
                     ActivePins = null;
                     ActiveOutsideUses = null;
+                    ActiveOutsideReach = null;
                 }
                 lastUses = CollectedUses ?? new List<(string User, string Tag, string Declarer)>();
                 lastBlockChanges = BlockChanges ?? new List<InterfaceLowering.NumberBlock>();
+                List<string> implementerHelpers = ChangedImplementerHelpers ?? new List<string>();
                 List<string> subsetBlocks = SubsetBlockKeys ?? new List<string>();
                 if (SubsetHadErrors)
                 {
@@ -724,6 +752,13 @@ internal static volatile bool LogEnabled;
                     if (!dirty.Contains(home))
                         stale.Add(home);
                 }
+                // インタフェースの振り分けに入るかが変わったクラス（#270）：そのインタフェースの補助メソッドを持つファイル（前回の結果）を書き換え直す。
+                // 振り分けの中の場合分けが、前回の組のままになるため
+                if (implementerHelpers.Count > 0)
+                    for (int i = 0; i < n; i++)
+                        if (!dirty.Contains(i) && oldByPath.TryGetValue(current[i].path, out Record o) && o.output != null
+                            && implementerHelpers.Any(h => o.output.IndexOf(h, StringComparison.Ordinal) >= 0))
+                            stale.Add(i);
                 HashSet<string> dirtyMembers = null;
                 if (stale.Count == 0)
                 {
@@ -773,6 +808,7 @@ internal static volatile bool LogEnabled;
                         current[i].notices = RunNotices(KeyOf(bindings, i));
                         current[i].classUses = lastUses.Where(u => u.User == current[i].path).Select(u => u.Tag).Distinct()
                             .OrderBy(t => t, StringComparer.Ordinal).ToArray();
+                        current[i].reach = ReachOf(KeyOf(bindings, i));
                     }
                     break;
                 }
@@ -813,7 +849,10 @@ internal static volatile bool LogEnabled;
             // 使われている普通のクラスの組を、今の組に直す（次の変更分だけのときに、前回と比べる。#243）
             for (int i = 0; i < n; i++)
                 if (!dirty.Contains(i) && oldByPath.TryGetValue(current[i].path, out Record kept))
+                {
                     current[i].classUses = kept.classUses;
+                    current[i].reach = kept.reach;
+                }
             Pins pins = cache.pins ?? new Pins();
             List<string> usedNow = current.Where(r => r.classUses != null).SelectMany(r => r.classUses).Distinct().OrderBy(t => t, StringComparer.Ordinal).ToList();
             pins.usedClasses = usedNow;
@@ -1552,7 +1591,7 @@ internal static volatile bool LogEnabled;
                 // 内容が同じなら、前回の下調べを使い回す（書き換えたあとの出力は、あとで入れる）
                 if (oldByPath != null && oldByPath.TryGetValue(path, out Record old) && old.hash == hash)
                 {
-                    result.Add(new Record { path = path, hash = hash, surface = old.surface, declared = old.declared, generics = old.generics, used = old.used, bases = old.bases, classUses = old.classUses, behavioursOnly = old.behavioursOnly, declaresInterface = old.declaresInterface });
+                    result.Add(new Record { path = path, hash = hash, surface = old.surface, declared = old.declared, generics = old.generics, used = old.used, bases = old.bases, classUses = old.classUses, reach = old.reach, behavioursOnly = old.behavioursOnly, declaresInterface = old.declaresInterface });
                     continue;
                 }
                 result.Add(Describe(path, hash, original[i]));
@@ -1681,6 +1720,7 @@ internal static volatile bool LogEnabled;
                     files[i].warnings = RunWarnings(KeyOf(bindings, i));
                     files[i].notices = RunNotices(KeyOf(bindings, i));
                     files[i].classUses = UsesOf(KeyOf(bindings, i));
+                    files[i].reach = ReachOf(KeyOf(bindings, i));
                 }
                 string rawSignature = Signature(original);
                 Write(new Cache { version = CacheVersion, signature = Hash(rawSignature), signatureRaw = rawSignature, files = files, pins = CollectedPins ?? new Pins() });

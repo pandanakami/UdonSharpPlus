@@ -52,7 +52,7 @@ UdonSharp で書ける C# を増やすパッケージ、UdonSharp Plus の詳し
   - これらの中では、UdonSharp では使えない C# の書き方（継承・`event`・`?.Invoke`・struct・タプルの要素への代入など）も使えます。UdonSharp でも使うインタフェース・普通のクラス・UdonSharpBehaviour も、普通の C# として使えます（インタフェースの変数に入れる、など）
   - これらの中の C# のエラーは、Unity のコンパイルで出ます（UdonSharp のコンパイルでは出ません）
   - 書き換え後のソース（`Library/UdonSharpPlus/`）では、これらの型の中身は `throw null` になっています
-  - UdonSharp でも使うインタフェースを実装する普通のクラスは、UdonSharpBehaviour から直接使わなくても、インタフェースの呼び出しの振り分けに入るので、UdonSharpBehaviour から使う普通のクラスと同じに扱います（中身も書き換え・検査します）
+  - UdonSharp でも使うインタフェースを実装する普通のクラスも、UdonSharpBehaviour から（ほかのクラスを通してでも）使わなければ、ここに入ります。インスタンスを作るコードが Udon にないので、インタフェースの呼び出しの振り分けにも入れません
 - **プリプロセッサ指令（`#if` など）**：UdonSharp と同じシンボル（`COMPILER_UDONSHARP`、エディタでのコンパイルでは `UNITY_EDITOR` も）が定義された状態で読むので、`#if UNITY_EDITOR`・`#if !COMPILER_UDONSHARP` は UdonSharp と同じに使えます。普通のクラス・ジェネリッククラス・ラムダの中でも使えます（書き換えでは、有効な側のコードだけを使います）。`#region`・`#pragma` なども、どこに書いても使えます。
 - **`switch` 文のパターン**：`case "b" when n > 0:`・`case > 5:`・`case >= 0 and < 10:`・`case 1 or 2:`・`case not null:`・`case var x when x > 0:` が、C# と同じに動きます（UdonSharp はパターンのラベルを黙って読み飛ばし、条件を見ずに入ってしまうため、書き換えています）。数・文字・`bool`・文字列・enum の `switch` で使えます。ほかの型の `switch` のパターン、`switch` の式と違う型の型パターン（`case Bullet b:`）、プロパティ・位置のパターン（`case { Hp: 0 }:`）はコンパイルエラーです
 - **`switch` 式**：`var s = n switch { < 0 => "neg", 0 => "zero", var x when x > 100 => "big", _ => "pos" };` が使えます（UdonSharp 自体は対応していません）。パターンは `switch` 文と同じ範囲です。どの腕にも合わないときは、C# の例外の代わりに、エラーのログ（`[UdonSharpPlus] switch 式：どの腕にも合いませんでした`）を出して止まります。調べる式（`switch` の左）は 1 回だけ評価します。調べる式がメソッドの呼び出しなど（変数・引数・フィールド・定数でないもの）のときは、`return`・変数の宣言・代入の式全体か、`=>` のメソッド・プロパティの本体にだけ書けます（式の途中に書くとコンパイルエラーなので、変数に入れてから `switch` してください）
