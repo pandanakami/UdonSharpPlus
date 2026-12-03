@@ -167,6 +167,8 @@ int n = big.Count();   // C# では 10 も数える。ここでは Where を呼�
   Show(list);                                    // エラー（自分で書いたメソッドの IEnumerable<T> の引数）
   ```
 
+- `IEnumerable<T>` の型の変数・フィールド・引数は、使わなくても、宣言しただけで UdonSharp の「`TypeResolverException: Type referenced by '…' could not be resolved`」のエラーになります（Udon にない型のため）。上の `Show` も、宣言しただけでこのエラーになります
+
 - 外部（.NET・Unity）のメソッドの `IEnumerable<T>` の引数には、List・LINQ の結果をそのまま渡せます（`string.Join(",", list)`、`string.Join(",", list.Select(...))`）。内部で配列にして渡します
 
 - List・Dictionary の `GetEnumerator()` は、コンパイルエラーになります

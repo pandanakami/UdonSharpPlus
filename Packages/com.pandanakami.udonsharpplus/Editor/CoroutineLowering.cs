@@ -39,7 +39,14 @@ namespace UdonSharpPlus
 
         public static bool MayHaveCoroutines(IEnumerable<SyntaxTree> trees) =>
             trees.Any(t => MayContain(t.GetRoot(), CoroutineWords) && t.GetRoot().DescendantNodes().Any(n => n is YieldStatementSyntax
-                || (n is IdentifierNameSyntax id && UsesCoroutineApi(id))));
+                || (n is IdentifierNameSyntax id && UsesCoroutineApi(id)))
+                || MayContain(t.GetRoot(), HandleWords));
+
+        /// <summary>
+        /// Coroutine・IEnumerator の型の名前。コルーチンを使わないクラスでも、この型（フィールド・引数・ローカル変数・普通のクラスの写し）は
+        /// int に書き換える。書き換えないと、Udon にない型のまま UASM に残り、U# の組み立てが TypeResolverException で止まる（#285）
+        /// </summary>
+        private static readonly string[] HandleWords = { "Coroutine", "IEnumerator" };
 
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SyntaxTree, string> Texts =
             new System.Runtime.CompilerServices.ConditionalWeakTable<SyntaxTree, string>();
@@ -61,6 +68,17 @@ namespace UdonSharpPlus
                 if (text.IndexOf(w, start, length, System.StringComparison.Ordinal) >= 0)
                     return true;
             return false;
+        }
+
+        /// <summary>IEnumerator・Coroutine の型を書いたところか（ClassRewriter.IsHandleType と同じ見分け方）</summary>
+        private static bool HandleType(SemanticModel model, TypeSyntax type)
+        {
+            if (!(type is NameSyntax) || type.Parent is QualifiedNameSyntax || type.Parent is AliasQualifiedNameSyntax)
+                return false;
+            if (type.Parent is MemberAccessExpressionSyntax || type.Parent is InvocationExpressionSyntax)
+                return false;
+            string name = (model.GetSymbolInfo(type).Symbol as INamedTypeSymbol)?.ToDisplayString();
+            return name == EnumeratorName || name == CoroutineName;
         }
 
         private static bool UsesCoroutineApi(IdentifierNameSyntax id)
@@ -151,7 +169,19 @@ namespace UdonSharpPlus
                 if (!works.ContainsKey(root))
                     works[root] = new TypeWork { Root = root };
             }
-            if (works.Count == 0)
+
+            // コルーチンを使わない組のクラスで、Coroutine・IEnumerator の型を書いたもの：型だけを書き換える（#285）。
+            // 空の組（Host・コルーチン・OnDisable なし）で書き換えるので、状態の表・OnDisable などは足さない
+            var typesOnly = new List<(SyntaxTree Tree, ClassDeclarationSyntax Class, INamedTypeSymbol Type, TypeWork Work)>();
+            foreach (var d in decls)
+            {
+                if (works.ContainsKey(RootOf(d.Type, inSource)) || !MayContain(d.Class, HandleWords))
+                    continue;
+                SemanticModel model = compilation.Model(d.Tree);
+                if (OwnNodes(d.Class).OfType<TypeSyntax>().Any(t => HandleType(model, t)))
+                    typesOnly.Add((d.Tree, d.Class, d.Type, new TypeWork { Root = d.Type }));
+            }
+            if (works.Count == 0 && typesOnly.Count == 0)
                 return trees;
 
             var classes = new List<(SyntaxTree Tree, ClassDeclarationSyntax Class, INamedTypeSymbol Type, TypeWork Work)>();
@@ -181,6 +211,8 @@ namespace UdonSharpPlus
 
             // 同じコルーチンへの再入（コンパイル時にたどれるもの。#107 の決めたこと 10）
             ReentryCheck.Run(compilation, trees, works.Values, diagnostics);
+
+            classes.AddRange(typesOnly);
 
             // 3) ファイルごとに書き換える
             var result = new List<SyntaxTree>(trees.Count);

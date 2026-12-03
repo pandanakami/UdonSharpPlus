@@ -23,6 +23,7 @@ Fixes
 - Keyword names written with `@` were a compile error in two places: an interface method or its parameters named like a keyword (`int @int()`, `Get(int @class)`), and the variable of a `foreach` over a `List` / `Dictionary` (`foreach (var @in in list)`).
 - An error reported after a multi-line expression (such as a collection initializer) that held U+2028, U+2029 or U+0085 inside a verbatim string or a block comment pointed one line too low.
 - A `public` field of an interface array type (`public IShape[] targets;`) without an initializer started as an empty array instead of `null`, so `== null` was `false`. It is no longer serialized, like arrays of plain classes and delegates.
+- In an `UdonSharpBehaviour` that does not use coroutines or `async`, a `Coroutine` / `IEnumerator` field, parameter or local (also inside a plain class it uses) and a `CancellationToken` / `CancellationTokenSource` field stopped every UdonSharp compile with an internal `TypeResolverException`. Their types are now rewritten in any behaviour, and a `public Coroutine[]` starts as `null`.
 
 ### 日本語
 
@@ -42,6 +43,7 @@ Fixes
 - `@` を付けたキーワードの名前が、2 か所でコンパイルエラーになっていました。インタフェースのメソッドとその引数の名前（`int @int()`、`Get(int @class)`）と、`List`・`Dictionary` の `foreach` の変数（`foreach (var @in in list)`）です。
 - 逐語的文字列やブロックコメントの中に U+2028・U+2029・U+0085 のある、複数行の式（コレクションの初期化子など）のあとのエラーが、1 行下を指していました。
 - 初期化子のない `public` のインタフェース型の配列のフィールド（`public IShape[] targets;`）が、`null` ではなく空の配列で始まり、`== null` が `false` になっていました。普通のクラス・デリゲートの配列と同じく、シリアライズしないようにしました。
+- コルーチン・`async` を使わない `UdonSharpBehaviour` の `Coroutine`・`IEnumerator` のフィールド・引数・ローカル変数（使う普通のクラスの中も）と、`CancellationToken`・`CancellationTokenSource` のフィールドが、UdonSharp の内部のエラー（`TypeResolverException`）になり、すべてのコンパイルが止まっていました。どのビヘイビアでも型を書き換えるようにし、`public Coroutine[]` も `null` で始まるようにしました。
 
 ## [0.1.7]
 

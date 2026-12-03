@@ -34,8 +34,28 @@ public class LinqMore : UdonSharpBehaviour
         var objs = new List<UnityEngine.GameObject>();
         ";
 
+        // IEnumerable<T> の引数は、宣言しただけで U# の組み立てが TypeResolverException になる（Udon にない型）ので、
+        // Take を呼ぶケースにだけ入れる。ほかは同じ行数のまま中身を消す（#285）
+        private const string TakeDeclaration = "private void Take(IEnumerable<int> xs) { }";
+
         private static CompileResult Compile(string body) =>
-            UdonSharpTestCompiler.Compile(new TestSource("LinqMore.cs", Head + body + "\n    }\n}"));
+            UdonSharpTestCompiler.Compile(new TestSource("LinqMore.cs",
+                (body.StartsWith("Take(") ? Head : Head.Replace(TakeDeclaration, "")) + body + "\n    }\n}"));
+
+        /// <summary>
+        /// IEnumerable&lt;T&gt; の型は、使わなくても、宣言しただけで U# のエラー（TypeResolverException）になる（collections.md）。
+        /// 文言は #280
+        /// </summary>
+        [TestCase("private void Show(IEnumerable<int> xs) { }")]
+        [TestCase("private IEnumerable<int> _xs;")]
+        [TestCase("private void Show() { IEnumerable<int> xs = null; UnityEngine.Debug.Log(xs == null); }")]
+        public void DeclaringEnumerableTypeIsAnUdonSharpError(string member)
+        {
+            CompileResult r = UdonSharpTestCompiler.Compile(new TestSource("Decl.cs",
+                "using System.Collections.Generic;\nusing UdonSharp;\npublic class Decl : UdonSharpBehaviour\n{\n    " + member + "\n}"));
+            Assert.That(r.Diagnostics.Any(d => d.Contains("Type referenced by 'SystemCollectionsGenericIEnumerableSystemInt32' could not be resolved")),
+                string.Join("\n", r.Diagnostics));
+        }
 
         // #142：添字付きのラムダ
         [TestCase("int a = nums.Select((x, i) => x * i).Sum(); var b = nums.Where((x, i) => i % 2 == 0).ToList();")]

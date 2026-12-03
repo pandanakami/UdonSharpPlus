@@ -60,7 +60,8 @@ namespace UdonSharpPlus
         public static bool MayHaveAsync(IEnumerable<SyntaxTree> trees) =>
             trees.Any(t => CoroutineLowering.MayContain(t.GetRoot(), Words)
                 && t.GetRoot().DescendantTokens().Any(token => token.IsKind(SyntaxKind.AsyncKeyword)
-                    || token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == "UniTask"));
+                    || token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == "UniTask")
+                || CoroutineLowering.MayContain(t.GetRoot(), TokenWords));
 
         private sealed class AsyncMethod
         {
@@ -145,7 +146,9 @@ namespace UdonSharpPlus
                     }
                 }
             }
-            if (methods.Count == 0)
+            // async のメソッドがなくても、CancellationToken・CancellationTokenSource の型は int[] に書き換える
+            // （書き換えないと、Udon にない型のまま UASM に残り、U# の組み立てが TypeResolverException で止まる。#285）
+            if (methods.Count == 0 && !trees.Any(t => CoroutineLowering.MayContain(t.GetRoot(), TokenWords)))
             {
                 // async のメソッドがなくても、UdonSharpBehaviour の中の UniTask の使い方は、案内つきのエラーにする（#216）
                 foreach (SyntaxTree tree in trees)

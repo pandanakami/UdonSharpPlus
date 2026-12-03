@@ -538,6 +538,29 @@ namespace UdonSharpPlus.Tests
                 Uasm = (string)Method(assemblyModuleType, "BuildUasmStr").Invoke(assemblyModule, null),
             };
 
+            // 本物の U# と同じく UASM を組み立てる（AssembleProgram の AssembleCsProgram → CompilerUdonInterface.Assemble）。
+            // Udon にない型が残っていると、ここで TypeResolverException になる（#285）
+            try
+            {
+                uint heapSize = (uint)Method(assemblyModuleType, "GetHeapSize").Invoke(assemblyModule, null);
+                Method(EditorType("UdonSharp.Compiler.Udon.CompilerUdonInterface"), "Assemble", new[] { typeof(string), typeof(uint) })
+                    .Invoke(null, new object[] { program.Uasm, heapSize });
+            }
+            catch (TargetInvocationException e)
+            {
+                // EmitAllPrograms と同じく、今の位置の診断にする
+                Exception inner = e.InnerException ?? e;
+                object node = Property(emitContextType, "CurrentNode").GetValue(emitContext);
+                Method(contextType, "AddDiagnostic", EditorType("UdonSharp.Compiler.DiagnosticSeverity"), typeof(Location), typeof(string))
+                    .Invoke(context, new object[]
+                    {
+                        Enum.Parse(EditorType("UdonSharp.Compiler.DiagnosticSeverity"), "Error"),
+                        (node as SyntaxNode)?.GetLocation(),
+                        $"{inner.GetType().FullName}: {inner.Message}",
+                    });
+                return null;
+            }
+
             // デバッグ情報（実行時例外の位置を引くためのもの）
             object debugInfo = Property(emitContextType, "DebugInfo").GetValue(emitContext);
             if (debugInfo?.GetType().GetField("_methodDebugInfos", All)?.GetValue(debugInfo) is System.Collections.IEnumerable methods)

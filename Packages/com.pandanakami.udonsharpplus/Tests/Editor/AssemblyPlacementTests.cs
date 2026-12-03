@@ -188,11 +188,10 @@ namespace ExtLib
         private static string Behaviour(string body, string extra = "") =>
             "using UdonSharp;\nusing UnityEngine;\nusing ExtLib;\n\n" + extra + "\npublic class ExtUser : UdonSharpBehaviour\n{\n    private void Start()\n    {\n        " + body + "\n    }\n}\n";
 
-        /// <summary>U# のない asmdef の型のうち、UdonSharpBehaviour から使えるもの（const・enum）と、使わない型の中でだけ使う形</summary>
+        /// <summary>U# のない asmdef の型のうち、UdonSharpBehaviour から使えるもの（const）と、使わない型の中でだけ使う形</summary>
         [TestCase("Debug.Log(1);", "", TestName = "External_ReferencedButNotUsed")]
         [TestCase("Debug.Log(ExtStatic.K);", "", TestName = "External_Const")]
-        [TestCase("ExtEnum e = ExtEnum.B; if (e == ExtEnum.C) Debug.Log((int)e); switch (e) { case ExtEnum.A: break; }", "", TestName = "External_Enum")]
-        [TestCase("var h = new Helper(); Debug.Log(h.Run());", "public class Helper { public ExtEnum E; public int Run() { return ExtStatic.K + (int)E; } }\n", TestName = "External_EnumAndConstInUsedPlainClass")]
+        [TestCase("var h = new Helper(); Debug.Log(h.Run());", "public class Helper { public int Run() { return ExtStatic.K * 2; } }\n", TestName = "External_ConstInUsedPlainClass")]
         [TestCase("var s = new Sq(); Debug.Log(s.Area());", "public class Sq : IExt { public int Area() { return 4; } }\n", TestName = "External_PlainClassImplementsExternalInterfaceUsedDirectly")]
         [TestCase("Debug.Log(1);",
             "public class Unused { public int Run() { var p = new ExtPlain(); IExt e = null; ExtDel d = x => x; var b = new ExtBox<int>(1); var s = new ExtStruct(); return p.Get() + ExtStatic.Twice(1) + d(1) + b.Val + s.X + 3.Ext() + (e == null ? 0 : e.Area()); } }\n" +
@@ -218,6 +217,9 @@ namespace ExtLib
         [TestCase("Debug.Log(b.U);", "", "Field is not exposed to Udon: 'b.U'", TestName = "External_UdonSharpBehaviourInNonUdonSharpAssembly")]
         [TestCase("var h = new Helper(); Debug.Log(h.Run());", "public class Helper { public int Run() { return new ExtPlain().Get(); } }\n", "Method is not exposed to Udon: 'new global::ExtLib.ExtPlain()'", TestName = "External_PlainClassFromUsedPlainClass")]
         [TestCase("var d = new Der(); Debug.Log(d.D);", "public class Der : ExtBase { public int D = 2; }\n", "ExtBase を継承したクラスは、UdonSharpBehaviour の中で使えません", TestName = "External_DerivedFromExternalClass")]
+        // enum も Udon にない外部の型で、UASM の組み立てで型が解決できない（本物の U# でも同じ。#285 で、テスト用のコンパイラーが組み立てるようになって分かった）
+        [TestCase("ExtEnum e = ExtEnum.B; if (e == ExtEnum.C) Debug.Log((int)e); switch (e) { case ExtEnum.A: break; }", "", "Type referenced by 'ExtLibExtEnum' could not be resolved", TestName = "External_Enum")]
+        [TestCase("var h = new Helper(); Debug.Log(h.Run());", "public class Helper { public ExtEnum E; public int Run() { return ExtStatic.K + (int)E; } }\n", "Type referenced by 'ExtLibExtEnum' could not be resolved", TestName = "External_EnumInUsedPlainClass")]
         public void ExternalTypesThatAreErrors(string body, string extra, string message)
         {
             string fields = body.Contains("m.M") ? "public ExtMono m; " : body.Contains("b.U") ? "public ExtBehaviour b; " : "";
