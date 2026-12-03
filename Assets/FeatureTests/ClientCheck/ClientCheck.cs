@@ -20,6 +20,8 @@ namespace FeatureTests.ClientCheck
         public Text display;
         public ClientCheckItem item;      // 拾う・Interact・SetActive(false) の対象
         public ClientCheckItem victim;    // Destroy の対象
+        public ClientSyncManual syncManual;           // #284：手動の同期（ボタン 19）
+        public ClientSyncContinuous syncContinuous;   // #284：連続の同期（ボタン 20）
 
         [UdonSynced] private int _sv;
         private string _lines = "";
@@ -255,6 +257,8 @@ namespace FeatureTests.ClientCheck
                     SendCustomNetworkEvent(NetworkEventTarget.All, "NetCo");
                     SendCustomNetworkEvent(NetworkEventTarget.All, "NetCtlCallSec", 1);
                     break;
+                case 19: syncManual.Send(); break;
+                case 20: syncContinuous.Begin(); break;
             }
         }
 

@@ -155,6 +155,12 @@ GameObject:
     type: 3}
   m_PrefabInstance: {fileID: 4723415850303737225}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &84203372 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 4928559086198884873, guid: 964468981b7c64e4fac8e5ec9055d280,
+    type: 3}
+  m_PrefabInstance: {fileID: 7509445985985827677}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1 &90354494 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 6572001712125322804, guid: 86e51b453fd4e4c418572e441f214c10,
@@ -190,6 +196,12 @@ GameObject:
   m_CorrespondingSourceObject: {fileID: 3287255715705194103, guid: 86e51b453fd4e4c418572e441f214c10,
     type: 3}
   m_PrefabInstance: {fileID: 4723415850303737225}
+  m_PrefabAsset: {fileID: 0}
+--- !u!1 &181036286 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 4433986789971869148, guid: 964468981b7c64e4fac8e5ec9055d280,
+    type: 3}
+  m_PrefabInstance: {fileID: 7509445985985827677}
   m_PrefabAsset: {fileID: 0}
 --- !u!1 &213452434 stripped
 GameObject:
@@ -960,6 +972,12 @@ GameObject:
     type: 3}
   m_PrefabInstance: {fileID: 4163551050148989114}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &1121000616 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 8094019127538715596, guid: 964468981b7c64e4fac8e5ec9055d280,
+    type: 3}
+  m_PrefabInstance: {fileID: 7509445985985827677}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1 &1125109037 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 4953977181476172348, guid: 86e51b453fd4e4c418572e441f214c10,
@@ -1283,6 +1301,12 @@ GameObject:
   m_CorrespondingSourceObject: {fileID: 8704732685008167327, guid: 86e51b453fd4e4c418572e441f214c10,
     type: 3}
   m_PrefabInstance: {fileID: 4723415850303737225}
+  m_PrefabAsset: {fileID: 0}
+--- !u!1 &1623845067 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 2039465685489087401, guid: b8383bd0e2454c14b970e07cc79f20b3,
+    type: 3}
+  m_PrefabInstance: {fileID: 3866027595809013635}
   m_PrefabAsset: {fileID: 0}
 --- !u!1 &1633201080 stripped
 GameObject:
@@ -1665,6 +1689,12 @@ GameObject:
   m_CorrespondingSourceObject: {fileID: 583295978106129046, guid: f53cb05013ba34e429e40278527b7f66,
     type: 3}
   m_PrefabInstance: {fileID: 3030493063569226592}
+  m_PrefabAsset: {fileID: 0}
+--- !u!1 &2126757802 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 1739763900081937192, guid: 964468981b7c64e4fac8e5ec9055d280,
+    type: 3}
+  m_PrefabInstance: {fileID: 7509445985985827677}
   m_PrefabAsset: {fileID: 0}
 --- !u!1 &2130925538 stripped
 GameObject:
@@ -3249,6 +3279,11 @@ PrefabInstance:
         type: 3}
       propertyPath: m_Name
       value: PlainUseTest
+      objectReference: {fileID: 0}
+    - target: {fileID: 3851998357315907106, guid: b8383bd0e2454c14b970e07cc79f20b3,
+        type: 3}
+      propertyPath: _syncMethod
+      value: 2
       objectReference: {fileID: 0}
     - target: {fileID: 5408033714432470343, guid: b8383bd0e2454c14b970e07cc79f20b3,
         type: 3}
@@ -6142,6 +6177,26 @@ MonoBehaviour:
     ID: 209
     SerializedTypeNames:
     - VRC.Udon.UdonBehaviour
+  - gameObject: {fileID: 1623845067}
+    ID: 210
+    SerializedTypeNames:
+    - VRC.Udon.UdonBehaviour
+  - gameObject: {fileID: 84203372}
+    ID: 211
+    SerializedTypeNames:
+    - VRC.Udon.UdonBehaviour
+  - gameObject: {fileID: 2126757802}
+    ID: 212
+    SerializedTypeNames:
+    - VRC.Udon.UdonBehaviour
+  - gameObject: {fileID: 181036286}
+    ID: 213
+    SerializedTypeNames:
+    - VRC.Udon.UdonBehaviour
+  - gameObject: {fileID: 1121000616}
+    ID: 214
+    SerializedTypeNames:
+    - VRC.Udon.UdonBehaviour
   portraitCameraPositionOffset: {x: 0, y: 0, z: 0}
   portraitCameraRotationOffset: {x: 0, y: 1, z: 0, w: -0.00000004371139}
   PlayerPersistence: []
@@ -6321,6 +6376,18 @@ PrefabInstance:
       value: 
       objectReference: {fileID: 1257858767177749506, guid: 964468981b7c64e4fac8e5ec9055d280,
         type: 3}
+    - target: {fileID: 1810573162580546327, guid: 964468981b7c64e4fac8e5ec9055d280,
+        type: 3}
+      propertyPath: serializationData.Prefab
+      value: 
+      objectReference: {fileID: 1810573162580546327, guid: 964468981b7c64e4fac8e5ec9055d280,
+        type: 3}
+    - target: {fileID: 2920609487440420844, guid: 964468981b7c64e4fac8e5ec9055d280,
+        type: 3}
+      propertyPath: serializationData.Prefab
+      value: 
+      objectReference: {fileID: 2920609487440420844, guid: 964468981b7c64e4fac8e5ec9055d280,
+        type: 3}
     - target: {fileID: 3251298415621416049, guid: 964468981b7c64e4fac8e5ec9055d280,
         type: 3}
       propertyPath: serializationData.Prefab
@@ -6369,17 +6436,34 @@ PrefabInstance:
       value: 
       objectReference: {fileID: 4025416986277019603, guid: 964468981b7c64e4fac8e5ec9055d280,
         type: 3}
+    - target: {fileID: 4130559001459995881, guid: 964468981b7c64e4fac8e5ec9055d280,
+        type: 3}
+      propertyPath: serializationData.Prefab
+      value: 
+      objectReference: {fileID: 4130559001459995881, guid: 964468981b7c64e4fac8e5ec9055d280,
+        type: 3}
     - target: {fileID: 4474138211863786721, guid: 964468981b7c64e4fac8e5ec9055d280,
         type: 3}
       propertyPath: serializationData.Prefab
       value: 
       objectReference: {fileID: 4474138211863786721, guid: 964468981b7c64e4fac8e5ec9055d280,
         type: 3}
+    - target: {fileID: 4734029992942263753, guid: 964468981b7c64e4fac8e5ec9055d280,
+        type: 3}
+      propertyPath: _syncMethod
+      value: 3
+      objectReference: {fileID: 0}
     - target: {fileID: 4950436098672285843, guid: 964468981b7c64e4fac8e5ec9055d280,
         type: 3}
       propertyPath: serializationData.Prefab
       value: 
       objectReference: {fileID: 4950436098672285843, guid: 964468981b7c64e4fac8e5ec9055d280,
+        type: 3}
+    - target: {fileID: 5246575537669776063, guid: 964468981b7c64e4fac8e5ec9055d280,
+        type: 3}
+      propertyPath: serializationData.Prefab
+      value: 
+      objectReference: {fileID: 5246575537669776063, guid: 964468981b7c64e4fac8e5ec9055d280,
         type: 3}
     - target: {fileID: 6214190274564356157, guid: 964468981b7c64e4fac8e5ec9055d280,
         type: 3}
