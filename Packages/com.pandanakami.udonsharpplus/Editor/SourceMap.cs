@@ -68,18 +68,23 @@ namespace UdonSharpPlus
             return replacement.WithTrailingTrivia(trailing);
         }
 
+        /// <summary>
+        /// 改行の数。Roslyn の行の数え方（\r\n・\r・\n のほか、U+0085・U+2028・U+2029 も改行）に合わせる。
+        /// 逐語的文字列やブロックコメントの中の U+2028 なども、Roslyn では行を進める（#276）
+        /// </summary>
         private static int CountLineBreaks(string text)
         {
             int count = 0;
             for (int i = 0; i < text.Length; i++)
             {
-                if (text[i] == '\r')
+                char c = text[i];
+                if (c == '\r')
                 {
                     count++;
                     if (i + 1 < text.Length && text[i + 1] == '\n')
                         i++;
                 }
-                else if (text[i] == '\n')
+                else if (c == '\n' || c == '\u0085' || c == '\u2028' || c == '\u2029')
                     count++;
             }
             return count;

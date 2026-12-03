@@ -168,6 +168,28 @@ public class IncOther : UdonSharpBehaviour
         }
 
         /// <summary>
+        /// 改行コードだけを変える（CRLF → LF → CR、エディタや git の設定で変わる。#276）。
+        /// 変更分だけの結果は、全部のときと同じになる
+        /// </summary>
+        [Test]
+        public void ChangingOnlyLineEndingsStaysCorrect()
+        {
+            string Lf(string s) => s.Replace("\r\n", "\n");
+            string Crlf(string s) => Lf(s).Replace("\n", "\r\n");
+            string Cr(string s) => Lf(s).Replace("\n", "\r");
+            Lower("base", Sources(Crlf(User), Crlf(Other), Crlf(CounterSource)));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] step1 = Sources(Lf(User), Crlf(Other), Crlf(CounterSource));
+            var (texts, summary) = Lower("lf", step1);
+            Assert.That(texts, Is.EqualTo(Full("full-lf", step1)), summary);
+
+            TestSource[] step2 = Sources(Lf(User), Crlf(Other), Cr(CounterSource));
+            (texts, summary) = Lower("cr", step2);
+            Assert.That(texts, Is.EqualTo(Full("full-cr", step2)), summary);
+        }
+
+        /// <summary>
         /// 書き換え直したファイルは、次のコンパイル（変わったファイルがなくても）でも「書き換え直した」ままにする。
         /// U# は 1 回のコンパイルで書き換えを 2 回呼ぶことがあり、2 回目に忘れると、本当のエラーで全部をやり直してしまう
         /// </summary>
