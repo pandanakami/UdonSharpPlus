@@ -76,6 +76,17 @@ namespace UdonSharpPlus.Tests
         /// <summary>デバッグ情報（AssemblyDebugInfo）：メソッドごとのファイルと、記録された位置（行・列は 0 始まり）</summary>
         public List<DebugMethodInfo> DebugMethods = new List<DebugMethodInfo>();
 
+        /// <summary>
+        /// フィールドの初期値（#277）。U# の AssembleProgram と同じく、書き換え後の C# のクラスを作ってフィールドの初期化子を C# として走らせ、
+        /// 読んだ値（宣言したクラスのフィールドだけ。名前 → "型名: 値"、null は "null"）。本物の U# は、この値をヒープの初期値にする
+        /// </summary>
+        public SortedDictionary<string, string> FieldValues = new SortedDictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 初期化子を走らせる・値を U# の写し方で写すときの例外（なければ null）。本物の U# では、ここで例外が出るとコンパイルが止まる
+        /// </summary>
+        public string FieldInitializerException;
+
         /// <summary>コードのエクスポート（エントリポイント）</summary>
         public IEnumerable<string> EntryPoints => Exports(".code_start", ".code_end");
 
@@ -431,6 +442,9 @@ namespace UdonSharpPlus.Tests
                             }
                         }
                     }
+
+                    foreach (ProgramResult program in result.Programs)
+                        RunFieldInitializers(built, program);
                 }
             }
             finally
@@ -570,6 +584,75 @@ namespace UdonSharpPlus.Tests
             }
 
             return program;
+        }
+
+        /// <summary>
+        /// U# の AssembleProgram の後半と同じく、書き換え後の C# のクラスを作り（フィールドの初期化子が C# として走る）、フィールドの値を読む。
+        /// ユーザー定義の型・ジャグ配列の値は、U# と同じく Serializer で写す（#277）
+        /// </summary>
+        private static void RunFieldInitializers(Assembly built, ProgramResult program)
+        {
+            Type type = built.GetType(program.TypeName);
+            if (type == null)
+                return;
+
+            PropertyInfo warningsDisabled = Property(EditorType("UdonSharpEditor.UdonSharpEditorManager"), "ConstructorWarningsDisabled");
+            Type utils = EditorType("UdonSharp.UdonSharpUtils");
+            Type serializerType = EditorType("UdonSharp.Serialization.Serializer");
+            MethodInfo createPooled = Method(serializerType, "CreatePooled", new[] { typeof(Type) });
+            Type storageDefinition = EditorType("UdonSharp.Serialization.SimpleValueStorage`1");
+            Type usb = RuntimeAssembly.GetType("UdonSharp.UdonSharpBehaviour");
+
+            object component;
+            lock (CompileLock)
+            {
+                warningsDisabled.SetValue(null, true);
+                try
+                {
+                    component = Activator.CreateInstance(type);
+                }
+                catch (Exception e)
+                {
+                    program.FieldInitializerException = ((e as TargetInvocationException)?.InnerException ?? e).ToString();
+                    return;
+                }
+                finally
+                {
+                    warningsDisabled.SetValue(null, false);
+                }
+            }
+
+            try
+            {
+                for (Type t = type; t != null && t != usb; t = t.BaseType)
+                {
+                    foreach (FieldInfo field in t.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                    {
+                        object value = field.GetValue(component);
+                        if (t == type)
+                            program.FieldValues[field.Name] = value == null ? "null"
+                                : value.GetType().Name + ": " + (!(value is Array) && value.GetType().GetProperty("Count") is PropertyInfo count
+                                    ? "Count=" + count.GetValue(value)   // DataList・DataDictionary
+                                    : FormatValue(value));
+                        if (value == null)
+                            continue;
+
+                        bool jagged = (bool)Method(utils, "IsUserJaggedArray").Invoke(null, new object[] { value.GetType() });
+                        bool userDefined = !jagged && (bool)Method(utils, "IsUserDefinedType").Invoke(null, new object[] { value.GetType() });
+                        if (!jagged && !userDefined)
+                            continue;
+
+                        object serializer = createPooled.Invoke(null, new object[] { value.GetType() });
+                        Type storageType = jagged ? typeof(object[]) : (Type)Method(serializerType, "GetUdonStorageType").Invoke(serializer, null);
+                        object storage = Activator.CreateInstance(storageDefinition.MakeGenericType(storageType));
+                        Method(serializerType, "WriteWeak").Invoke(serializer, new[] { storage, value });
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                program.FieldInitializerException = ((e as TargetInvocationException)?.InnerException ?? e).ToString();
+            }
         }
 
         private static string FormatValue(object value)

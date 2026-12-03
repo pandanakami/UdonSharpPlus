@@ -22,6 +22,7 @@ Fixes
 - A `record` anywhere in the project could stop UdonSharp Plus with an internal exception (for example a lambda inside a record), and using a record from an UdonSharpBehaviour was an internal exception of UdonSharp. Records are now treated like structs: UdonSharp Plus leaves them out (their bodies are empty for UdonSharp), and using one from an UdonSharpBehaviour is the error "Records are not supported. Use a class instead".
 - Keyword names written with `@` were a compile error in two places: an interface method or its parameters named like a keyword (`int @int()`, `Get(int @class)`), and the variable of a `foreach` over a `List` / `Dictionary` (`foreach (var @in in list)`).
 - An error reported after a multi-line expression (such as a collection initializer) that held U+2028, U+2029 or U+0085 inside a verbatim string or a block comment pointed one line too low.
+- A `public` field of an interface array type (`public IShape[] targets;`) without an initializer started as an empty array instead of `null`, so `== null` was `false`. It is no longer serialized, like arrays of plain classes and delegates.
 
 ### 日本語
 
@@ -40,6 +41,7 @@ Fixes
 - プロジェクトのどこかに `record` があると（record の中のラムダなど）、UdonSharp Plus が内部の例外で止まることがありました。また、UdonSharpBehaviour から record を使うと、UdonSharp の内部の例外になっていました。record は struct と同じ扱いにし（UdonSharp には中身を空にして渡します）、UdonSharpBehaviour から使うと「record は未対応です。普通のクラス（class）にしてください」のエラーにしました。
 - `@` を付けたキーワードの名前が、2 か所でコンパイルエラーになっていました。インタフェースのメソッドとその引数の名前（`int @int()`、`Get(int @class)`）と、`List`・`Dictionary` の `foreach` の変数（`foreach (var @in in list)`）です。
 - 逐語的文字列やブロックコメントの中に U+2028・U+2029・U+0085 のある、複数行の式（コレクションの初期化子など）のあとのエラーが、1 行下を指していました。
+- 初期化子のない `public` のインタフェース型の配列のフィールド（`public IShape[] targets;`）が、`null` ではなく空の配列で始まり、`== null` が `false` になっていました。普通のクラス・デリゲートの配列と同じく、シリアライズしないようにしました。
 
 ## [0.1.7]
 

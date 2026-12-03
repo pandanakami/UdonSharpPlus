@@ -79,7 +79,7 @@ enemy.SendCustomNetworkEvent(NetworkEventTarget.All, "Receive", 1, "a");
   IDamageable d = (IDamageable)target;
   ```
 
-  public フィールドはエラーにしませんが、シリアライズされず、Inspector にも出ません（コードで代入して使う分には使えます）
+  public フィールドはエラーにしませんが、シリアライズされず、Inspector にも出ません（コードで代入して使う分には使えます）。配列も、C# と同じく null で始まります
 - `GetComponent<IFoo>()` などの GetComponent 系（`GetComponents`・`GetComponentInChildren`・`GetComponentInParent` など、GameObject から呼ぶものも）。インタフェース型は `object` に書き換わるので、そのままだと実行時に例外で止まります。[普通のクラス](class.md)の型も同じです。次のように、具体的な UdonSharpBehaviour の型で取得するか、`UdonSharpBehaviour` で受けて `is`／`as` してください
 
   ```csharp

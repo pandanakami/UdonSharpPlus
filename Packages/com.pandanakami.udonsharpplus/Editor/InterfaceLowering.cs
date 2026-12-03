@@ -1225,16 +1225,24 @@ namespace UdonSharpPlus
             public override SyntaxNode VisitFieldDeclaration(FieldDeclarationSyntax node)
             {
                 ITypeSymbol type = _model.GetTypeInfo(node.Declaration.Type).Type;
+                bool isArray = type is IArrayTypeSymbol;
                 while (type is IArrayTypeSymbol array)
                     type = array.ElementType;
-                if (AsTarget(type) != null
-                    && _model.GetDeclaredSymbol(node.Declaration.Variables[0]) is IFieldSymbol field && IsUdonSharpBehaviour(field.ContainingType)
-                    && node.AttributeLists.SelectMany(l => l.Attributes).Any(a => IsSerializationAttribute(_model.SymbolInfoOf(a).Symbol?.ContainingType)))
+                if (AsTarget(type) == null
+                    || !(_model.GetDeclaredSymbol(node.Declaration.Variables[0]) is IFieldSymbol field) || !IsUdonSharpBehaviour(field.ContainingType))
+                    return base.VisitFieldDeclaration(node);
+
+                if (node.AttributeLists.SelectMany(l => l.Attributes).Any(a => IsSerializationAttribute(_model.SymbolInfoOf(a).Symbol?.ContainingType)))
                 {
                     foreach (VariableDeclaratorSyntax v in node.Declaration.Variables)
                         Error(v, Loc.T($"'{v.Identifier.ValueText}' : インタフェース型のフィールドは、シリアライズ・同期できません（[SerializeField] / [UdonSynced] は付けられません）。Inspector で設定するなら UdonSharpBehaviour 型で受けて、キャストしてください", $"'{v.Identifier.ValueText}' : Fields of an interface type cannot be serialized or synced ([SerializeField] / [UdonSynced] cannot be used). To set it in the Inspector, receive it as an UdonSharpBehaviour and cast it"));
+                    return base.VisitFieldDeclaration(node);
                 }
-                return base.VisitFieldDeclaration(node);
+
+                // 配列は object[] になり、public のままだと U# がシリアライズするフィールドとして扱い、初期値を空の配列にする
+                // （C# では null。== null が false になる）。普通のクラス型・デリゲート型の配列と同じく、シリアライズさせない（#127・#277）
+                var visited = (FieldDeclarationSyntax)base.VisitFieldDeclaration(node);
+                return isArray ? SerializationFields.MakeNonSerialized(visited) : visited;
             }
 
             private static bool IsSerializationAttribute(INamedTypeSymbol attribute)
