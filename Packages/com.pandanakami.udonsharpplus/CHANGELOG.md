@@ -9,7 +9,7 @@ UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリ
 
 New
 
-- Incremental compile (experimental, on by default): only the files you changed and the files related to them are lowered, so UdonSharp Plus takes a fraction of the time it did. Builds for upload and some edits (adding a file, changing an interface, ...) still lower everything. If something does not compile correctly, turn off "Compile only what changed" in Project Settings > Udon Sharp Plus. See "変更分だけのコンパイル" in Documentation~/README.md.
+- Incremental compile (experimental, on by default): only the files you changed and the files related to them are lowered, so UdonSharp Plus takes a fraction of the time it did. Builds for upload and some edits (adding a file, changing an interface, ...) still lower everything. If something does not compile correctly, turn off "Compile only what changed" in Project Settings > Udon Sharp Plus. Whether everything or only what changed was compiled can be logged to the Console (Project Settings > Udon Sharp Plus, or Tools > UdonSharpPlus > Log Incremental Compile; saved per PC). See "変更分だけのコンパイル" in Documentation~/README.md.
 - Clear errors, instead of UdonSharp's internal exceptions, for code UdonSharp cannot compile: enum / interface / delegate types from an assembly without a U# Assembly Definition (`(int)ExtEnum.B` still works), `IEnumerable<T>` types Udon does not have (such as `IEnumerable<int>`), `is` patterns (`x is null`, `x is int i`, ...), and `is` / `as` with types other than plain classes and interfaces. `is null` on an interface value is now this error instead of notice USP005.
 - A `public` field of a `[Serializable]` plain class type (or an array of it) in an `UdonSharpBehaviour` is now an error, because Udon never uses the value set in the Inspector. Add `[NonSerialized]`, make it private, or remove `[Serializable]`.
 
@@ -28,7 +28,7 @@ Fixes
 
 新しく使えるもの
 
-- 変更分だけのコンパイル（試験的。既定はオン）：変えたファイルと、それに関係するファイルだけを書き換えるので、UdonSharp Plus の処理時間が数分の 1 になります。アップロード時のビルドや、一部の編集（ファイルを足す、インタフェースを変える、など）では全部を書き換えます。正しくコンパイルされないときは、Project Settings > Udon Sharp Plus の「変更分だけコンパイルする」をオフにしてください。詳しくは Documentation~/README.md の「変更分だけのコンパイル」を見てください。
+- 変更分だけのコンパイル（試験的。既定はオン）：変えたファイルと、それに関係するファイルだけを書き換えるので、UdonSharp Plus の処理時間が数分の 1 になります。アップロード時のビルドや、一部の編集（ファイルを足す、インタフェースを変える、など）では全部を書き換えます。正しくコンパイルされないときは、Project Settings > Udon Sharp Plus の「変更分だけコンパイルする」をオフにしてください。全部か変更分だけかは、コンソールにログを出せます（Project Settings > Udon Sharp Plus か、Tools > UdonSharpPlus > Log Incremental Compile。PC ごとの設定）。詳しくは Documentation~/README.md の「変更分だけのコンパイル」を見てください。
 - UdonSharp がコンパイルできない書き方を、UdonSharp の内部の例外ではなく、理由と直し方の分かるエラーにしました。対象は、U# Assembly Definition のないアセンブリの enum・インタフェース・デリゲート（`(int)ExtEnum.B` は使えます）、Udon にない `IEnumerable<T>`（`IEnumerable<int>` など）、`is` のパターン（`x is null`・`x is int i` など）、普通のクラス・インタフェース以外の型の `is`・`as` です。インタフェースの値の `is null` は、注意 USP005 ではなく、このエラーになります。
 - `UdonSharpBehaviour` の `[Serializable]` の普通のクラス（とその配列）の型の `public` フィールドを、エラーにしました。Inspector で設定した値が Udon では使われないためです。`[NonSerialized]` を付けるか、private にするか、`[Serializable]` を外してください。
 

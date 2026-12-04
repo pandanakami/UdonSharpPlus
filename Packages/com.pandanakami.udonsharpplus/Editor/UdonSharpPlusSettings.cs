@@ -164,6 +164,14 @@ namespace UdonSharpPlus
                     "Reduces the time of the U# compile itself. Available only when \"Compile only what changed\" is on. If the behaviour does not change (a fix is not reflected, ...), turn this off."), EditorStyles.wordWrappedMiniLabel);
             }
 
+            // ログを見たいかは人ごとなので、プロジェクトの設定ファイルではなく EditorPrefs に置く（メニューの Tools/UdonSharpPlus/Log Incremental Compile と同じ値。#288）
+            bool log = EditorGUILayout.ToggleLeft(new GUIContent(Loc.T("コンパイルのたびに、全部か変更分だけかをコンソールに出す（この PC だけ）", "Log to the Console whether everything or only what changed was compiled (this PC only)"),
+                Loc.T("全部か変更分だけかと、その理由・書き換えの時間・作り直したプログラムの数を出します。この PC の Unity に保存し、プロジェクトの設定には入れません。メニューの Tools/UdonSharpPlus/Log Incremental Compile と同じです",
+                    "Logs whether everything or only what changed was lowered and why, the lowering time, and the number of rebuilt programs. Saved in this PC's Unity, not in the project settings. Same as the menu Tools/UdonSharpPlus/Log Incremental Compile")),
+                IncrementalLowering.LogEnabled);
+            if (log != IncrementalLowering.LogEnabled)
+                IncrementalLowering.SetLog(log);
+
             EditorGUILayout.Space();
             EditorGUILayout.LabelField(Loc.T("コンパイル時の注意", "Compile-time notices"), EditorStyles.boldLabel);
             EditorGUILayout.HelpBox(

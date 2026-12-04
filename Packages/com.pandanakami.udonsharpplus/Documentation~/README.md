@@ -42,10 +42,10 @@ UdonSharp で書ける C# を増やすパッケージ、UdonSharp Plus の詳し
     - それまでプロジェクトになかった形の匿名型・タプル・ラムダなど、ほかのファイルとつながる生成したクラスやメソッドが、増えた・なくなった
     - 関係するファイルが多いとき（全体の 4 割を超える）。ファイル同士のつながりが多いプロジェクト（多くのファイルが同じクラス・インタフェース・生成したクラスを使う）では、こうなりやすく、全部を書き換えたときより少し時間がかかることがあります
     - 書き換えでエラーが出たとき
-  - 全部か変更分だけかと、その理由は、下の Log Incremental Compile をオンにすると、コンソールで見られます。
+  - 全部か変更分だけかと、その理由は、Project Settings > Udon Sharp Plus の「コンパイルのたびに、全部か変更分だけかをコンソールに出す（この PC だけ）」をオンにすると、コンソールで見られます（メニューの Tools > UdonSharpPlus > Log Incremental Compile と同じ設定です。見たいかは人によるので、プロジェクトの設定には入れず、その PC の Unity に保存します）。
   - 前回の結果を使ったファイルで UdonSharp のエラーが出たときは、前回の結果が合わなくなったとみて、自動で全部をコンパイルし直します（直したファイルのエラーでは、やり直しません）。
   - 匿名型・タプルなどのために生成するクラスを置くファイルが、全部を書き換えたときと変わることがあります（動きは同じです）。
-  - おかしいと思ったときは、メニューの Tools > UdonSharpPlus > Compile All (U# full compile) で、前回の結果を消して、全部をコンパイルし直せます。Tools > UdonSharpPlus > Log Incremental Compile をオンにすると、コンパイルのたびに、全部か変更分だけかと、書き換えの時間をコンソールに出します。
+  - おかしいと思ったときは、メニューの Tools > UdonSharpPlus > Compile All (U# full compile) で、前回の結果を消して、全部をコンパイルし直せます。コンソールへのログは、上の Project Settings のチェックか、Tools > UdonSharpPlus > Log Incremental Compile で切り替えます。
 - **対応していない SDK**：UdonSharp の内部 API が見つからないときは自動で無効になり、コンソールに `[UdonSharpPlus] この VRChat SDK（…）では UdonSharp の内部が変わっているため、無効にしました` のエラーが出ます。そのときは素の UdonSharp と同じ動きになるので、UdonSharp Plus を更新してください。SDK のバージョンが動作を確かめた範囲の外のときは、`[UdonSharpPlus] この VRChat SDK（…）は、動作を確かめた範囲（…）の外です` の警告が出ます（動きは変わりません）。
 - **アセンブリ（asmdef）**：普通のクラス・インタフェース・ジェネリッククラスは、UdonSharp がコンパイルするアセンブリ（Assembly-CSharp か、U# Assembly Definition を付けた asmdef）に置いてください。その間なら、アセンブリをまたいで使えます。U# Assembly Definition のない asmdef に置くと書き換えの対象にならず、UdonSharp の「`Method is not exposed to Udon: 'new PlainHelper()'`」などのエラーになります（そこの `const` は使えます。enum・インタフェース・デリゲートの型は Udon にない型なので、UdonSharpBehaviour で変数・フィールド・引数の型や、定数でない値に使うと「`'ExtEnum' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）の enum で、Udon にない型なので、…`」のエラーになります。enum の値は `(int)ExtEnum.B` のように、定数のまま int にすれば使えます。UdonSharpBehaviour から使わない型の中でなら、何を使ってもかまいません）
 - **U# と関係のないコード**：UdonSharp は、Assembly-CSharp（と U# Assembly Definition を付けた asmdef）のスクリプトを、すべてコンパイルに入れます。そのうち、UdonSharpBehaviour でも、UdonSharpBehaviour から使う[普通のクラス](class.md)でもない型は Udon にならないので、本パッケージは中身（メソッド・プロパティの本体と、フィールドの初期化子）を空にして UdonSharp に渡し、書き換えも検査もしません。対象は、MonoBehaviour・ScriptableObject・`#if UNITY_EDITOR` の中のエディタ用クラス（`Editor`・`EditorWindow` など）・struct・record・UdonSharpBehaviour から使わない普通のクラス（static クラスも）です。
