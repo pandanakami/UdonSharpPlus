@@ -193,6 +193,10 @@ namespace UdonSharpPlus
             current = NonUdonStubs.StubOtherTypes(current, GetMetadataReferences(), reachable, stubbed);
             SourceMap.RegisterTrees(current);
 
+            // UdonSharp が扱えず、UdonSharp の内部の言葉のエラーになる書き方（U# のない asmdef の型・IEnumerable<T> の宣言・is のパターン・is / as）を、
+            // 本パッケージのエラーにする（#280）。中身を空にした型の中は、あとで DropInside が落とす
+            UdonUnsupportedCheck.Deferred unsupportedDeferred = UdonUnsupportedCheck.Run(current, Compilations.For(current, GetMetadataReferences()), diagnostics);
+
             // パターンのラベル（when・関係・or など）を含む switch 文 → if で決めた番号の switch（#198）。UdonSharp はパターンのラベルを黙って読み飛ばす。
             // 書き換えたあとはふつうの C# なので、ほかの段より前に置く
             LoweringProgress.Enter(LoweringProgress.Stage.Switch);
@@ -351,6 +355,8 @@ namespace UdonSharpPlus
                 current = CoroutineLowering.Run(current, diagnostics, GetMetadataReferences());
                 SourceMap.RegisterTrees(current);
             }
+            // Udon にない IEnumerable<T> の型（#280）は、同じメンバーにここまでの段の詳しいエラーがなければ出す
+            UdonUnsupportedCheck.ReportDeferred(unsupportedDeferred, diagnostics);
 
             // 中身を空にした型の宣言を、元のソースの宣言（中身は空）に戻す。宣言に残った段の書き換えが、元の C# と合わないため（#267）
             current = NonUdonStubs.RestoreDeclarations(current, original, stubbed);

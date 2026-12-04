@@ -27,7 +27,7 @@
 | USP002 | － | `Concat`・`Append`・`Prepend` のあとを途中で止める（`First`・`Any` など）、その前にラムダを取るメソッドがある LINQ | 結果は同じだが、前のメソッドのラムダは全部の要素で呼ばれる | [LINQ](collections.md#linq) |
 | USP003 | 出す | `foreach` で回している List / Dictionary を、その中で書き換えたとき（`Add`・`Remove`・`Clear`・Dictionary の添字への代入など） | C# の `InvalidOperationException` にならない。Add した要素は回らず、Remove・Clear は範囲外の読み出しで止まる | [List / Dictionary](collections.md#list--dictionary) |
 | USP004 | － | Dictionary の `foreach`・LINQ | 順番は DataDictionary の順で、C# と同じとは限らない | [List / Dictionary](collections.md#list--dictionary) |
-| USP005 | 出す | インタフェース型の値と `null` を比べたとき（`==`・`!=`・`is null`） | 参照の比較なので、Destroy した UdonSharpBehaviour は null にならない | [インタフェース](interface.md) |
+| USP005 | 出す | インタフェース型の値と `null` を比べたとき（`==`・`!=`） | 参照の比較なので、Destroy した UdonSharpBehaviour は null にならない | [インタフェース](interface.md) |
 | USP006 | － | 普通のクラスの値型のフィールドで、戻り値のないメソッドを呼んだとき（`b.pos.Normalize()`） | フィールドのコピーに対して呼ばれるので、自分を書き換えるメソッドなら反映されない | [普通のクラス](class.md) |
 | USP007 | 出す | UdonSharpBehaviour のメソッド、またはその中で作ったラムダなどをデリゲートにしたとき（List・LINQ のメソッドの引数に直接書いたものは除く） | 相手の UdonSharpBehaviour を Destroy したあとに呼ぶと、実行時例外で止まる | [デリゲート](delegates.md) |
 | USP008 | － | UdonSharpBehaviour の中で、static メソッドのデリゲートを `-=` したとき | 別の UdonSharpBehaviour で作ったものは外れない | [デリゲート](delegates.md) |
@@ -77,7 +77,7 @@
 ### USP005
 
 - 既定：出す
-- 出すとき：インタフェース型の値と `null` を比べたとき（`==`・`!=`・`is null`）
+- 出すとき：インタフェース型の値と `null` を比べたとき（`==`・`!=`。`is null` は UdonSharp が扱えないのでエラーです）
 - 内容：参照の比較なので、Destroy した UdonSharpBehaviour は null にならない
 - 詳しく：[インタフェース](interface.md)
 

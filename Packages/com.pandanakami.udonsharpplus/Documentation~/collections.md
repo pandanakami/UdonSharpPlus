@@ -167,7 +167,7 @@ int n = big.Count();   // C# では 10 も数える。ここでは Where を呼�
   Show(list);                                    // エラー（自分で書いたメソッドの IEnumerable<T> の引数）
   ```
 
-- `IEnumerable<T>` の型の変数・フィールド・引数は、使わなくても、宣言しただけで UdonSharp の「`TypeResolverException: Type referenced by '…' could not be resolved`」のエラーになります（Udon にない型のため）。上の `Show` も、宣言しただけでこのエラーになります
+- Udon にない `IEnumerable<T>`（`IEnumerable<int>` など）の型の変数・フィールド・引数・戻り値は、使わなくても、宣言しただけで「`'IEnumerable<int>' : この IEnumerable<T> は Udon にない型なので、変数・フィールド・引数・戻り値の型には使えません。List・配列にするか、LINQ の結果は var で受けてください`」のエラーになります（UdonSharp のままだと、宣言の場所が分からない `TypeResolverException` になるため）。上の `Show` も、宣言しただけでこのエラーになります。同じメソッド・フィールドに上のエラーなどがもう出ていれば、そちらだけを出します。Udon にある `IEnumerable<string>`・`IEnumerable<Toggle>` などは、下のとおり宣言できます
 
 - 外部（.NET・Unity）のメソッドの `IEnumerable<T>` の引数には、List・LINQ の結果をそのまま渡せます（`string.Join(",", list)`、`string.Join(",", list.Select(...))`）。内部で配列にして渡します
 

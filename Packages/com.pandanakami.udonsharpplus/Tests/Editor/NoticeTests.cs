@@ -47,7 +47,6 @@ public class Use : UdonSharpBehaviour {
         [TestCase("USP004", "int n = dict.Count(kv => kv.Value > 0);")]
         [TestCase("USP005", "bool b = shape != null;")]
         [TestCase("USP005", "bool b = null == shape;")]
-        [TestCase("USP005", "bool b = shape is null;")]
         [TestCase("USP006", "plain.pos.Normalize();")]
         [TestCase("USP006", "plain.pos.Set(1, 2, 3);")]
         [TestCase("USP007", "Action a = M;")]

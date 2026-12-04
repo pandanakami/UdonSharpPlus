@@ -474,15 +474,6 @@ namespace UdonSharpPlus
                     Add("USP005", node);
             }
 
-            public override void VisitIsPatternExpression(IsPatternExpressionSyntax node)
-            {
-                base.VisitIsPatternExpression(node);
-                ExpressionSyntax pattern = node.Pattern is ConstantPatternSyntax c ? c.Expression
-                    : node.Pattern is UnaryPatternSyntax u && u.Pattern is ConstantPatternSyntax uc ? uc.Expression : null;
-                if (pattern != null && IsNull(pattern) && IsSourceInterface(_model.GetTypeInfo(node.Expression).Type))
-                    Add("USP005", node);
-            }
-
             private static bool IsNull(ExpressionSyntax e) => Unwrap(e).IsKind(SyntaxKind.NullLiteralExpression);
 
             // ---- デリゲート -----------------------------------------------------------

@@ -26,6 +26,7 @@ namespace UdonSharpPlus.Tests
         private readonly HashSet<Assembly> _externSet;
         private readonly Dictionary<string, Assembly> _lookup;
         private readonly string _fileName;
+        private readonly string _directory;
 
         public readonly Assembly Assembly;
 
@@ -69,6 +70,10 @@ namespace UdonSharpPlus.Tests
             Method(resolver, "GetAssemblyFromMetadata").Invoke(null, new object[] { null });   // 引く表を作らせる
             _lookup = (Dictionary<string, Assembly>)(resolver.GetField("_assemblyNameLookup", All) ?? throw new MissingMemberException(resolver.FullName, "_assemblyNameLookup")).GetValue(null);
             _lookup[_fileName] = Assembly;
+
+            // 本パッケージの検査（#280）が、UdonSharp がコンパイルしないスクリプトのアセンブリ（Library/ScriptAssemblies）と同じに扱う
+            _directory = dir;
+            UdonUnsupportedCheck.ScriptAssemblyDirectories.Add(_directory);
         }
 
         public void Dispose()
@@ -76,6 +81,7 @@ namespace UdonSharpPlus.Tests
             _references.Remove(_reference);
             _externSet.Remove(Assembly);
             _lookup.Remove(_fileName);
+            UdonUnsupportedCheck.ScriptAssemblyDirectories.Remove(_directory);
         }
     }
 }

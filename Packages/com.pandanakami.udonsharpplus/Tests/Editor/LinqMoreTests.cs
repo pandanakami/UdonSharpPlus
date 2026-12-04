@@ -43,18 +43,19 @@ public class LinqMore : UdonSharpBehaviour
                 (body.StartsWith("Take(") ? Head : Head.Replace(TakeDeclaration, "")) + body + "\n    }\n}"));
 
         /// <summary>
-        /// IEnumerable&lt;T&gt; の型は、使わなくても、宣言しただけで U# のエラー（TypeResolverException）になる（collections.md）。
-        /// 文言は #280
+        /// IEnumerable&lt;T&gt; の型は、使わなくても、宣言しただけで U# のエラー（TypeResolverException）になる（collections.md）ので、
+        /// 宣言の位置に本パッケージのエラーを出す（#280）
         /// </summary>
         [TestCase("private void Show(IEnumerable<int> xs) { }")]
         [TestCase("private IEnumerable<int> _xs;")]
         [TestCase("private void Show() { IEnumerable<int> xs = null; UnityEngine.Debug.Log(xs == null); }")]
-        public void DeclaringEnumerableTypeIsAnUdonSharpError(string member)
+        public void DeclaringEnumerableTypeIsAnError(string member)
         {
             CompileResult r = UdonSharpTestCompiler.Compile(new TestSource("Decl.cs",
                 "using System.Collections.Generic;\nusing UdonSharp;\npublic class Decl : UdonSharpBehaviour\n{\n    " + member + "\n}"));
-            Assert.That(r.Diagnostics.Any(d => d.Contains("Type referenced by 'SystemCollectionsGenericIEnumerableSystemInt32' could not be resolved")),
-                string.Join("\n", r.Diagnostics));
+            var errors = r.Diagnostics.Where(d => d.StartsWith("Error")).ToList();
+            Assert.That(errors.Count, Is.EqualTo(1), string.Join(System.Environment.NewLine, r.Diagnostics));
+            Assert.That(errors[0], Does.Contain("Decl.cs(5,").And.Contain("IEnumerable<T> は Udon にない型なので、変数・フィールド・引数・戻り値の型には使えません"));
         }
 
         // #142：添字付きのラムダ

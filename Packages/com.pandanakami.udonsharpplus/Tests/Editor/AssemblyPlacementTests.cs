@@ -197,6 +197,9 @@ namespace ExtLib
             "public class Unused { public int Run() { var p = new ExtPlain(); IExt e = null; ExtDel d = x => x; var b = new ExtBox<int>(1); var s = new ExtStruct(); return p.Get() + ExtStatic.Twice(1) + d(1) + b.Val + s.X + 3.Ext() + (e == null ? 0 : e.Area()); } }\n" +
             "public class Mono : MonoBehaviour { public ExtMono m; void Start() { var p = new ExtPlain(); ExtDel d = x => x; Debug.Log(p.Get() + d(1)); } }\n",
             TestName = "External_OnlyInTypesUnrelatedToUdonSharp")]
+        // enum の値を定数のまま int にするのは、UdonSharp でも通る（#280 のエラーにしない）
+        [TestCase("Debug.Log((int)ExtEnum.B); int k = (int)ExtLib.ExtEnum.C; const int K = (int)ExtEnum.A; Debug.Log(k + K + nameof(ExtEnum));", "", TestName = "External_EnumAsIntConstant")]
+        [TestCase("int n = 1; switch (n) { case (int)ExtEnum.A: Debug.Log(0); break; case (int)ExtEnum.B: Debug.Log(1); break; }", "", TestName = "External_EnumConstantInCaseLabel")]
         public void ExternalTypesThatCompile(string body, string extra)
         {
             using (new ExternalAssembly(External))
@@ -217,13 +220,25 @@ namespace ExtLib
         [TestCase("Debug.Log(b.U);", "", "Field is not exposed to Udon: 'b.U'", TestName = "External_UdonSharpBehaviourInNonUdonSharpAssembly")]
         [TestCase("var h = new Helper(); Debug.Log(h.Run());", "public class Helper { public int Run() { return new ExtPlain().Get(); } }\n", "Method is not exposed to Udon: 'new global::ExtLib.ExtPlain()'", TestName = "External_PlainClassFromUsedPlainClass")]
         [TestCase("var d = new Der(); Debug.Log(d.D);", "public class Der : ExtBase { public int D = 2; }\n", "ExtBase を継承したクラスは、UdonSharpBehaviour の中で使えません", TestName = "External_DerivedFromExternalClass")]
-        // enum も Udon にない外部の型で、UASM の組み立てで型が解決できない（本物の U# でも同じ。#285 で、テスト用のコンパイラーが組み立てるようになって分かった）
-        [TestCase("ExtEnum e = ExtEnum.B; if (e == ExtEnum.C) Debug.Log((int)e); switch (e) { case ExtEnum.A: break; }", "", "Type referenced by 'ExtLibExtEnum' could not be resolved", TestName = "External_Enum")]
-        [TestCase("var h = new Helper(); Debug.Log(h.Run());", "public class Helper { public ExtEnum E; public int Run() { return ExtStatic.K + (int)E; } }\n", "Type referenced by 'ExtLibExtEnum' could not be resolved", TestName = "External_EnumInUsedPlainClass")]
+        // enum・インタフェース・デリゲートは Udon にない外部の型で、UdonSharp のままだと UASM の組み立ての TypeResolverException（#285）・
+        // 内部の例外・ラムダの node type のエラーになり、原因が分からないので、本パッケージのエラーにする（#280）
+        [TestCase("ExtEnum e = ExtEnum.B; if (e == ExtEnum.C) Debug.Log((int)e); switch (e) { case ExtEnum.A: break; }", "", "'ExtEnum' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）の enum で", TestName = "External_Enum")]
+        [TestCase("var h = new Helper(); Debug.Log(h.Run());", "public class Helper { public ExtEnum E; public int Run() { return ExtStatic.K + (int)E; } }\n", "'ExtEnum' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）の enum で", TestName = "External_EnumInUsedPlainClass")]
+        [TestCase("var e = ExtEnum.B; Debug.Log(e == ExtEnum.C);", "", "'ExtEnum' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）の enum で", TestName = "External_EnumInVar")]
+        [TestCase("Debug.Log(ExtEnum.B.ToString());", "", "'ExtEnum' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）の enum で", TestName = "External_EnumValueMethod")]
+        [TestCase("Debug.Log(ExtLib.ExtEnum.B);", "", "'ExtEnum' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）の enum で", TestName = "External_EnumBoxedQualified")]
+        [TestCase("IExt e = null; Debug.Log(e == null);", "", "'IExt' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）のインタフェースで", TestName = "External_InterfaceVariable")]
+        [TestCase("IExt e = this; Debug.Log(e.Area());", "", "'IExt' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）のインタフェースで", TestName = "External_InterfaceImplementedByBehaviour")]
+        [TestCase("IExt e = new Sq(); Debug.Log(e.Area());", "public class Sq : IExt { public int Area() { return 4; } }\n", "'IExt' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）のインタフェースで", TestName = "External_InterfaceImplementedByPlainClass")]
+        [TestCase("ExtDel d = x => x; Debug.Log(d(1));", "", "'ExtDel' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）のデリゲート型で", TestName = "External_DelegateLambda")]
+        [TestCase("Run(null);", "", "'ExtDel' は、UdonSharp がコンパイルしないアセンブリ（U# Assembly Definition のない asmdef・プラグイン・パッケージ）のデリゲート型で", TestName = "External_DelegateParameter")]
         public void ExternalTypesThatAreErrors(string body, string extra, string message)
         {
-            string fields = body.Contains("m.M") ? "public ExtMono m; " : body.Contains("b.U") ? "public ExtBehaviour b; " : "";
+            string fields = body.Contains("m.M") ? "public ExtMono m; " : body.Contains("b.U") ? "public ExtBehaviour b; "
+                : body.Contains("Run(null)") ? "private void Run(ExtDel d) { } " : "";
             string source = Behaviour(body, extra).Replace("    private void Start()", "    " + fields + "\n    private void Start()");
+            if (body.Contains("IExt e = this"))
+                source = source.Replace(": UdonSharpBehaviour", ": UdonSharpBehaviour, IExt").Replace("    private void Start()", "    public int Area() { return 1; }\n    private void Start()");
             using (new ExternalAssembly(External))
                 AssertError(message, new TestSource("ExtUser.cs", source));
         }
