@@ -895,6 +895,28 @@ public class NoticedHelper
             Assert.That(Count(inc, ": USP001: "), Is.EqualTo(0), "直したファイルの古い注意は出ない");
         }
 
+        /// <summary>
+        /// 前回の結果を使ったファイルで U# が出すエラー（本パッケージの検査をすり抜けたもの）も、全部を書き換えたときと同じ位置・文で、1 回だけ出る（#279）
+        /// </summary>
+        [Test]
+        public void UdonSharpErrorsOfReusedFilesKeepTheirPosition()
+        {
+            const string bad = "using System.Collections.Generic; using UdonSharp;\npublic class BadUser : UdonSharpBehaviour\n{\n    private List<int> _l = new List<int> { 1 };\n    private void Start()\n    {\n        var t = (1, \"a\");\n        System.IO.File.Exists(\"x\");\n    }\n}";
+            TestSource[] Files(string user) => new[] { new TestSource("IncUser.cs", user), new TestSource("Counter.cs", CounterSource), new TestSource("BadUser.cs", bad) }
+                .Concat(Enumerable.Range(0, 4).Select(i => new TestSource($"EPad{i}.cs",
+                    $"using UdonSharp;\npublic class EPad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
+            string[] Errors(CompileResult r) => r.Diagnostics.Where(d => d.Contains("File.Exists")).ToArray();
+
+            CompileResult full = CompileWithNotices("base", Files(User));
+            Assert.That(Errors(full).Length, Is.EqualTo(1), string.Join("\n", full.Diagnostics));
+            Assert.That(Errors(full)[0], Does.Contain("BadUser.cs(8,"));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            CompileResult inc = CompileWithNotices("inc", Files(User.Replace("_counter.Add(1);", "_counter.Add(5);")));
+            Assert.That(IncrementalLowering.LastSummary, Does.StartWith("incremental (changed 1, rewritten 1,"));
+            Assert.That(Errors(inc), Is.EqualTo(Errors(full)), string.Join("\n", inc.Diagnostics));
+        }
+
         /// <summary>前回の結果を使ったファイルの位置の印（SourceMap）が、表に戻り、そのファイルを指す（エラー・例外の位置のため）</summary>
         [Test]
         public void MarkersOfReusedFilesPointToTheirFiles()
