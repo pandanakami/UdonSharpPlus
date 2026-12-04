@@ -24,6 +24,7 @@ Fixes
 - An error reported after a multi-line expression (such as a collection initializer) that held U+2028, U+2029 or U+0085 inside a verbatim string or a block comment pointed one line too low.
 - A `public` field of an interface array type (`public IShape[] targets;`) without an initializer started as an empty array instead of `null`, so `== null` was `false`. It is no longer serialized, like arrays of plain classes and delegates.
 - In an `UdonSharpBehaviour` that does not use coroutines or `async`, a `Coroutine` / `IEnumerator` field, parameter or local (also inside a plain class it uses) and a `CancellationToken` / `CancellationTokenSource` field stopped every UdonSharp compile with an internal `TypeResolverException`. Their types are now rewritten in any behaviour, and a `public Coroutine[]` starts as `null`.
+- Some errors pointed to the wrong column: an UdonSharp error (such as a method Udon does not expose) on a line UdonSharp Plus rewrote (a line that also has a collection initializer, a tuple or a lambda) gave the column in the rewritten line, often past the end of the line; inside a plain class used from UdonSharp, an UdonSharp error in a property accessor pointed before the statement, one in a method written on one line pointed to the middle of the line, and one on a rewritten line pointed past the statement; and an UdonSharp Plus error inside a generic class pointed to the start of the statement instead of the expression. Also, inside plain and generic classes, an error in a statement written over several lines (a LINQ chain, a long condition) pointed to the first line of the statement. They now point to the expression in your source.
 
 ### 日本語
 
@@ -44,6 +45,7 @@ Fixes
 - 逐語的文字列やブロックコメントの中に U+2028・U+2029・U+0085 のある、複数行の式（コレクションの初期化子など）のあとのエラーが、1 行下を指していました。
 - 初期化子のない `public` のインタフェース型の配列のフィールド（`public IShape[] targets;`）が、`null` ではなく空の配列で始まり、`== null` が `false` になっていました。普通のクラス・デリゲートの配列と同じく、シリアライズしないようにしました。
 - コルーチン・`async` を使わない `UdonSharpBehaviour` の `Coroutine`・`IEnumerator` のフィールド・引数・ローカル変数（使う普通のクラスの中も）と、`CancellationToken`・`CancellationTokenSource` のフィールドが、UdonSharp の内部のエラー（`TypeResolverException`）になり、すべてのコンパイルが止まっていました。どのビヘイビアでも型を書き換えるようにし、`public Coroutine[]` も `null` で始まるようにしました。
+- 一部のエラーの列がずれていました。UdonSharp Plus が書き換えた行（コレクションの初期化子・タプル・ラムダと同じ行）で UdonSharp が出すエラー（Udon にないメソッドなど）は、書き換えたあとの行の列になり、行の長さを超えることもありました。UdonSharp から使う普通のクラスの中では、UdonSharp が出すエラーが、プロパティのアクセサーの中では文の頭より前を、1 行に書いたメソッドの中では行の途中を、書き換えた行では文より後ろを指していました。ジェネリッククラスの中の UdonSharp Plus のエラーは、式ではなく文の頭を指していました。また、普通のクラス・ジェネリッククラスの中で、複数行に書いた文（LINQ のつなぎ・長い条件）の中のエラーは、文の最初の行を指していました。どれも、元のソースの式を指すようにしました。
 
 ## [0.1.7]
 

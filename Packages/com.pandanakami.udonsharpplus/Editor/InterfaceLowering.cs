@@ -91,7 +91,17 @@ namespace UdonSharpPlus
                 {
                     var watch = System.Diagnostics.Stopwatch.StartNew();
                     LoweringProgress.Begin();   // 右下の進捗バー（#256）
+                    var before = new Dictionary<object, SyntaxTree>();
+                    foreach (object b in bindings)
+                        before[b] = (SyntaxTree)treeField.GetValue(b);
                     ProcessCore(bindings, treeField, sourceTextField, context);
+                    // U# が出すエラーの位置（書き換えたあとの tree）の列を、元の行の列に戻すため、書き換える前のソースを覚えておく（#287）
+                    foreach (object b in bindings)
+                    {
+                        var lowered = (SyntaxTree)treeField.GetValue(b);
+                        if (before.TryGetValue(b, out SyntaxTree source) && !ReferenceEquals(source, lowered) && source != null)
+                            SourceMap.RegisterOriginal(lowered, source.GetText());
+                    }
                     if (IncrementalLowering.LogEnabled)
                         UnityEngine.Debug.Log($"[UdonSharpPlus] {Loc.T("書き換えの時間", "Lowering time")}: {watch.ElapsedMilliseconds} ms ({bindings.Length} files)");
                 }
@@ -153,6 +163,7 @@ namespace UdonSharpPlus
             for (int i = 0; i < fileKeys.Length; i++)
                 fileKeys[i] = (UdonSharpInternals.BindingFilePath?.GetValue(bindings.GetValue(i)) as string)?.Replace('\\', '/') ?? "#" + i;
             SourceMap.SetFileKeys(fileKeys);
+            SourceMap.SetSources(original);
 
             // コンパイル時の注意（#118）。書き換える前の元のソースから探し、最後にエラーがなければ出す
             LoweringProgress.Enter(LoweringProgress.Stage.Notices);
@@ -748,9 +759,9 @@ namespace UdonSharpPlus
                 foreach (var entry in _entries.OrderBy(e => e.IsError))
                 {
                     // 汎用クラスのコピーの中なら、元のクラスの位置に戻す（#52）
-                    SourceMap.Entry source = SourceMap.Find(entry.Location);
+                    SourceMap.Entry source = SourceMap.Find(entry.Location, out int anchor);
                     Location location = source != null && source.TreeIndex >= 0 && source.TreeIndex < targets.Count
-                        ? SourceMap.ToLocation(source, targets[source.TreeIndex]) ?? Remap(entry.Location, targets)
+                        ? SourceMap.ToLocation(source, targets[source.TreeIndex], entry.Location, anchor) ?? Remap(entry.Location, targets)
                         : Remap(entry.Location, targets);
                     string message = source != null && !ReferenceEquals(location, entry.Location)
                         ? entry.Message + SourceMap.Describe(source)
@@ -801,8 +812,10 @@ namespace UdonSharpPlus
                 if (start.Line >= lines.Count)
                     return location;
 
+                // 途中の段の tree の列は、前の段で書き換えた行なら、書き換える前の列に戻す（#287）
+                int character = SourceMap.SourceCharacter(location.SourceTree, location.SourceSpan.Start);
                 var line = lines[start.Line];
-                int position = line.Start + Math.Min(start.Character, line.End - line.Start);
+                int position = line.Start + Math.Min(character, line.End - line.Start);
                 return Location.Create(target, new Microsoft.CodeAnalysis.Text.TextSpan(position, 0));
             }
         }

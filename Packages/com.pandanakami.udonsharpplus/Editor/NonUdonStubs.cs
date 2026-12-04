@@ -309,7 +309,10 @@ namespace UdonSharpPlus
                     result = result.WithBody(Block(node.Body));
                 if (node.ExpressionBody != null)
                     result = result.WithExpressionBody(Arrow(node.ExpressionBody));
-                return result;
+                // 足りない行は、プロパティのうしろではなく、このアクセサーのうしろに足す。プロパティのうしろだと、アクセサーより後ろの行
+                // （次のアクセサー・プロパティの閉じ括弧）が上にずれ、元の行と書き換えたあとの行の長さが合わなくなる。U# のエラーの列は、
+                // 書き換えたあとの行の長さで切られるので、getter の中のエラーが文の頭より前を指していた（#287）
+                return ReferenceEquals(result, node) ? node : SourceMap.KeepLineCount(result, node);
             }
 
             public override SyntaxNode VisitPropertyDeclaration(PropertyDeclarationSyntax node)
@@ -359,10 +362,26 @@ namespace UdonSharpPlus
             }
 
             private static BlockSyntax Block(BlockSyntax body) =>
-                ThrowBlock.WithLeadingTrivia(body.GetLeadingTrivia()).WithTrailingTrivia(body.GetTrailingTrivia());
+                ThrowBlock.WithLeadingTrivia(body.GetLeadingTrivia()).WithTrailingTrivia(KeepWidth(ThrowBlock, body).AddRange(body.GetTrailingTrivia()));
 
             private static ArrowExpressionClauseSyntax Arrow(ArrowExpressionClauseSyntax arrow) =>
-                arrow.WithExpression(ThrowExpression.WithLeadingTrivia(arrow.Expression.GetLeadingTrivia()).WithTrailingTrivia(arrow.Expression.GetTrailingTrivia()));
+                arrow.WithExpression(ThrowExpression.WithLeadingTrivia(arrow.Expression.GetLeadingTrivia())
+                    .WithTrailingTrivia(KeepWidth(ThrowExpression, arrow.Expression).AddRange(arrow.Expression.GetTrailingTrivia())));
+
+            /// <summary>
+            /// 空にした本体が、元の本体の最初の行より短ければ、その差の空白（行を元の長さ以上に保つ）。U# のエラーの位置は、元の行・列を
+            /// 書き換えたあとの同じ行に当てはめ、列は行の長さで切るので、1 行のメソッドの中のエラーが行の途中を指していた（#287）
+            /// </summary>
+            private static SyntaxTriviaList KeepWidth(SyntaxNode replacement, SyntaxNode original)
+            {
+                if (original.SyntaxTree == null)
+                    return SyntaxFactory.TriviaList();
+                var text = original.SyntaxTree.GetText();
+                int firstLineEnd = text.Lines.GetLineFromPosition(original.SpanStart).End;
+                int width = System.Math.Min(original.Span.End, firstLineEnd) - original.SpanStart;
+                int missing = width - replacement.Span.Length;
+                return missing > 0 ? SyntaxFactory.TriviaList(SyntaxFactory.Whitespace(new string(' ', missing))) : SyntaxFactory.TriviaList();
+            }
         }
     }
 }

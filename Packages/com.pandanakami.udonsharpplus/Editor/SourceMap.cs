@@ -61,6 +61,13 @@ namespace UdonSharpPlus
             {
                 trailing.Add(Microsoft.CodeAnalysis.CSharp.SyntaxFactory.EndOfLine("\n"));
                 int width = lines[span.StartLinePosition.Line + i + 1].Span.Length;
+                // 前の段で書き換えた行は、書き換える前の行より短いことがある。列を切らないよう、長いほうにする（#287）
+                int index = IndexOf(original.SyntaxTree);
+                Microsoft.CodeAnalysis.Text.SourceText source;
+                lock (Gate)
+                    source = index >= 0 && index < _sources.Count ? _sources[index] : null;
+                if (source != null && span.StartLinePosition.Line + i + 1 < source.Lines.Count)
+                    width = System.Math.Max(width, source.Lines[span.StartLinePosition.Line + i + 1].Span.Length);
                 if (width > 0)
                     trailing.Add(Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Whitespace(new string(' ', width)));
             }
@@ -97,7 +104,43 @@ namespace UdonSharpPlus
                 _entries = new Dictionary<long, Entry>();
                 _fileKeys = new string[0];
                 _treeIndex = new Dictionary<SyntaxTree, int>();
+                _sources = new Microsoft.CodeAnalysis.Text.SourceText[0];
             }
+        }
+
+        private static IReadOnlyList<Microsoft.CodeAnalysis.Text.SourceText> _sources = new Microsoft.CodeAnalysis.Text.SourceText[0];
+
+        /// <summary>書き換える前の tree（binding の並び）。印に記録する列を、書き換える前の列にするため（#287）</summary>
+        public static void SetSources(IReadOnlyList<SyntaxTree> trees)
+        {
+            var texts = new Microsoft.CodeAnalysis.Text.SourceText[trees.Count];
+            for (int i = 0; i < texts.Length; i++)
+                texts[i] = trees[i].GetText();
+            lock (Gate)
+                _sources = texts;
+        }
+
+        /// <summary>
+        /// tree（書き換えの途中の段の tree）の position の、書き換える前のソースの列。書き換えでは行数を変えないので行は同じで、
+        /// 前の段で書き換えた行（List の初期化子・タプルと同じ行など）なら、行のトークンを突き合わせて列を戻す（#287）。
+        /// 戻さないと、あとの段の写し（普通のクラス）の印が、書き換えたあとの行の列を指していた
+        /// </summary>
+        internal static int SourceCharacter(SyntaxTree tree, int position)
+        {
+            var text = tree.GetText();
+            var line = text.Lines.GetLineFromPosition(position);
+            int character = position - line.Start;
+            int index = IndexOf(tree);
+            Microsoft.CodeAnalysis.Text.SourceText source;
+            lock (Gate)
+                source = index >= 0 && index < _sources.Count ? _sources[index] : null;
+            if (source == null || ReferenceEquals(source, text) || line.LineNumber >= source.Lines.Count)
+                return character;
+            var sourceLine = source.Lines[line.LineNumber];
+            if (text.ToString(line.Span) == source.ToString(sourceLine.Span))
+                return character;
+            int mapped = ColumnAlignment.Map(text, line.Start, line.End, position, source, sourceLine.Start, sourceLine.End);
+            return mapped < 0 ? character : mapped - sourceLine.Start;
         }
 
         /// <summary>書き換えの各段の tree を、binding の番号と結び付ける</summary>
@@ -156,7 +199,7 @@ namespace UdonSharpPlus
                 if (node is Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax type
                     && type.Identifier.ValueText.StartsWith("__", System.StringComparison.Ordinal))
                     return original.SpanStart - type.SpanStart;
-            return span.StartLinePosition.Character;
+            return original.SyntaxTree != null ? SourceCharacter(original.SyntaxTree, original.SpanStart) : span.StartLinePosition.Character;
         }
 
         /// <summary>
@@ -190,7 +233,7 @@ namespace UdonSharpPlus
                 TreeIndex = IndexOf(original.SyntaxTree),
                 FileKey = KeyOf(original.SyntaxTree),
                 Line = span.StartLinePosition.Line,
-                Character = span.StartLinePosition.Character,
+                Character = original.SyntaxTree != null ? SourceCharacter(original.SyntaxTree, original.SpanStart) : span.StartLinePosition.Character,
                 InPlace = true,
             });
         }
@@ -309,8 +352,12 @@ namespace UdonSharpPlus
             trivia.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.MultiLineCommentTrivia) && MarkerPattern.IsMatch(trivia.ToString());
 
         /// <summary>生成コードの中の位置なら、元の位置。そうでなければ null</summary>
-        public static Entry Find(Location location)
+        public static Entry Find(Location location) => Find(location, out _);
+
+        /// <summary>生成コードの中の位置なら、元の位置。anchor は、印の付いたノードの先頭（location と同じ tree の位置）</summary>
+        public static Entry Find(Location location, out int anchor)
         {
+            anchor = -1;
             if (location == null || !location.IsInSource)
                 return null;
 
@@ -334,7 +381,10 @@ namespace UdonSharpPlus
                     continue;
                 Entry entry = EntryOf(found.Leading) ?? EntryOf(found.PreviousTrailing);
                 if (entry != null)
+                {
+                    anchor = node.SpanStart;
                     return entry;
+                }
             }
             return null;
         }
@@ -448,13 +498,96 @@ namespace UdonSharpPlus
         }
 
         /// <summary>元の位置を、同じファイルの tree（U# が持っているもの）の Location にする</summary>
-        public static Location ToLocation(Entry entry, SyntaxTree tree)
+        public static Location ToLocation(Entry entry, SyntaxTree tree) => ToLocation(entry, tree, null, -1);
+
+        /// <summary>
+        /// 元の位置を、同じファイルの tree の Location にする。from（生成コードの中の位置）と anchor（印の付いたノードの先頭。Find が返す）を渡すと、
+        /// 印の位置（文の頭）ではなく、文の中の from に当たる元の位置にする（#287）。元のソースと突き合わせられなければ、印の位置
+        /// </summary>
+        public static Location ToLocation(Entry entry, SyntaxTree tree, Location from, int anchor)
         {
             var lines = tree.GetText().Lines;
             if (entry.Line >= lines.Count)
                 return null;
-            var line = lines[entry.Line];
-            int position = line.Start + System.Math.Min(entry.Character, line.End - line.Start);
+            int line = entry.Line, character = entry.Character;
+            if (from != null && from.IsInSource && anchor >= 0 && anchor <= from.SourceSpan.Start)
+            {
+                Microsoft.CodeAnalysis.Text.SourceText original = OriginalText(tree);
+                if (entry.Line < original.Lines.Count)
+                {
+                    var originalLine = original.Lines[entry.Line];
+                    int originalStart = originalLine.Start + System.Math.Min(entry.Character, originalLine.End - originalLine.Start);
+                    Microsoft.CodeAnalysis.Text.SourceText copy = from.SourceTree.GetText();
+                    // 写しは、文ごとに印を置く。次の印までが、この文
+                    int copyEnd = copy.ToString().IndexOf("/*cus@", from.SourceSpan.Start, System.StringComparison.Ordinal);
+                    int copyLineEnd = copy.Lines.GetLineFromPosition(from.SourceSpan.Start).End;
+                    if (copyEnd < 0 || copyEnd > copyLineEnd)
+                        copyEnd = copyLineEnd;
+                    int originalEnd = System.Math.Min(original.Length, originalStart + 2 * (copyEnd - anchor) + 64);
+                    int mapped = ColumnAlignment.Map(copy, anchor, copyEnd, from.SourceSpan.Start, original, originalStart, originalEnd);
+                    if (mapped >= 0)
+                    {
+                        var at = original.Lines.GetLinePosition(mapped);
+                        line = at.Line;
+                        character = at.Character;
+                    }
+                }
+            }
+            if (line >= lines.Count)
+                return null;
+            var target = lines[line];
+            int position = target.Start + System.Math.Min(character, target.End - target.Start);
+            return Location.Create(tree, new Microsoft.CodeAnalysis.Text.TextSpan(position, 0));
+        }
+
+        // ---- 書き換える前のソース（#287）：U# の位置（書き換えたあとの tree）の列を、元の行の列に戻すため ----
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SyntaxTree, Microsoft.CodeAnalysis.Text.SourceText> Originals =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<SyntaxTree, Microsoft.CodeAnalysis.Text.SourceText>();
+
+        /// <summary>書き換えたあとの tree（U# に渡すもの）に、書き換える前のソースを結び付ける</summary>
+        public static void RegisterOriginal(SyntaxTree lowered, Microsoft.CodeAnalysis.Text.SourceText original)
+        {
+            if (lowered == null || original == null)
+                return;
+            lock (Gate)
+            {
+                Originals.Remove(lowered);
+                Originals.Add(lowered, original);
+            }
+        }
+
+        /// <summary>tree の、書き換える前のソース（結び付けていなければ、tree のソース）</summary>
+        public static Microsoft.CodeAnalysis.Text.SourceText OriginalText(SyntaxTree tree)
+        {
+            lock (Gate)
+                return Originals.TryGetValue(tree, out var original) ? original : tree.GetText();
+        }
+
+        /// <summary>
+        /// 書き換えたあとの tree（印のない位置）の位置を、書き換える前のソースの同じ行の位置にする（#287）。
+        /// 書き換えでは行数を変えないので行は同じで、列だけを、行のトークンを突き合わせて戻す。元のソースがない・行が同じ・突き合わせられないときは null
+        /// </summary>
+        public static Location ToOriginalColumn(Location location)
+        {
+            if (location == null || !location.IsInSource)
+                return null;
+            SyntaxTree tree = location.SourceTree;
+            Microsoft.CodeAnalysis.Text.SourceText original;
+            lock (Gate)
+                if (!Originals.TryGetValue(tree, out original))
+                    return null;
+            var text = tree.GetText();
+            var line = text.Lines.GetLineFromPosition(location.SourceSpan.Start);
+            if (line.LineNumber >= original.Lines.Count)
+                return null;
+            var originalLine = original.Lines[line.LineNumber];
+            if (text.ToString(line.Span) == original.ToString(originalLine.Span))
+                return null;
+            int mapped = ColumnAlignment.Map(text, line.Start, line.End, location.SourceSpan.Start, original, originalLine.Start, originalLine.End);
+            if (mapped < 0)
+                return null;
+            int position = line.Start + System.Math.Min(mapped - originalLine.Start, line.End - line.Start);
             return Location.Create(tree, new Microsoft.CodeAnalysis.Text.TextSpan(position, 0));
         }
     }

@@ -10,7 +10,7 @@ namespace UdonSharpPlus.Tests
     /// <summary>
     /// エラーの位置の網羅（#279、#271 の軸 8）。書く場所（UdonSharpBehaviour・書き換えの多い行・ラムダ・コルーチン・async・普通のクラス・ジェネリック・
     /// partial の別の部分・static クラス・インタフェースの実装・演算子など）ごとに、本パッケージのエラー・注意と、本パッケージの検査をすり抜けて U# が出すエラーが、
-    /// 元のファイル・行・列（印 /*@*/ のうしろ。U# が出すエラーは文の中）を指し、1 回だけ出ることを確かめる
+    /// 元のファイル・行・列（印 /*@*/ のうしろ。U# が出すエラーは、U# が指す引数）を指し、1 回だけ出ることを確かめる
     /// </summary>
     public class ErrorLocationTests
     {
@@ -36,6 +36,15 @@ namespace UdonSharpPlus.Tests
             ("PlainClassOperator", new[] { "Vec.cs", Head + "public class Vec\n{\n    public int X;\n    public static Vec operator +(Vec a, Vec b)\n    {\n        {X}\n        return a;\n    }\n}\n", "SUser.cs", Usb("var v = new Vec() + new Vec();") }),
             ("PlainClassProperty", new[] { "Helper.cs", Head + "public class Helper\n{\n    public int P\n    {\n        get\n        {\n            {X}\n            return 1;\n        }\n    }\n}\n", "SUser.cs", Usb("Debug.Log(new Helper().P);") }),
             ("PlainClassConstructor", new[] { "Helper.cs", Head + "public class Helper\n{\n    public int V;\n    public Helper()\n    {\n        {X}\n    }\n}\n", "SUser.cs", Usb("new Helper();") }),
+            // #287 で足した、似たケース
+            ("PlainClassSetter", new[] { "Helper.cs", Head + "public class Helper\n{\n    private int _v;\n    public int P\n    {\n        get { return _v; }\n        set\n        {\n            {X}\n            _v = value;\n        }\n    }\n}\n", "SUser.cs", Usb("var h = new Helper(); h.P = 1;") }),
+            ("PlainClassGetterBeforeSetter", new[] { "Helper.cs", Head + "public class Helper\n{\n    private int _v;\n    public int P\n    {\n        get\n        {\n            {X}\n            return _v;\n        }\n        set { _v = value; }\n    }\n}\n", "SUser.cs", Usb("var h = new Helper(); h.P = 1; Debug.Log(h.P);") }),
+            ("StaticClassProperty", new[] { "Util.cs", Head + "public static class Util\n{\n    public static int P\n    {\n        get\n        {\n            {X}\n            return 1;\n        }\n    }\n}\n", "SUser.cs", Usb("Debug.Log(Util.P);") }),
+            ("PlainClassBusyLine", new[] { "Helper.cs", Head + "public class Helper\n{\n    public void Run()\n    {\n        var l = new List<int> { 1 }; var t = (1, \"a\"); Func<int, int> f = x => x + 1; {X} Debug.Log(l.Count + t.Item2 + f(1));\n    }\n}\n", "SUser.cs", Usb("new Helper().Run();") }),
+            ("GenericClassBusyLine", new[] { "Box.cs", Head + "public class Box<T>\n{\n    public T V;\n    public void Run()\n    {\n        var l = new List<int> { 1 }; var t = (1, \"a\"); Func<int, int> f = x => x + 1; {X} Debug.Log(l.Count + t.Item2 + f(1));\n    }\n}\n", "SUser.cs", Usb("new Box<int>().Run(); new Box<string>().Run();") }),
+            ("GenericClassAfterT", new[] { "Box.cs", Head + "public class Box<T>\n{\n    public T V;\n    public void Run()\n    {\n        T w = V; {X}\n    }\n}\n", "SUser.cs", Usb("new Box<int>().Run(); new Box<string>().Run();") }),
+            ("GenericMethod", new[] { "Util.cs", Head + "public static class Util\n{\n    public static void Run<T>(T v)\n    {\n        {X}\n    }\n}\n", "SUser.cs", Usb("Util.Run(1); Util.Run(\"a\");") }),
+            ("BehaviourBusyLineTwice", new[] { "SUser.cs", Usb("var l = new List<int> { 1 }; var m = new List<int> { 2 }; {X} var t = (1, \"a\"); Debug.Log(l.Count + m.Count + t.Item2);") }),
             ("PlainClassUsedByTwoBehaviours", new[] { "Helper.cs", Head + "public class Helper\n{\n    public void Run()\n    {\n        {X}\n    }\n}\n", "SUser.cs", Usb("new Helper().Run();"), "SUser2.cs", Usb("new Helper().Run();").Replace("SUser", "SUser2") }),
         };
 
@@ -47,13 +56,8 @@ namespace UdonSharpPlus.Tests
             ("Notice", "var nl = new List<int>(); var q = nl." + Mark + "Where(x => x > 0);", ": USP001: "),
         };
 
-        // 行は合うが、列がずれる（#287 で直す）。直ったら、ここから消す
-        private static readonly HashSet<string> KnownColumnNg = new HashSet<string>
-        {
-            "BehaviourBusyLine_UdonSharp",       // 書き換えたあとの行の列のまま（元の行の長さを超える）
-            "PlainClassProperty_UdonSharp",      // 文の頭より前を指す
-            "GenericClassTwoTypes_Plus",         // 式ではなく文の頭を指す（ほかの写しは式を指す）
-        };
+        // 行は合うが、列がずれる既知のもの（#279 で見つけた 3 件は #287 で直した）。直ったら、ここから消す
+        private static readonly HashSet<string> KnownColumnNg = new HashSet<string>();
 
         private const string Head = "using System; using System.Collections; using System.Collections.Generic; using System.Linq; using Cysharp.Threading.Tasks; using UdonSharp; using UnityEngine;\n";
 
@@ -116,8 +120,8 @@ namespace UdonSharpPlus.Tests
             string name = place + "_" + error;
             bool ok = m.Groups[1].Value == file && line == at.Line + 1 &&
                       (e.Name == "UdonSharp"
-                          // U# が自分で出すエラーは、文の中のどこか（書き換えない行では引数、書き換えた行では文の頭）
-                          ? col >= statement.Character + 1 && col <= statement.Character + 1 + e.Code.Length - Mark.Length
+                          // U# が自分で出すエラーは、U# が指す引数（"x"）。書き換えた行・写しの中でも、元の行の同じ位置に戻す（#287）
+                          ? col == statement.Character + 1 + e.Code.Replace(Mark, "").IndexOf("\"x\"", StringComparison.Ordinal)
                           : col == at.Character + 1);
             if (KnownColumnNg.Contains(name))
             {

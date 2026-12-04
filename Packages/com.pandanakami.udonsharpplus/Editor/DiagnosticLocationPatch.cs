@@ -26,6 +26,8 @@ namespace UdonSharpPlus
         private static MethodInfo _addWithLocation;
 
         // コンパイル（CompilationContext）ごとに、戻した診断の重複を覚えておく
+        [ThreadStatic] private static bool _forwarding;
+
         private static readonly ConditionalWeakTable<object, HashSet<string>> Reported = new ConditionalWeakTable<object, HashSet<string>>();
 
         public static void Apply(Harmony harmony)
@@ -41,6 +43,8 @@ namespace UdonSharpPlus
         // 引数名は元のメソッドと一致させる（Harmony は名前で対応づける）
         private static bool PrefixLocation(object __instance, object severity, ref Location location, ref string message)
         {
+            if (_forwarding)
+                return true;   // PrefixNode が、戻した位置で登録している
             try
             {
                 Location mapped = Map(__instance, location, ref message);
@@ -65,7 +69,17 @@ namespace UdonSharpPlus
                 if (mapped == null)
                     return true;
                 if (FirstTime(__instance, severity, mapped, message))
-                    _addWithLocation.Invoke(__instance, new[] { severity, mapped, message });
+                {
+                    _forwarding = true;
+                    try
+                    {
+                        _addWithLocation.Invoke(__instance, new[] { severity, mapped, message });
+                    }
+                    finally
+                    {
+                        _forwarding = false;
+                    }
+                }
                 return false;   // Location 版で登録した（か、重複なので捨てた）
             }
             catch (Exception)
@@ -77,11 +91,15 @@ namespace UdonSharpPlus
         /// <summary>生成コードの中の位置なら、元のファイルの位置（メッセージには補足を付ける）。そうでなければ null</summary>
         private static Location Map(object context, Location location, ref string message)
         {
-            SourceMap.Entry entry = SourceMap.Find(location);
+            SourceMap.Entry entry = SourceMap.Find(location, out int anchor);
             if (entry == null)
-                return null;
+            {
+                // 生成コードの外：書き換えた行なら、U# の位置（書き換えたあとの行の列）を、元の行の列にする（#287）。
+                // 本パッケージのエラー・警告は、元の位置で出しているので戻さない
+                return message != null && message.StartsWith(PlusPrefix, StringComparison.Ordinal) ? null : SourceMap.ToOriginalColumn(location);
+            }
 
-            Location mapped = OriginalLocation(context, entry);
+            Location mapped = OriginalLocation(context, entry, location, anchor);
             if (mapped != null)
                 message += SourceMap.Describe(entry);
             return mapped;
@@ -96,13 +114,15 @@ namespace UdonSharpPlus
             return UdonSharpInternals.TranslateLocationToFileName?.Invoke(context, new object[] { location }) as string;
         }
 
-        private static Location OriginalLocation(object context, SourceMap.Entry entry)
+        private const string PlusPrefix = "[UdonSharpPlus] ";
+
+        private static Location OriginalLocation(object context, SourceMap.Entry entry, Location from = null, int anchor = -1)
         {
             // tree はパスを持たない（U# はパスなしでパースする）ので、binding の番号で引く
             if (_bindingsProperty == null || !(_bindingsProperty.GetValue(context) is Array bindings) || entry.TreeIndex < 0 || entry.TreeIndex >= bindings.Length)
                 return null;
             var tree = (SyntaxTree)_treeField.GetValue(bindings.GetValue(entry.TreeIndex));
-            return tree == null ? null : SourceMap.ToLocation(entry, tree);
+            return tree == null ? null : SourceMap.ToLocation(entry, tree, from, anchor);
         }
 
         private static bool FirstTime(object context, object severity, Location location, string message)
