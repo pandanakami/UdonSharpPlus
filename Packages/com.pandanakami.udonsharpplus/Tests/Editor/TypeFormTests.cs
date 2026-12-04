@@ -559,7 +559,7 @@ using UnityEngine;
 [Serializable] public class TData { public int V = 1; }
 public class TUser : UdonSharpBehaviour
 {
-    public TData _d = new TData();
+    [NonSerialized] public TData _d = new TData();
     private void Start()
     {
         Debug.Log(_d.V);

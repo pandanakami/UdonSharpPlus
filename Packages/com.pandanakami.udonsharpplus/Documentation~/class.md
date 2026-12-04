@@ -49,15 +49,16 @@ Bullet[] pool = new Bullet[8];
 - オブジェクト初期化子（`new Bullet { damage = 1 }`）、`?.`、型パターン（`x is Bullet b`）、`typeof(Bullet)`
 - `GetComponent<Bullet>()` などの GetComponent 系（普通のクラスはコンポーネントではなく、書き換えると実行時に例外で止まるため）
 - 普通のクラスの型のフィールドのシリアライズと同期（`[SerializeField]`、`[UdonSynced]`）。public フィールドもシリアライズされません
+- `[Serializable]` を付けた普通のクラス（とその配列）の型の、UdonSharpBehaviour の public フィールド（`public Settings settings = new Settings();`）。C# の側では Unity がシリアライズするので Inspector に出て編集できますが、Udon では Inspector の値は使われず、初期化子の値になります。「`'settings' : [Serializable] の普通のクラス Settings の型の public フィールドは、Inspector で設定しても Udon では使われません（初期化子の値になります）。[NonSerialized] を付けるか、Settings の [Serializable] を外してください`」のエラーになります。`[NonSerialized]`・`[HideInInspector]`（Inspector に出ないので編集できません）を付けたもの、private のものは使えます
 - フィールド・プロパティへの代入の値を式として使うこと（`x = b.damage = 1`）。複合代入とインクリメントの代入先に、メソッド呼び出しを書くこと（`Get().damage += 1`）
 
 注意：
 
 - 値型のフィールドのメソッドで、そのフィールド自体を書き換えるもの（`b.pos.Normalize()` など）は、コピーに対して呼ばれるため反映されません。`b.pos = b.pos.normalized;` のように代入してください
-- 普通のクラスのメソッドの中で出たコンパイルエラーは、元のクラスのソースの位置（文の先頭）に表示され、末尾にどのクラスのどのメンバーかが付きます。メッセージの中の式は書き換え後のもの（フィールド `path` が `((string)(__this)[2])`、型名が `global::` 付きの完全修飾になるなど）になります。同じクラスを複数の UdonSharpBehaviour で使っていても、同じエラーは 1 つにまとめます
+- 普通のクラスのメソッドの中で出たコンパイルエラーは、元のクラスのソースの位置（エラーになった式）に表示され、末尾にどのクラスのどのメンバーかが付きます。メッセージの中の式は書き換え後のもの（フィールド `path` が `((string)(__this)[2])`、型名が `global::` 付きの完全修飾になるなど）になります。同じクラスを複数の UdonSharpBehaviour で使っていても、同じエラーは 1 つにまとめます
 
   ```
-  Saver.cs(10,13): Method is not exposed to Udon: 'global::System.IO.File.Exists(((string)(__this)[2]))'（クラス Saver のメソッド Exists の中）
+  Saver.cs(10,42): Method is not exposed to Udon: 'global::System.IO.File.Exists(((string)(__this)[2]))'（クラス Saver のメソッド Exists の中）
   ```
 
 - 普通のクラスのメソッドの中で起きた実行時例外（`Udon runtime exception detected!`）も、元のクラスのソースの位置（文の単位）に表示されます。表示の仕組みは UdonSharp のものなので、クライアントで確かめるときは、UdonSharp と同じく `--enable-udon-debug-logging` を付けて起動してください

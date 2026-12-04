@@ -614,6 +614,18 @@ namespace UdonSharpPlus
 
             private void Error(SyntaxNode node, string message) => _context.Diagnostics.Error(node.GetLocation(), message);
 
+            /// <summary>
+            /// Unity がシリアライズする形（その型・1 次元の配列）の、[Serializable] の普通のクラス（でなければ null）。
+            /// public の List・Dictionary のフィールドは、型によらず別のエラーにしている（#286）
+            /// </summary>
+            private INamedTypeSymbol SerializablePlainClass(ITypeSymbol type)
+            {
+                if (type is IArrayTypeSymbol array && array.Rank == 1)
+                    type = array.ElementType;
+                return type is INamedTypeSymbol named && named.TypeKind == TypeKind.Class && !named.IsAbstract && named.IsSerializable
+                       && Target(named) != null ? named : null;
+            }
+
             private ClassInfo Target(ITypeSymbol type) => _context.Target(type);
 
             /// <summary>
@@ -733,6 +745,20 @@ namespace UdonSharpPlus
                 if (attributes.Contains("SerializeField") || attributes.Contains("UdonSyncedAttribute") || attributes.Contains("SerializeReference"))
                 {
                     Error(node, Loc.T("普通のクラスの型のフィールドは、シリアライズ・同期できません（[SerializeField] / [UdonSynced] は付けられません）", "Fields of a plain class type cannot be serialized or synced ([SerializeField] / [UdonSynced] cannot be used)"));
+                    return base.VisitFieldDeclaration(node);
+                }
+
+                // [Serializable] の普通のクラス（とその配列）の public のフィールドは、C# の側では Unity がシリアライズするので、
+                // Inspector に出て編集できるが、Udon の側は object[] で、Inspector の値は使われない（#286）。[HideInInspector] なら編集できないので通す
+                if (node.Modifiers.Any(SyntaxKind.PublicKeyword)
+                    && !node.Modifiers.Any(m => m.IsKind(SyntaxKind.StaticKeyword) || m.IsKind(SyntaxKind.ConstKeyword) || m.IsKind(SyntaxKind.ReadOnlyKeyword))
+                    && !attributes.Contains("NonSerializedAttribute") && !attributes.Contains("HideInInspector")
+                    && SerializablePlainClass(type) is INamedTypeSymbol serializable)
+                {
+                    string names = string.Join(", ", node.Declaration.Variables.Select(v => v.Identifier.ValueText));
+                    Error(node, Loc.T(
+                        $"'{names}' : [Serializable] の普通のクラス {serializable.Name} の型の public フィールドは、Inspector で設定しても Udon では使われません（初期化子の値になります）。[NonSerialized] を付けるか、{serializable.Name} の [Serializable] を外してください",
+                        $"'{names}' : A public field of the [Serializable] plain class type {serializable.Name} can be set in the Inspector, but Udon does not use that value (it gets the initializer's value). Add [NonSerialized], or remove [Serializable] from {serializable.Name}"));
                     return base.VisitFieldDeclaration(node);
                 }
 
