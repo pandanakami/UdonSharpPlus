@@ -2,7 +2,7 @@
 
 UdonSharpBehaviour で、UniTask の `async` / `await` が書けます（UdonSharp 自体は対応していません）。書き換えでは、`async` のメソッドを[コルーチン](coroutines.md)にするので、待つ処理・止まる条件・動くフレームは、コルーチンと同じです。
 
-UniTask（Cysharp、MIT License）は VRChat SDK に同梱されているので、別にインストールする必要はありません。このパッケージには UniTask は含まれていません（型の名前を見分けるだけです）。`Assets` の中のスクリプトは、そのまま `using Cysharp.Threading.Tasks;` が使えます。自分で asmdef を作っている場合は、その asmdef の参照に `UniTask` を足してください。
+UniTask（Cysharp、MIT License）は VRChat SDK に同梱されているので、別にインストールする必要はありません。このパッケージには UniTask は含まれていません。`Assets` の中のスクリプトは、そのまま `using Cysharp.Threading.Tasks;` が使えます。自分で asmdef を作っている場合は、その asmdef の参照に `UniTask` を足してください（[`ToUniTask()`](#udon-の非同期の機能を待つtounitask) を使うなら `UdonSharpPlus.Runtime` も）。
 
 ```csharp
 using Cysharp.Threading.Tasks;
@@ -38,7 +38,7 @@ public class Door : UdonSharpBehaviour
 
 ## 使えるもの
 
-UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Plugins/UniTask`。2.5.x）。UdonSharp Plus は UniTask のアセンブリに依存せず、型の名前（`Cysharp.Threading.Tasks.UniTask` など）で見分けます。UniTask を使わないスクリプトは、何も変わりません。
+UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Plugins/UniTask`。2.5.x）。書き換えは、型の名前（`Cysharp.Threading.Tasks.UniTask` など）で見分けます。`ToUniTask()` の宣言を置くアセンブリ（`UdonSharpPlus.Runtime`）だけが UniTask を参照しますが、UniTask は VRChat SDK に入っているので、別に入れるものはありません。UniTask を使わないスクリプトは、何も変わりません。
 
 - **書ける場所**：UdonSharpBehaviour の、`async UniTask`・`async UniTaskVoid`・`async void`・値を返す `async UniTask<T>` のインスタンスメソッド。`virtual`／`override`・引数のあるメソッドも使えます。`{ }` の本体で書いてください（`=>` の式の本体は未対応です）
 - **イベント**：`Start`・`Update`・`OnEnable` などの Unity のメッセージや、`override` したイベント（`Interact`・`OnPlayerJoined` など）も `async` にできます。Udon が名前で呼ぶので、同じ名前の `void` のメソッドが、コルーチンを始めます。`public` の `async void`・`UniTaskVoid` のメソッドも同じで、UI の `Button`・`SendCustomEvent("名前")`・`SendCustomNetworkEvent`・`SendCustomEventDelayedSeconds("名前", 秒)` で名前を指定して呼べます（`UniTask` を返すメソッドは、`await` されるので、名前では呼べません。`async void` のメソッドを 1 つ書いて、その中で呼んでください）
@@ -52,6 +52,7 @@ UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Pl
   | `await UniTask.DelayFrame(n);` | `n` フレーム（`0` は `Yield` と同じで 1 フレーム） |
   | `await UniTask.WaitUntil(() => 条件);`・`WaitWhile` | 条件が成り立つ（外れる）まで。条件は、式のラムダかメソッドの名前 |
   | `await Foo();`（`Foo` も async） | 子の `Foo` が終わるまで。終わると、同じフレームのうちに再開します |
+  | `await X.ToUniTask();`（`X` は Udon の非同期の機能。下の節） | `X` の完了のイベントが届くまで |
 
 - **待たずに呼ぶ**：`Foo();`・`Foo().Forget();`・`_ = Foo();`（警告を消す書き方。並行して動きます。最初の `await` までは、呼んだ場所で動きます）
 - **値を返す async**（`UniTask<T>`）：`async UniTask<int> Add(int a, int b) { await UniTask.Yield(); return a + b; }` を、次の形で受け取れます。`T` は、数・文字列・クラスなど、ふつうの値です
@@ -97,6 +98,34 @@ private async UniTask Step(CancellationToken token) { await UniTask.Yield(token)
 キャンセルされた待ちは、そこで止まり、続きは動きません（例外は出ません）。その待ちを `await` している `async` メソッドも止まります。止まるのは、`Cancel()` の次のフレームです。
 上の一覧にないもの（`CancelAfter`・`CreateLinkedTokenSource`・`Register` など）は、コンパイルエラーです。
 
+## Udon の非同期の機能を待つ（ToUniTask）
+
+完了がイベントで届く Udon の機能は、戻り値に `ToUniTask()` を付けて `await` できます。完了のイベントが届くと、そのフレームのうちに続きが動きます。値は、待ったものそのもの（同じ要求）です。
+
+| 書き方 | 完了のイベント | 値 |
+|---|---|---|
+| `await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();` | `OnAsyncGpuReadbackComplete` | `VRCAsyncGPUReadbackRequest`（失敗は `hasError` で分かります。例外にはなりません） |
+
+```csharp
+public Texture source;
+
+private async UniTask<Color32> ReadFirstPixel()
+{
+    var request = await VRCAsyncGPUReadback.Request(source, 0, this).ToUniTask();
+    var pixels = new Color32[request.width * request.height];
+    if (request.hasError || !request.TryGetData(pixels, 0))
+        return default;
+    return pixels[0];
+}
+```
+
+- **完了の知らせを受けるビヘイビアには、`this` を渡してください。** ほかのビヘイビアに知らせると、完了のイベントがそちらに届くので、この `await` は再開しません（その場で呼んだ `Request(..., other)` はエラーにします。変数に入れたものは確かめられません）
+- 自分で完了のイベント（`OnAsyncGpuReadbackComplete` など）を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します
+- もう終わったもの（変数に入れて、あとで `await` する形）は、待たずに続きます。`null` も待たずに続きます
+- 書けるのは、文の `await`（`await X.ToUniTask();`・`var r = await X.ToUniTask();`・`r = await X.ToUniTask();`）だけです。変数に入れる・`Forget()`・`WhenAll`・`WhenAny` に渡す書き方と、`CancellationToken` は未対応です（コンパイルエラー）
+- 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても再開しません
+- `using Cysharp.Threading.Tasks;` だけで使えます（宣言は `UdonSharpPlus.Runtime` の `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions`）。Udon の外の普通の C# で呼ぶと、完了まで毎フレーム確かめて待ちます
+
 ## UniTask との違い
 
 - **`UniTask.Yield()` は、次のフレームに再開します。** UniTask は、`Update` より前（`Start` など）で呼ぶと、同じフレームのうちに再開することがあります（`NextFrame()` は必ず次のフレーム）。ここでは、どちらも次のフレームです
@@ -112,6 +141,7 @@ private async UniTask Step(CancellationToken token) { await UniTask.Yield(token)
 
 エラーは、`await`・メソッドの宣言の行に出ます。
 
+- `ToUniTask()` を、文の `await` 以外で使う書き方（変数に入れる・`Forget()`・`WhenAll`・`WhenAny` に渡す）
 - 配列・List に入れた `UniTask` を渡す `WhenAll`・`WhenAny`、`Run`・`SwitchToThreadPool`・`WaitUntilValueChanged`・`UniTaskCompletionSource` など、上の表にない `await`
 - `UniTask` の値を、引数・戻り値・配列・List に入れる書き方（変数・フィールドに入れるのは使えます）、`UniTask.CompletedTask` を変数に入れる書き方
 - 式の途中の `await`（`n += await Foo();` のような複合代入も同じです。`+=` は、`await` の前に左の値を読むので、`var d = await Foo(); n += d;` と書いてください）
@@ -125,6 +155,8 @@ private async UniTask Step(CancellationToken token) { await UniTask.Yield(token)
 ## 負荷
 
 `async` の呼び出し・`await` の負荷は、同じことをコルーチンで書いたときと同じです（[負荷の目安](cost.md)の「コルーチン」）。値を返す async（`UniTask<T>`）は、呼ぶたびに戻り値の置き場の `object[]`（要素 1 つ）を 1 つ作り、値の型（`int` など）の戻り値は、ボックス化で 1 回確保します。
+
+`await X.ToUniTask()` は、待っているあいだは何も動きません（毎フレーム確かめません）。待っているものの一覧は、ビヘイビアごとに 1 つ（最初は 4 つ分）で、満杯になると、止めたものを詰めてから、足りなければ 2 倍に広げます。
 
 ## 仕組み
 
@@ -145,6 +177,17 @@ var x = await Add(1, 2);
 // →
 IEnumerator Add(int a, int b, object[] __ar) { yield return null; { __ar[0] = (object)(a + b); yield break; } }
 object[] __ar0 = new object[1]; yield return Add(1, 2, __ar: __ar0); var x = ((int)__ar0[0]);
+```
+
+`await X.ToUniTask()` は、まだ終わっていなければコルーチンを止め、待っているものの一覧に（`X`, コルーチンの番号）を入れます。完了のイベントの先頭で、一覧から同じ `X` を待っているものを探して、待ち始めた順に再開します。
+
+```csharp
+var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
+// →
+VRCAsyncGPUReadbackRequest __xw0 = VRCAsyncGPUReadback.Request(tex, 0, this);
+if (__xw0 != null && !__xw0.done) /* 止めて、一覧に入れる */;
+var r = __xw0;
+public override void OnAsyncGpuReadbackComplete(VRCAsyncGPUReadbackRequest request) { /* request を待っているものを再開 */ }
 ```
 
 行は増やしません。コルーチンの状態機械・デバッグ情報（実行時例外の位置）も、コルーチンと同じです。

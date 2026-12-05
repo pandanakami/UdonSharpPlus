@@ -95,6 +95,21 @@ namespace UdonSharpPlus.Tests
             AssertCompiles("using System.Threading;\nusing Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\npublic class CancelDoc : UdonSharpBehaviour\n{\n" + example + "\n}", "CancellationToken の例");
         }
 
+        /// <summary>「Udon の非同期の機能を待つ（ToUniTask）」の節の例が、そのままコンパイルできる（#295）</summary>
+        [Test]
+        public void TheToUniTaskExampleCompiles()
+        {
+            string doc = Doc();
+            int section = doc.IndexOf("## Udon の非同期の機能を待つ（ToUniTask）\n", System.StringComparison.Ordinal);
+            Assert.That(section, Is.GreaterThanOrEqualTo(0), "ToUniTask の節がありません");
+            int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
+            int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
+            string example = doc.Substring(start, end - start);
+            Assert.That(example, Does.Contain(".ToUniTask()"));
+            AssertCompiles("using Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\nusing VRC.SDK3.Rendering;\npublic class ToUniTaskDoc : UdonSharpBehaviour\n{\n" + example
+                + "\nvoid Start() { ReadFirstPixel().Forget(); }\n}", "ToUniTask の例");
+        }
+
         [Test]
         public void TheFormsListedInTheDocAreInTheDoc()
         {

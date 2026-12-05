@@ -60,7 +60,7 @@ namespace UdonSharpPlus
         public static bool MayHaveAsync(IEnumerable<SyntaxTree> trees) =>
             trees.Any(t => CoroutineLowering.MayContain(t.GetRoot(), Words)
                 && t.GetRoot().DescendantTokens().Any(token => token.IsKind(SyntaxKind.AsyncKeyword)
-                    || token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == "UniTask")
+                    || token.IsKind(SyntaxKind.IdentifierToken) && (token.ValueText == "UniTask" || token.ValueText == "ToUniTask"))
                 || CoroutineLowering.MayContain(t.GetRoot(), TokenWords));
 
         private sealed class AsyncMethod
@@ -283,11 +283,19 @@ namespace UdonSharpPlus
                 var reported = new HashSet<int>();
                 foreach (SyntaxToken token in cls.DescendantTokens(n => !(n is BaseTypeDeclarationSyntax b) || n == cls))
                 {
-                    if (!token.IsKind(SyntaxKind.IdentifierToken) || token.ValueText != "UniTask" && token.ValueText != "UniTaskVoid")
+                    if (!token.IsKind(SyntaxKind.IdentifierToken) || token.ValueText != "UniTask" && token.ValueText != "UniTaskVoid" && token.ValueText != "ToUniTask")
                         continue;
                     int line = token.GetLocation().GetLineSpan().StartLinePosition.Line;
                     if (!reported.Add(line))
                         continue;
+                    // 書き換えた await X.ToUniTask() は残らないので、残ったものは、それ以外の書き方（変数に入れる・Forget・WhenAll など。#295）
+                    if (token.ValueText == "ToUniTask")
+                    {
+                        diagnostics.Error(token.GetLocation(), Loc.T(
+                            "ToUniTask() は、async メソッドの中の文の await（await X.ToUniTask(); ・ var r = await X.ToUniTask();）だけで使えます。変数に入れる・Forget・WhenAll・WhenAny に渡す書き方は未対応です",
+                            "ToUniTask() can only be used in an await statement inside an async method (await X.ToUniTask(); or var r = await X.ToUniTask();). Storing it in a variable, Forget, or passing it to WhenAll / WhenAny is not supported"));
+                        continue;
+                    }
                     diagnostics.Error(token.GetLocation(), Loc.T(
                         "UniTask は、async メソッドの戻り値と、await の中（UniTask.Delay など）、async の呼び出しを入れる変数・フィールドだけで使えます。UniTask を引数・戻り値・配列・List に入れる書き方は未対応です",
                         "UniTask can only be used as the return type of an async method, inside await (UniTask.Delay, ...), and as a variable or field that holds a call to an async method. Passing a UniTask as an argument or return value, or keeping it in an array or list, is not supported"));
@@ -756,6 +764,9 @@ namespace UdonSharpPlus
                     block = true;
                     return $"object[] {holder} = __co_h(); yield return {valueCall};";
                 }
+                ExternalWaits.Kind external = ExternalWaits.Of(_model.GetSymbolInfo(inv).Symbol as IMethodSymbol);
+                if (external != null)
+                    return ToUniTaskCode(inv, external, ref temp, out value, out block);
                 if (!(_model.GetSymbolInfo(inv).Symbol is IMethodSymbol method) || !method.IsStatic || method.ContainingType.ToDisplayString() != UniTaskName)
                 {
                     Error(inv, Loc.T("この await は未対応です。UniTask.Yield()・NextFrame()・Delay(...)・DelayFrame(n)・WaitUntil(...)・WaitWhile(...)・WhenAll(...)・WhenAny(...)、async メソッドの呼び出し、または UniTask の変数を await してください",
@@ -823,6 +834,49 @@ namespace UdonSharpPlus
                 Error(inv, Loc.T($"UniTask.{method.Name} は未対応です。Yield()・NextFrame()・Delay(...)・DelayFrame(n)・WaitUntil(...)・WaitWhile(...)・WhenAll(...)・WhenAny(...) が使えます",
                     $"UniTask.{method.Name} is not supported. Yield(), NextFrame(), Delay(...), DelayFrame(n), WaitUntil(...), WaitWhile(...), WhenAll(...) and WhenAny(...) can be used"));
                 return null;
+            }
+
+            /// <summary>
+            /// await X.ToUniTask()（#295）→ T __xw0 = X; if (まだ終わっていない) yield return __co_wx(__xw0, "種類");（値は __xw0 そのもの）。
+            /// コルーチンの段が、__co_wx を「止めて、完了のイベントで再開する」形にする（ExternalWaits）
+            /// </summary>
+            private string ToUniTaskCode(InvocationExpressionSyntax inv, ExternalWaits.Kind kind, ref int temp, out string value, out bool block)
+            {
+                value = null;
+                block = true;
+                var method = (IMethodSymbol)_model.GetSymbolInfo(inv).Symbol;
+                ExpressionSyntax receiver = method.ReducedFrom != null && inv.Expression is MemberAccessExpressionSyntax access
+                    ? access.Expression
+                    : inv.ArgumentList.Arguments.FirstOrDefault()?.Expression;
+                if (receiver == null || !NotifiesThis(receiver, kind))
+                    return null;
+                string x = $"__xw{temp++}";
+                value = x;
+                return $"global::{kind.Receiver} {x} = {Arg(receiver)}; if ({string.Format(kind.Pending, x)}) yield return __co_wx({x}, \"{kind.Key}\");";
+            }
+
+            /// <summary>
+            /// 作る関数（VRCAsyncGPUReadback.Request など）をその場で呼んで ToUniTask() するときは、完了の知らせを受けるビヘイビアに this を渡しているか。
+            /// ほかのビヘイビアを渡すと、完了のイベントがそちらに届き、ここの await は再開しないので、エラーにする（変数に入れたものは、確かめられない）
+            /// </summary>
+            private bool NotifiesThis(ExpressionSyntax receiver, ExternalWaits.Kind kind)
+            {
+                ExpressionSyntax e = receiver;
+                while (e is ParenthesizedExpressionSyntax p)
+                    e = p.Expression;
+                if (!(e is InvocationExpressionSyntax factory) || !(_model.GetSymbolInfo(factory).Symbol is IMethodSymbol f)
+                    || f.Name != kind.FactoryMethod || f.ContainingType?.ToDisplayString() != kind.FactoryType)
+                    return true;
+                if (!ArgumentsOf(factory, f).TryGetValue(kind.ReceiverParameter, out ExpressionSyntax target))
+                    return true;
+                ExpressionSyntax t = target;
+                while (t is ParenthesizedExpressionSyntax || t is CastExpressionSyntax)
+                    t = t is ParenthesizedExpressionSyntax tp ? tp.Expression : ((CastExpressionSyntax)t).Expression;
+                if (t is ThisExpressionSyntax)
+                    return true;
+                Error(target, Loc.T($"await で待つときは、{kind.FactoryMethod} の完了の知らせを受けるビヘイビア（{kind.ReceiverParameter}）に this を渡してください。ほかのビヘイビアに知らせると、この await は再開しません",
+                    $"When awaiting, pass this as the behaviour that receives the completion of {kind.FactoryMethod} ({kind.ReceiverParameter}). If another behaviour is notified, this await never resumes"));
+                return false;
             }
 
             /// <summary>

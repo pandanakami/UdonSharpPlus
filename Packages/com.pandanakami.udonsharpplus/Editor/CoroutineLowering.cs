@@ -118,6 +118,8 @@ namespace UdonSharpPlus
             public readonly Dictionary<ClassDeclarationSyntax, bool> GeneratedOnDisables = new Dictionary<ClassDeclarationSyntax, bool>();
             /// <summary>CancellationToken のキャンセル（__co_tk）を使うコルーチンがある。キャンセルで終わったものは、待っている親も終わらせる（#225）</summary>
             public bool Tokens;
+            /// <summary>await X.ToUniTask() で、完了のイベントを待つ種類（ExternalWaits.Kind.Key。#295）。基底に、待っている一覧と、種類の完了のイベントを置く</summary>
+            public readonly HashSet<string> Externals = new HashSet<string>();
 
             public IEnumerable<Coroutine> Of(INamedTypeSymbol type) =>
                 Coroutines.Where(c => SymbolEqualityComparer.Default.Equals(c.Symbol?.ContainingType, type));
@@ -136,6 +138,17 @@ namespace UdonSharpPlus
 
         /// <summary>AsyncLowering が、CancellationToken のキャンセルで終わるときに書く呼び出し（#225）</summary>
         private static readonly string[] TokenMarker = { "__co_tk" };
+
+        /// <summary>AsyncLowering が、await X.ToUniTask() の待ちに書く yield return __co_wx(x, "種類")（#295）</summary>
+        private static readonly string[] ExternalMarker = { "__co_wx" };
+
+        /// <summary>yield return __co_wx(x, "種類") の種類（その形でなければ null）</summary>
+        private static string ExternalKey(InvocationExpressionSyntax call) =>
+            call.Expression is IdentifierNameSyntax name && name.Identifier.ValueText == "__co_wx" && call.ArgumentList.Arguments.Count == 2
+            && call.ArgumentList.Arguments[1].Expression is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression)
+            && ExternalWaits.ByKey(literal.Token.ValueText) != null
+                ? literal.Token.ValueText
+                : null;
 
         public static List<SyntaxTree> Run(List<SyntaxTree> trees, InterfaceLowering.LoweringDiagnostics diagnostics, IEnumerable<MetadataReference> references)
         {
@@ -202,8 +215,14 @@ namespace UdonSharpPlus
                 classes.Add((d.Tree, d.Class, d.Type, work));
             }
             foreach (var c in classes)
+            {
                 if (!c.Work.Tokens && MayContain(c.Class, TokenMarker))
                     c.Work.Tokens = true;
+                if (MayContain(c.Class, ExternalMarker))
+                    foreach (InvocationExpressionSyntax wx in OwnNodes(c.Class).OfType<InvocationExpressionSyntax>())
+                        if (ExternalKey(wx) is string key)
+                            c.Work.Externals.Add(key);
+            }
             PlanOnDisable(classes.Select(c => (c.Class, c.Type, c.Work)).ToList(), inSource);
             // DispatchHosts のうち、Root の分は Host の振り分け（virtual）に入れる
             foreach (TypeWork work in works.Values)
@@ -445,6 +464,10 @@ namespace UdonSharpPlus
                 if (_work.GeneratedOnDisables.TryGetValue(_cls, out bool isVirtual))
                     _members.Add(isVirtual ? "public virtual void OnDisable() { __co_off(); }" : "private void OnDisable() { __co_off(); }");
 
+                // await X.ToUniTask() の完了のイベント（#295）
+                foreach (string key in _work.Externals.OrderBy(k => k, System.StringComparer.Ordinal))
+                    CompletionEvents(ExternalWaits.ByKey(key));
+
                 // 2) コルーチンのメソッド → その場に状態機械、閉じ括弧の行に開始のメソッド
                 foreach (Coroutine co in _work.Coroutines.Where(c => c.Declaration.Parent == _cls))
                     RewriteCoroutine(co);
@@ -456,6 +479,35 @@ namespace UdonSharpPlus
 
                 if (_members.Count > 0)
                     _edits.Add(new TextSpan(_cls.CloseBraceToken.SpanStart, 0), string.Join(" ", _members) + " ");
+            }
+
+            /// <summary>
+            /// await X.ToUniTask() の完了のイベント（#295）。ユーザーが書いたもの（組のどのクラスでも）は、その先頭で待っているものを再開する。
+            /// 組の基底（Root）が書いていなければ、基底（Host）に生成する（派生が override していれば、派生のものの先頭で再開する）。
+            /// 基底と派生の両方で再開を呼んでも（派生が base を呼ぶ）、一覧から外したものは 2 度は再開しない
+            /// </summary>
+            private void CompletionEvents(ExternalWaits.Kind kind)
+            {
+                foreach (string ev in kind.Events)
+                {
+                    foreach (MethodDeclarationSyntax m in _cls.Members.OfType<MethodDeclarationSyntax>())
+                    {
+                        if (m.Identifier.ValueText != ev || m.ParameterList.Parameters.Count != 1 || m.Modifiers.Any(SyntaxKind.StaticKeyword))
+                            continue;
+                        string resume = $"__co_xres({m.ParameterList.Parameters[0].Identifier.Text});";
+                        if (m.Body != null)
+                            _edits.Add(new TextSpan(m.Body.OpenBraceToken.Span.End, 0), " " + resume);
+                        else if (m.ExpressionBody != null)
+                        {
+                            var span = TextSpan.FromBounds(m.ExpressionBody.SpanStart, m.SemicolonToken.Span.End);
+                            string original = _edits.Take(span);
+                            string body = _edits.Take(m.ExpressionBody.Expression);
+                            _edits.Add(span, KeepLines($"{{ {resume} {body}; }}", original));
+                        }
+                    }
+                    if (_cls == _work.Host && !_work.Root.GetMembers(ev).OfType<IMethodSymbol>().Any(x => x.Parameters.Length == 1 && !x.IsStatic))
+                        _members.Add($"public override void {ev}({kind.ParameterType} {kind.ParameterName}) {{ __co_xres({kind.ParameterName}); }}");
+                }
             }
 
             /// <summary>
@@ -641,6 +693,9 @@ namespace UdonSharpPlus
             {
                 if (value.IsKind(SyntaxKind.NullLiteralExpression))
                     return "__co_wf(__s);";
+                // await X.ToUniTask()（#295）：止めて、完了のイベントで再開する
+                if (value is InvocationExpressionSyntax external && ExternalKey(external) != null)
+                    return $"__co_wx(__s, {_edits.Take(external.ArgumentList.Arguments[0].Expression)});";
                 ITypeSymbol type = _model.GetTypeInfo(value).Type;
                 if (value is ObjectCreationExpressionSyntax create && create.ArgumentList?.Arguments.Count == 1 && type?.ToDisplayString() == WaitForSecondsName)
                     return $"__co_ws(__s, {_edits.Take(create.ArgumentList.Arguments[0].Expression)});";
@@ -727,6 +782,20 @@ namespace UdonSharpPlus
                 yield return "protected void __co_stopn(string n) { for (int i = 0; i < __co_used; i++) { object[] s = (object[])__co_slots[i]; int[] h = (int[])s[0]; if (h[3] != 0 && h[10] != 0 && __co_names[h[1]] == n) __co_kill(s); } }";
                 yield return "protected void __co_drop(int c) { object[] s = __co_get(c); if (s == null) return; int[] h = (int[])s[0]; if (h[3] != 0) return; __co_bump(h); __co_recycle(s); }";
                 yield return "protected void __co_stopall() { for (int i = 0; i < __co_used; i++) { object[] s = (object[])__co_slots[i]; if (((int[])s[0])[3] != 0) __co_kill(s); } }";
+                if (_work.Externals.Count > 0)
+                {
+                    // await X.ToUniTask()（#295）：完了のイベントを待っているもの（待つもの・コルーチンの番号）の一覧
+                    yield return "private object[] __co_xo = new object[4]; private int[] __co_xc = new int[4]; private int __co_xn;";
+                    // 止めて、一覧に入れる（次のフレームの予約はしない）。一覧が満杯なら、止めた・終わったもの（番号が見つからない）を詰め、半分より多く残れば 2 倍に広げる
+                    // （完了が来ないまま止めたものが、一覧に残り続けないように）
+                    yield return "protected void __co_wx(object[] s, object o) { int[] hd = (int[])s[0]; __co_on[hd[1]] = 0; hd[5] = 0; hd[8] = 0; if (hd[6] != 0) { __co_recycle(s); return; } "
+                                 + "if (__co_xn == __co_xo.Length) { int n = 0; for (int i = 0; i < __co_xn; i++) if (__co_get(__co_xc[i]) != null) { __co_xo[n] = __co_xo[i]; __co_xc[n] = __co_xc[i]; n++; } for (int i = n; i < __co_xn; i++) __co_xo[i] = null; __co_xn = n; "
+                                 + "if (n * 2 > __co_xo.Length) { object[] g = new object[__co_xo.Length * 2]; int[] gc = new int[__co_xo.Length * 2]; for (int i = 0; i < n; i++) { g[i] = __co_xo[i]; gc[i] = __co_xc[i]; } __co_xo = g; __co_xc = gc; } } "
+                                 + "__co_xo[__co_xn] = o; __co_xc[__co_xn] = hd[0]; __co_xn++; }";
+                    // 完了のイベントから：o を待っているものを、待ち始めた順に再開する。再開したものが一覧を変えるので、再開のたびに先頭から探し直す
+                    yield return "protected void __co_xres(object o) { int i = 0; while (i < __co_xn) { if (__co_xo[i] != o) { i++; continue; } int c = __co_xc[i]; __co_xn--; "
+                                 + "for (int j = i; j < __co_xn; j++) { __co_xo[j] = __co_xo[j + 1]; __co_xc[j] = __co_xc[j + 1]; } __co_xo[__co_xn] = null; object[] s = __co_get(c); if (s != null) { __co_step(s); i = 0; } } }";
+                }
                 // GameObject が非アクティブになったときだけ止める（ビヘイビアを無効にしただけなら止めない。Unity と同じ）
                 yield return "protected void __co_off() { if (!gameObject.activeInHierarchy) __co_stopall(); }";
 
