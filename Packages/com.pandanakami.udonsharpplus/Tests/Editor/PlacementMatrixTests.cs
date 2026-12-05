@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Reflection;
 using NUnit.Framework;
 
 namespace UdonSharpPlus.Tests
@@ -96,6 +98,43 @@ public class PmAnchor : UdonSharpBehaviour
             Assert.That(r.HasErrors, Is.False, string.Join("\n", r.Diagnostics) + "\n----\n" + source);
         }
 
+        // ---- まとめてコンパイルする（#297） ----
+        // 1 マスごとに 1 回コンパイルすると、1 回 2 秒ほどかかる（365 マスで 13 分）。列（テストのメソッド）の最初のマスで、
+        // その列の全部のマスを、マスごとに namespace で包んで別のフォルダーの PmUser.cs にし（ルートのプログラムはファイル名と同じ名前のクラスなので、名前は変えない）、1 回でコンパイルする。通れば、その列のマスは全部通ったとする。
+        // 通らなければ、マスごとに今までどおり 1 つずつコンパイルし、どのマスが通らないかとそのエラーを出す
+
+        /// <summary>列（メソッドの名前）ごとの、まとめたコンパイルが通ったか</summary>
+        private static readonly Dictionary<string, bool> BatchPassed = new Dictionary<string, bool>();
+
+        [OneTimeSetUp]
+        public void ClearBatches() => BatchPassed.Clear();
+
+        private static void Check(string column, string source)
+        {
+            if (!BatchPassed.TryGetValue(column, out bool passed))
+                BatchPassed[column] = passed = CompileColumn(column);
+            if (!passed)
+                AssertCompiles(source);
+        }
+
+        /// <summary>列のマス（TestCase）のソースを、{列}Source で作り、まとめてコンパイルする</summary>
+        private static bool CompileColumn(string column)
+        {
+            MethodInfo test = typeof(PlacementMatrixTests).GetMethod(column);
+            MethodInfo build = typeof(PlacementMatrixTests).GetMethod(column + "Source", BindingFlags.NonPublic | BindingFlags.Static);
+            var sources = new List<TestSource> { new TestSource("PmShared.cs", Shared) };
+            int i = 0;
+            foreach (TestCaseAttribute c in test.GetCustomAttributes<TestCaseAttribute>())
+            {
+                sources.Add(new TestSource("PmCase" + i + "/PmUser.cs", TestBatching.InNamespace((string)build.Invoke(null, c.Arguments), "PmCase" + i)));
+                i++;
+            }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            bool passed = !UdonSharpTestCompiler.Compile(sources.ToArray()).HasErrors;
+            TestContext.Progress.WriteLine($"[PlacementMatrix] {column}: {i} マスをまとめて {watch.ElapsedMilliseconds} ms、{(passed ? "通った" : "通らない（1 マスずつに戻す）")}");
+            return passed;
+        }
+
         // ---- 列：UdonSharpBehaviour の中（#262） ----
 
         [TestCase("public int A() { return 2; }", "IPmOwn o = this; IPmOwn[] a = new IPmOwn[] { this, new PmOwnImpl() }; foreach (var x in a) Debug.Log(x.A()); object b = o; if (b is IPmOwn) Debug.Log(((IPmOwn)b).A()); Debug.Log((b as IPmOwn).A());", "public interface IPmOwn { int A(); }\npublic class PmOwnImpl : IPmOwn { public int A() { return 1; } }\n", "IPmOwn", TestName = "Usb_1_1_InterfaceOwn")]
@@ -131,10 +170,12 @@ public class PmAnchor : UdonSharpBehaviour
         [TestCase("", "var q = new PmPlain(); Debug.Log(q.Id(1) + q.Id(\"a\"));", "", "", TestName = "Usb_2_6_PlainGenericMethod")]
         [TestCase("", "var b = new PmBox<int>(1); var s = new PmBox<string>(\"a\"); Debug.Log(b.Get() + s.Get());", "", "", TestName = "Usb_2_6_GenericClass")]
         [TestCase("", "var v = new PmPlain() + new PmPlain(); Debug.Log(v.V);", "", "", TestName = "Usb_2_7_PlainOperator")]
-        public void InUdonSharpBehaviour(string members, string body, string extra, string implements)
+        public void InUdonSharpBehaviour(string members, string body, string extra, string implements) => Check(nameof(InUdonSharpBehaviour), InUdonSharpBehaviourSource(members, body, extra, implements));
+
+        private static string InUdonSharpBehaviourSource(string members, string body, string extra, string implements)
         {
             string bases = implements == "" ? "UdonSharpBehaviour" : "UdonSharpBehaviour, " + implements;
-            AssertCompiles(Usings + extra + "\npublic class PmUser : " + bases + "\n{\n    " + members + "\n\n    private void Start()\n    {\n        " + body + "\n    }\n}\n");
+            return Usings + extra + "\npublic class PmUser : " + bases + "\n{\n    " + members + "\n\n    private void Start()\n    {\n        " + body + "\n    }\n}\n";
         }
 
         // ---- 列：U# から使う普通のクラスの中（#263） ----
@@ -178,10 +219,12 @@ public class PmAnchor : UdonSharpBehaviour
         [TestCase("", "var b = new PmBox<int>(1); var s = new PmBox<string>(\"a\"); Debug.Log(b.Get() + s.Get());", "", "", TestName = "PlainUsed_2_6_GenericClass")]
         [TestCase("", "var v = new PmPlain() + new PmPlain(); Debug.Log(v.V);", "", "", TestName = "PlainUsed_2_7_PlainOperator")]
         [TestCase("public int A() { return 3; }", "IPmShape s = this; IPmShape[] a = new IPmShape[] { this, new PmPlain(), peer }; Debug.Log(s.A() + a[2].A());", "", "IPmShape", TestName = "PlainUsed_2_9_ImplementsSharedInterface")]
-        public void InUsedPlainClass(string members, string body, string extra, string implements)
+        public void InUsedPlainClass(string members, string body, string extra, string implements) => Check(nameof(InUsedPlainClass), InUsedPlainClassSource(members, body, extra, implements));
+
+        private static string InUsedPlainClassSource(string members, string body, string extra, string implements)
         {
             string bases = implements == "" ? "" : " : " + implements;
-            AssertCompiles(Usings + extra + "\npublic class PmPlainUser" + bases + "\n{\n    public PmPeer peer;\n    " + members + "\n\n    public void Run()\n    {\n        " + body + "\n    }\n}\n\npublic class PmUser : UdonSharpBehaviour\n{\n    public PmPeer peer;\n\n    private void Start()\n    {\n        var u = new PmPlainUser();\n        u.peer = peer;\n        u.Run();\n    }\n}\n");
+            return Usings + extra + "\npublic class PmPlainUser" + bases + "\n{\n    public PmPeer peer;\n    " + members + "\n\n    public void Run()\n    {\n        " + body + "\n    }\n}\n\npublic class PmUser : UdonSharpBehaviour\n{\n    public PmPeer peer;\n\n    private void Start()\n    {\n        var u = new PmPlainUser();\n        u.peer = peer;\n        u.Run();\n    }\n}\n";
         }
 
         /// <summary>PmUser（UdonSharpBehaviour）が使う static クラス PmStaticUser の中に書く</summary>
@@ -189,9 +232,11 @@ public class PmAnchor : UdonSharpBehaviour
         [TestCase("", "var l = new List<int> { 1, 2 }; System.Func<int, int> f = x => x + 1; Debug.Log(l.Where(x => x > 1).Sum() + f(1));", "", TestName = "StaticUsed_1_5_LambdaAndLinq")]
         [TestCase("static (int x, int y) Get() { return (1, 2); }", "var (a, b) = Get(); Debug.Log(a + b + Get().x);", "", TestName = "StaticUsed_1_7_Tuple")]
         [TestCase("", "var q = new PmPlain(); IPmShape s = q; IPmShape r = q.Self(); q.L.Add(1); var (n, t) = q.Tup(); Debug.Log(s.A() + r.A() + q.L.Count + n + t + q.Apply(x => x) + q.Id(1));", "", TestName = "StaticUsed_2_SharedTypes")]
-        public void InUsedStaticClass(string members, string body, string extra)
+        public void InUsedStaticClass(string members, string body, string extra) => Check(nameof(InUsedStaticClass), InUsedStaticClassSource(members, body, extra));
+
+        private static string InUsedStaticClassSource(string members, string body, string extra)
         {
-            AssertCompiles(Usings + extra + "\npublic static class PmStaticUser\n{\n    " + members + "\n\n    public static void Run()\n    {\n        " + body + "\n    }\n}\n\npublic class PmUser : UdonSharpBehaviour\n{\n    private void Start()\n    {\n        PmStaticUser.Run();\n    }\n}\n");
+            return Usings + extra + "\npublic static class PmStaticUser\n{\n    " + members + "\n\n    public static void Run()\n    {\n        " + body + "\n    }\n}\n\npublic class PmUser : UdonSharpBehaviour\n{\n    private void Start()\n    {\n        PmStaticUser.Run();\n    }\n}\n";
         }
 
         // ---- 列：U# から使わない普通のクラスの中（#264） ----
@@ -238,10 +283,12 @@ public class PmAnchor : UdonSharpBehaviour
         [TestCase("", "var b = new PmBox<int>(1); var s = new PmBox<string>(\"a\"); Debug.Log(b.Get() + s.Get());", "", "", TestName = "PlainUnused_2_6_GenericClass")]
         [TestCase("", "var v = new PmPlain() + new PmPlain(); Debug.Log(v.V);", "", "", TestName = "PlainUnused_2_7_PlainOperator")]
         [TestCase("public PmPeer peer; public int A() { return 3; }", "IPmShape s = this; IPmShape[] a = new IPmShape[] { this, new PmPlain(), peer }; Debug.Log(s.A() + a[2].A());", "", "IPmShape", TestName = "PlainUnused_2_9_ImplementsSharedInterface")]
-        public void InUnusedPlainClass(string members, string body, string extra, string implements)
+        public void InUnusedPlainClass(string members, string body, string extra, string implements) => Check(nameof(InUnusedPlainClass), InUnusedPlainClassSource(members, body, extra, implements));
+
+        private static string InUnusedPlainClassSource(string members, string body, string extra, string implements)
         {
             string bases = implements == "" ? "" : " : " + implements;
-            AssertCompiles(Usings + extra + "\npublic class PmPlainUnused" + bases + "\n{\n    " + members + "\n\n    public void Run()\n    {\n        " + body + "\n    }\n}\n");
+            return Usings + extra + "\npublic class PmPlainUnused" + bases + "\n{\n    " + members + "\n\n    public void Run()\n    {\n        " + body + "\n    }\n}\n";
         }
 
         /// <summary>どの UdonSharpBehaviour からも使わない static クラス PmStaticUnused の中に書く</summary>
@@ -250,9 +297,11 @@ public class PmAnchor : UdonSharpBehaviour
         [TestCase("static (int x, int y) Get() { return (1, 2); }", "var (a, b) = Get(); Debug.Log(a + b + Get().x);", "", TestName = "StaticUnused_1_7_Tuple")]
         [TestCase("public static int Twice(this int v) { return v * 2; }", "Debug.Log(3.Twice());", "", TestName = "StaticUnused_1_ExtensionMethod")]
         [TestCase("", "var q = new PmPlain(); IPmShape s = q; IPmShape r = q.Self(); q.L.Add(1); var (n, t) = q.Tup(); Debug.Log(s.A() + r.A() + q.L.Count + n + t + q.Apply(x => x) + q.Id(1));", "", TestName = "StaticUnused_2_SharedTypes")]
-        public void InUnusedStaticClass(string members, string body, string extra)
+        public void InUnusedStaticClass(string members, string body, string extra) => Check(nameof(InUnusedStaticClass), InUnusedStaticClassSource(members, body, extra));
+
+        private static string InUnusedStaticClassSource(string members, string body, string extra)
         {
-            AssertCompiles(Usings + extra + "\npublic static class PmStaticUnused\n{\n    " + members + "\n\n    public static void Run()\n    {\n        " + body + "\n    }\n}\n");
+            return Usings + extra + "\npublic static class PmStaticUnused\n{\n    " + members + "\n\n    public static void Run()\n    {\n        " + body + "\n    }\n}\n";
         }
 
         // ---- 列：MonoBehaviour・ScriptableObject・エディタ用クラスの中（#265） ----
@@ -315,11 +364,13 @@ public class PmAnchor : UdonSharpBehaviour
         [TestCase("UnityEditor.Editor", "", "var q = new PmPlain(); q.V = 2; Debug.Log(q.A() + q.V);", "", "", TestName = "EditorClass_2_1_PlainMembers")]
         [TestCase("UnityEditor.Editor", "", "var q = new PmPlain(); Debug.Log(q.Sum(q));", "", "", TestName = "EditorClass_2_2_PlainInterfaceParameter")]
         [TestCase("UnityEditor.Editor", "public int A() { return 3; }", "IPmShape s = this; IPmShape[] a = new IPmShape[] { this }; Debug.Log(s.A() + a[0].A());", "", "IPmShape", TestName = "EditorClass_2_9_ImplementsSharedInterface")]
-        public void InOtherClass(string baseType, string members, string body, string extra, string implements)
+        public void InOtherClass(string baseType, string members, string body, string extra, string implements) => Check(nameof(InOtherClass), InOtherClassSource(baseType, members, body, extra, implements));
+
+        private static string InOtherClassSource(string baseType, string members, string body, string extra, string implements)
         {
             bool editor = baseType.StartsWith("UnityEditor.");
             string bases = baseType + (implements == "" ? "" : ", " + implements);
-            AssertCompiles(Usings + extra + (editor ? "\n#if UNITY_EDITOR" : "") + "\npublic class PmOther : " + bases + "\n{\n    " + members + "\n\n    public void Run()\n    {\n        " + body + "\n    }\n}\n" + (editor ? "#endif\n" : ""));
+            return Usings + extra + (editor ? "\n#if UNITY_EDITOR" : "") + "\npublic class PmOther : " + bases + "\n{\n    " + members + "\n\n    public void Run()\n    {\n        " + body + "\n    }\n}\n" + (editor ? "#endif\n" : "");
         }
 
         // ---- 列：struct の中（#266） ----
@@ -342,10 +393,12 @@ public class PmAnchor : UdonSharpBehaviour
         [TestCase("public PmPeer peer; ", "var q = peer; Debug.Log(q.Sum(q));", "", "", TestName = "Struct_2_2_BehaviourInterfaceParameter")]
         [TestCase("public PmPeer peer; ", "var q = peer; q.Self(); q.Many();", "", "", TestName = "Struct_2_2_BehaviourInterfaceReturnIgnored")]
         [TestCase("public PmPeer peer; ", "var q = peer; var (n, s) = q.Tup(); (int, string) t = q.Tup(); Debug.Log(n + s + t.Item1 + q.Tup().Item2);", "", "", TestName = "Struct_2_5_BehaviourTupleReturn")]
-        public void InUnrelatedStruct(string members, string body, string extra, string implements)
+        public void InUnrelatedStruct(string members, string body, string extra, string implements) => Check(nameof(InUnrelatedStruct), InUnrelatedStructSource(members, body, extra, implements));
+
+        private static string InUnrelatedStructSource(string members, string body, string extra, string implements)
         {
             string bases = implements == "" ? "" : " : " + implements;
-            AssertCompiles(Usings + extra + "\npublic struct PmStruct" + bases + "\n{\n    " + members + "\n\n    public void Run()\n    {\n        " + body + "\n    }\n}\n");
+            return Usings + extra + "\npublic struct PmStruct" + bases + "\n{\n    " + members + "\n\n    public void Run()\n    {\n        " + body + "\n    }\n}\n";
         }
 
         // ---- #267 で直したマス ----
@@ -527,9 +580,11 @@ public class PmAnchor : UdonSharpBehaviour
         [TestCase("using UdonSharp;\nusing UnityEngine;\n\npublic interface IXShape { int Area(); }\npublic class XSquare : IXShape { public int S = 2; public int Area() { return S * S; } }\npublic class XHold { public IXShape S = new XSquare(); public int Get() { return S.Area(); } }\n\npublic class PmUser : UdonSharpBehaviour\n{\n    private void Start() { var q = new XSquare(); Debug.Log(q.Area()); }\n}\n", TestName = "Fixed_Issue249_UnusedClassAssignsUsedClassToInterface")]
         [TestCase("using System.Collections.Generic;\nusing UnityEngine;\n\npublic class XUser : IPmShape\n{\n    public event System.Action OnD;\n    public int this[int i] => 0;\n    public static int Count;\n    public int A() { OnD?.Invoke(); System.Func<int, int> f = x => x; return f(1) + this[0] + Count; }\n}\n", TestName = "Fixed_Issue270_UnusedClassImplementingSharedInterface")]
         [TestCase("using UnityEngine;\n\npublic class XGen<T> : IPmShape { public event System.Action OnD; public T V; public int A() { OnD?.Invoke(); return 1; } }\npublic class XGenUser { public int Run() { return new XGen<int>().A(); } }\n", TestName = "Fixed_Issue270_UnusedGenericClassImplementingSharedInterface")]
-        public void FixedByStubbingUnrelatedTypes(string source)
+        public void FixedByStubbingUnrelatedTypes(string source) => Check(nameof(FixedByStubbingUnrelatedTypes), FixedByStubbingUnrelatedTypesSource(source));
+
+        private static string FixedByStubbingUnrelatedTypesSource(string source)
         {
-            AssertCompiles(source);
+            return source;
         }
     }
 }

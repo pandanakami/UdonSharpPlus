@@ -13,6 +13,8 @@ namespace UdonSharpPlus.Tests
     /// 下準備は問い合わせるだけで、書き換えは順に行うので、書き換え後のソース（印の番号も）・エラーと警告（順番も）・UASM が、
     /// 下準備のないときと同じになるはず。並列のときだけ起きる取り合いがあれば、たまに違う結果になるので、同じソースを何回か書き換えて比べる
     /// </summary>
+    // 重いクラス（#297）。コミットの前のテストでは、カテゴリー Slow を外す（wiki「テストの運用」）
+    [Category("Slow")]
     public class PrebindTests
     {
         private string _dumpDir;

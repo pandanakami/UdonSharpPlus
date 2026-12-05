@@ -9,6 +9,8 @@ namespace UdonSharpPlus.Tests
     /// 変更分だけの書き換え（#204）。前回のキャッシュから、変えたファイルとそれに関係するファイルだけを書き換えた結果が、
     /// 同じソースを全部書き換えた結果と同じになること
     /// </summary>
+    // 重いクラス（#297）。コミットの前のテストでは、カテゴリー Slow を外す（wiki「テストの運用」）
+    [Category("Slow")]
     public class IncrementalLoweringTests
     {
         private const string User = @"using UdonSharp;

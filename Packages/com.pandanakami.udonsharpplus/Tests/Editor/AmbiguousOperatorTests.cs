@@ -11,6 +11,8 @@ namespace UdonSharpPlus.Tests
     /// 演算子の段の、曖昧な演算子・変換のエラー（CS0034・CS0035・CS0457）が、ファイル全体の GetDiagnostics で探していたとき
     /// （#165 より前）と同じものが同じ順に出ること。今は、書き換えの問い合わせで曖昧さの印を見つけたファイルだけを調べる
     /// </summary>
+    // 重いクラス（#297）。コミットの前のテストでは、カテゴリー Slow を外す（wiki「テストの運用」）
+    [Category("Slow")]
     public class AmbiguousOperatorTests
     {
         private const string Decl = @"

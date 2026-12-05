@@ -601,6 +601,12 @@ public class SUser : UdonSharpBehaviour
 
         private static void Check(string source, string expected)
         {
+            if (!PassesInTheBatch(source, expected))
+                CheckAlone(source, expected);
+        }
+
+        private static void CheckAlone(string source, string expected)
+        {
             CompileResult r = UdonSharpTestCompiler.Compile(new TestSource("SUser.cs", source));
             List<string> errors = r.Diagnostics.Where(d => d.StartsWith("Error")).ToList();
             if (expected.StartsWith("ERR:"))
@@ -612,9 +618,88 @@ public class SUser : UdonSharpBehaviour
             Assert.That(errors, Is.Empty, string.Join("\n", r.Diagnostics));
             ProgramResult program = r["SUser"];
             Assert.That(program.FieldInitializerException, Is.Null);
+            Assert.That(Actual(program), Is.EqualTo(expected));
+        }
+
+        private static string Actual(ProgramResult program)
+        {
             string actual = string.Join("; ", program.FieldValues.Where(kv => !kv.Key.StartsWith("__"))
                 .Select(kv => kv.Key + "=" + kv.Value + (program.HeapDefaults.TryGetValue(kv.Key, out string heap) ? " [heap " + heap + "]" : "")));
-            Assert.That(Regex.Replace(actual, @"__Tuple_\d+", "__Tuple_N"), Is.EqualTo(expected));
+            return Regex.Replace(Regex.Replace(actual, @"SfCase\d+\.", ""), @"__Tuple_\d+", "__Tuple_N");
+        }
+
+        // ---- まとめてコンパイルする（#297） ----
+        // 1 マスごとに 1 回コンパイルすると、389 マスで 7 分ほどかかる。最初のマスで、全部のマスをマスごとに namespace で包んで別のフォルダーの SUser.cs にし（ルートのプログラムはファイル名と同じ名前のクラス）、
+        // 値を見るマスとエラーを見るマスに分けてまとめてコンパイルする（エラーがあると、ほかのマスのプログラムができないので分ける）。
+        // エラーは、前の段でエラーがあるとあとの段のエラーが出ないので、見つかったマスを抜いて、まとめてコンパイルし直す（1 回で 3 マス未満になったらやめる）。
+        // まとめた結果で期待どおりのマスだけを通ったとし、合わないマス（値が違う・エラーが見つからない・値を見る側にエラーがある）は、
+        // 今までどおり 1 つだけでコンパイルして確かめる。失敗のメッセージは、いつも 1 つだけでコンパイルしたもの
+
+        private static Dictionary<string, int> _index;
+        private static CompileResult _values;
+        private static HashSet<int> _errorsFound;
+
+        [OneTimeSetUp]
+        public void ClearBatches()
+        {
+            _index = null;
+            _values = null;
+            _errorsFound = null;
+        }
+
+        private static bool PassesInTheBatch(string source, string expected)
+        {
+            if (_index == null)
+                CompileBatches();
+            if (!_index.TryGetValue(source, out int i))
+                return false;
+            if (expected.StartsWith("ERR:"))
+                return _errorsFound.Contains(i);
+            if (_values.HasErrors)
+                return false;
+            ProgramResult program = _values.Programs.FirstOrDefault(p => p.TypeName == "SfCase" + i + ".SUser");
+            return program != null && program.FieldInitializerException == null && Actual(program) == expected;
+        }
+
+        private static void CompileBatches()
+        {
+            _index = new Dictionary<string, int>();
+            _errorsFound = new HashSet<int>();
+            var values = new List<TestSource>();
+            var errors = new List<(int Index, string Message, TestSource Source)>();
+            foreach (TestCaseData c in MatrixCases.Concat(InitializerCases))
+            {
+                string source = (string)c.Arguments[0];
+                string expected = (string)c.Arguments[1];
+                if (_index.ContainsKey(source))
+                    continue;
+                int i = _index.Count;
+                _index[source] = i;
+                var file = new TestSource("SfCase" + i + "/SUser.cs", TestBatching.InNamespace(source, "SfCase" + i));
+                if (expected.StartsWith("ERR:"))
+                    errors.Add((i, expected.Substring(4), file));
+                else
+                    values.Add(file);
+            }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            _values = UdonSharpTestCompiler.Compile(values.ToArray());
+            int rounds = 0;
+            while (errors.Count > 0)
+            {
+                rounds++;
+                List<string> found = UdonSharpTestCompiler.Compile(errors.Select(e => e.Source).ToArray()).Diagnostics.Where(d => d.StartsWith("Error")).ToList();
+                var hit = errors.Where(e => found.Any(d => d.Replace('\\', '/').Contains("/SfCase" + e.Index + "/SUser.cs(") && d.Contains(e.Message))).ToList();
+                if (hit.Count == 0)
+                    break;
+                foreach (var e in hit)
+                    _errorsFound.Add(e.Index);
+                errors = errors.Except(hit).ToList();
+                // 1 回で数マスしか見つからなくなったら、まとめ直すより 1 つずつのほうが速い
+                if (hit.Count < 3)
+                    break;
+            }
+            TestContext.Progress.WriteLine($"[SerializationForm] 値 {values.Count}・エラー {_errorsFound.Count + errors.Count} マスをまとめて {watch.ElapsedMilliseconds} ms" +
+                $"（値の側のエラー {_values.Diagnostics.Count(d => d.StartsWith("Error"))}、エラーは {rounds} 回で、見つからない {errors.Count}）");
         }
     }
 }
