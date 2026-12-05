@@ -1,0 +1,18 @@
+# 手で書くテキストのファイルは、改行を LF でそろえる（#289）。
+# Windows で CRLF で保存しても、コミットするときに git が LF にする（作業ツリーも LF で出す）。
+# git にテキストかどうかを推測させない（text=auto は使わない）ように、拡張子で決める。ここにない拡張子は、git は書き換えない
+*.cs            text eol=lf
+*.asmdef        text eol=lf
+*.md            text eol=lf
+*.txt           text eol=lf
+*.json          text eol=lf
+*.yml           text eol=lf
+*.mmd           text eol=lf
+*.html          text eol=lf
+*.css           text eol=lf
+*.js            text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
+
+# Unity が書くプロジェクトの設定は、Unity に任せる（コミットしない決まり。ProjectVersion.txt も含む）
+ProjectSettings/** -text

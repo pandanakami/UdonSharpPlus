@@ -59,10 +59,12 @@ jobs:
 
       # The release body is the section of CHANGELOG.md for this version (#83).
       # Stop before tagging when the section is missing or empty, so a release is never published without notes.
+      # A CRLF CHANGELOG made the heading "## [x.y.z]\r" and stopped the 0.1.8 release, so drop the CR of each line first (#289).
       - name: Extract Release Notes
         run: |
           notes="${{ runner.temp }}/release-notes.md"
           awk -v heading="## [${{ env.version }}]" '
+            { sub(/\r$/, "") }
             $0 == heading || index($0, heading " ") == 1 { found = 1; next }
             found && /^## \[/ { exit }
             found { print }
