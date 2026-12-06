@@ -152,6 +152,21 @@ namespace UdonSharpPlus.Tests
             AssertCompiles("using Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\nusing VRC.SDKBase;\nusing VRC.Udon.Common;\n" + example, "RequestSerializationAsync の例");
         }
 
+        /// <summary>「CancellationToken」の節の、破棄とタイムアウトを組み合わせる例が、そのままコンパイルできる（#296）</summary>
+        [Test]
+        public void TheTimeoutExampleCompiles()
+        {
+            string doc = Doc();
+            int section = doc.IndexOf("破棄とタイムアウトを組み合わせる例", System.StringComparison.Ordinal);
+            Assert.That(section, Is.GreaterThanOrEqualTo(0), "タイムアウトの例がありません");
+            int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
+            int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
+            string example = doc.Substring(start, end - start);
+            Assert.That(example, Does.Contain("CancelAfter(").And.Contain("CreateLinkedTokenSource(destroyCancellationToken)"));
+            AssertCompiles("using System;\nusing System.Threading;\nusing Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\nusing VRC.SDKBase;\npublic class TimeoutDoc : UdonSharpBehaviour\n{\n" + example
+                + "\nvoid Start() { LoadWithTimeout().Forget(); }\n}", "タイムアウトの例");
+        }
+
         [Test]
         public void TheFormsListedInTheDocAreInTheDoc()
         {

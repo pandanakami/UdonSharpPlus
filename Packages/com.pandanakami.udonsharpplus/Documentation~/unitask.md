@@ -74,8 +74,10 @@ UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Pl
 `CancellationTokenSource.Cancel()` で、トークンつきの待ちを止められます。使えるのは、次のものだけです。
 
 - `new CancellationTokenSource()`・`cts.Token`・`cts.Cancel()`・`cts.IsCancellationRequested`・`cts.Dispose()`（何もしません）
+- **タイムアウト**：`cts.CancelAfter(ミリ秒)`・`cts.CancelAfter(TimeSpan)`・`new CancellationTokenSource(ミリ秒)`・`new CancellationTokenSource(TimeSpan)`。時間が過ぎると、`Cancel()` したのと同じになります。時間は、本物と同じく実時間（`Time.timeScale` に左右されません）です。`CancelAfter` をもう一度呼ぶと、あとの時間で上書きします（もう止まったものは、そのまま）。`-1`（`Timeout.Infinite`）は期限なしです。`TimeSpan` は、`Delay` と同じく `TimeSpan.FromSeconds(x)`・`FromMilliseconds(x)`・`FromMinutes(x)` の形で書いてください
+- `CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken)`：止まらないトークン（下の `destroyCancellationToken` など）だけをつなげます。`new CancellationTokenSource()` と同じです。自分で作ったトークン同士をつなぐ書き方（`CreateLinkedTokenSource(_cts.Token, destroyCancellationToken)`）は未対応です
 - `CancellationToken` の値：`private` のフィールド（`public`・`[SerializeField]`・`[UdonSynced]` はエラー）・ローカル変数・`async` メソッドの引数（`CancellationToken token = default` も）。`List`・配列・タプルに入れる書き方はエラーです。`token.IsCancellationRequested`・`token.ThrowIfCancellationRequested()`（`async` メソッドの中）
-- トークンを渡せる待ち：`UniTask.Delay`・`Yield`・`NextFrame`・`DelayFrame`・`WaitUntil`・`WaitWhile`（`cancellationToken: token`、または位置引数）
+- トークンを渡せる待ち：`UniTask.Delay`・`Yield`・`NextFrame`・`DelayFrame`・`WaitUntil`・`WaitWhile`（`cancellationToken: token`、または位置引数）と、`X.ToUniTask(token)`・`this.LoadUrlAsync(url, token)`・`this.RequestSerializationAsync(token)`（下の「Udon の非同期の機能を待つ」。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります。トークンがもう止まっていたら、読み込み・同期を頼みません）
 - `destroyCancellationToken`・`GetCancellationTokenOnDestroy()`：止まらないトークンとして扱います（`GameObject` を破棄すると、Udon がコルーチンを全部止めるため）。`default`・`CancellationToken.None` も同じです。そのまま渡してください（変数に入れて渡しても止まりませんが、毎フレーム見る待ちになります）
 
 ```csharp
@@ -98,8 +100,23 @@ private async UniTask Run(CancellationToken token)
 private async UniTask Step(CancellationToken token) { await UniTask.Yield(token); }
 ```
 
-キャンセルされた待ちは、そこで止まり、続きは動きません（例外は出ません）。その待ちを `await` している `async` メソッドも止まります。止まるのは、`Cancel()` の次のフレームです。
-上の一覧にないもの（`CancelAfter`・`CreateLinkedTokenSource`・`Register` など）は、コンパイルエラーです。
+キャンセルされた待ちは、そこで止まり、続きは動きません（例外は出ません）。その待ちを `await` している `async` メソッドも止まります。止まるのは、`Cancel()` の次のフレームです（`CancelAfter` は、時間が過ぎた次のフレーム）。
+上の一覧にないもの（`Register`・`CancelAsync` など）は、コンパイルエラーです。
+
+破棄とタイムアウトを組み合わせる例（完了が届かないかもしれない読み込みを、10 秒であきらめる）：
+
+```csharp
+public VRCUrl url;
+public string text;
+
+private async UniTask LoadWithTimeout()
+{
+    var cts = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
+    cts.CancelAfter(TimeSpan.FromSeconds(10));
+    var d = await this.LoadUrlAsync(url, cts.Token);   // 10 秒で終わらなければ、ここで止まる
+    text = d.Result;
+}
+```
 
 ## Udon の非同期の機能を待つ（ToUniTask）
 
@@ -132,7 +149,8 @@ private async UniTask<Color32> ReadFirstPixel()
   - `var (i, ra, rb) = await UniTask.WhenAny(qa.ToUniTask(), qb.ToUniTask());`：ほかの `WhenAny` と同じく、終わったかを 1 フレームごとに見ます（完了のイベントでは起きません）。終わったもの以外の値は `null` です
 - 変数・フィールドにも入れられます：`var t = q.ToUniTask();`・`UniTask<VRCAsyncGPUReadbackRequest> _t;` に `_t = q.ToUniTask();`。あとで `await t`・`WhenAll(t, …)` で待ち、`t.Forget()` は何もしません。中身は要求そのもの（`X`）なので、同じ変数を何度 `await` してもかまいません（本物の UniTask は 2 回目が例外です）
   - 1 つの変数に入れられるのは、同じ種類の `ToUniTask()` だけです（`async` メソッドの呼び出しと混ぜるのはコンパイルエラー）
-- 引数に渡す・戻す・`X.ToUniTask().Forget()` と、`CancellationToken` は未対応です（コンパイルエラー）
+- 引数に渡す・戻す・`X.ToUniTask().Forget()` は未対応です（コンパイルエラー）
+- `CancellationToken` を渡せます：`X.ToUniTask(token)`・`this.LoadUrlAsync(url, token)`・`this.RequestSerializationAsync(token)`（上の「CancellationToken」の節。タイムアウトは `CancelAfter`）。止まると、続きは動きません。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります（`WhenAll`・`WhenAny`・変数に入れた形も同じ。`WhenAll`・`WhenAny` は、まだ終わっていない子のトークンが止まったら、ほかを待たずに止まります）。`destroyCancellationToken`・`CancellationToken.None` などの止まらないトークンは、渡さないのと同じです
 - 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても再開しません
 - `using Cysharp.Threading.Tasks;` だけで使えます（宣言は `UdonSharpPlus.Runtime` の `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions`）。Udon の外の普通の C# で呼ぶと、完了まで毎フレーム確かめて待ちます
 
@@ -228,7 +246,7 @@ public class Score : UdonSharpBehaviour
 - `UniTask` の値を、引数・戻り値・配列・List に入れる書き方（変数・フィールドに入れるのは使えます）、`UniTask.CompletedTask` を変数に入れる書き方
 - 式の途中の `await`（`n += await Foo();` のような複合代入も同じです。`+=` は、`await` の前に左の値を読むので、`var d = await Foo(); n += d;` と書いてください）
 - `try`・`catch`・`finally`・`using`・`lock` の中の `await`
-- `CancellationToken` のうち、上の「CancellationToken」の節にないもの（`CancelAfter`・`CancelAsync`・`CreateLinkedTokenSource`・`Register`・`new CancellationTokenSource(ms)`・別のビヘイビアとトークンを共有する書き方など）
+- `CancellationToken` のうち、上の「CancellationToken」の節にないもの（`CancelAsync`・`Register`・自分で作ったトークン同士をつなぐ `CreateLinkedTokenSource`・別のビヘイビアとトークンを共有する書き方・UniTask の `Timeout`・`TimeoutWithoutException` など）
 - `static` の async メソッド、ジェネリックの async メソッド（`async UniTask Foo<T>()`）、`abstract` の async メソッド（`abstract UniTask Foo();` のように、`async` を付けない `UniTask` を返す宣言）、`Task`・`ValueTask` を返す async メソッド、ref・out・in の引数がある async メソッド
 - ほかのビヘイビアの async メソッドを呼ぶ（`other.Foo();`）。そのビヘイビアに、async を始める public メソッドを作って呼んでください
 - `async` のラムダ・匿名メソッド・ローカル関数（`async () => { ... }`・`async delegate { ... }`・`UniTask.Void(async () => { ... })`）。`async` のメソッドを書いて、`Foo();` で呼んでください

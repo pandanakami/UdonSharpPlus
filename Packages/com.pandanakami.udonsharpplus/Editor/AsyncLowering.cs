@@ -30,8 +30,10 @@ namespace UdonSharpPlus
     ///   await UniTask.WhenAll(A(), B());  → 子を全部始めて、順に待つ（値を返すものは、値を T[] にする）
     ///   戻り値の置き場は、呼ぶ側が開始ごとに作る（コルーチンの状態は、終わると使い回されるので、状態の中には置かない）
     ///
-    /// CancellationToken（#225）：トークンは int[1]（[0] がキャンセル済みか）に書き換える。new CancellationTokenSource() → new int[1]、
-    /// Token → そのまま、Cancel() → [0] = 1、IsCancellationRequested → [0] != 0、destroyCancellationToken・GetCancellationTokenOnDestroy() → null（止まらない）。
+    /// CancellationToken（#225）：トークンは int[2]（[0] がキャンセル済みか、[1] が CancelAfter の期限。#296）に書き換える。new CancellationTokenSource() → new int[2]、
+    /// Token → そのまま、Cancel() → [0] = 1、CancelAfter(時間) → [1] = 期限、IsCancellationRequested → [0] != 0 か期限を過ぎた、
+    /// destroyCancellationToken・GetCancellationTokenOnDestroy() → null（止まらない。CreateLinkedTokenSource でつないだものは new int[2]）。
+    ///   await X.ToUniTask(token) など（#296）→ 終わったか・止まったかを毎フレーム見る待ち（止まらないトークンは、トークンなしと同じ）
     ///   await UniTask.Delay(ms, token) など → トークンつきの待ち：毎フレーム見て、キャンセルされたら、そのコルーチンを終え、待っている親も終わらせる（__co_tk）
     /// 例外（OperationCanceledException）は出ない。Cancel() の次のフレームに止まる
     /// </summary>
@@ -695,7 +697,11 @@ namespace UdonSharpPlus
                 {
                     // ToUniTask の変数（#298）：中身は待つもの X。文の await X.ToUniTask() と同じ待ち
                     Use(operand);
-                    code = $"if ({string.Format(held.External.Pending, held.Handle)}) yield return __co_wx({held.Handle}, \"{held.External.Key}\");";
+                    string pending = string.Format(held.External.Pending, held.Handle);
+                    // トークンつきのもの（#296）を入れることがある変数は、トークン（名前 + __ct。なければ null）を見ながら毎フレーム待つ
+                    code = held.Token != null
+                        ? $"{Stop(held.Token)}{PollWait(pending, held.Token)}"
+                        : $"if ({pending}) yield return __co_wx({held.Handle}, \"{held.External.Key}\");";
                     value = held.Result == null ? null : held.External.ValueOf(held.Handle);
                     block = true;
                 }
@@ -870,12 +876,35 @@ namespace UdonSharpPlus
             {
                 value = null;
                 block = true;
+                string token = TokenOf(inv);
                 string handle = HandleOf(inv, kind);
                 if (handle == null)
                     return null;
                 string x = $"__xw{temp++}";
                 value = kind.HasValue ? kind.ValueOf(x) : null;
-                return $"{kind.HandleTypeText} {x} = {handle}; if ({string.Format(kind.Pending, x)}) yield return __co_wx({x}, \"{kind.Key}\");";
+                if (token == null)
+                    return $"{kind.HandleTypeText} {x} = {handle}; if ({string.Format(kind.Pending, x)}) yield return __co_wx({x}, \"{kind.Key}\");";
+                // トークンつき（#296）：止まっていたら始めない（LoadUrlAsync などは頼まない）。待つあいだは、終わったか・止まったかを毎フレーム見る
+                string ct = $"__ct{temp++}";
+                string check = $"int[] {ct} = {token}; {Stop(ct)}";
+                string made = $"{kind.HandleTypeText} {x} = {handle}; ";
+                return (kind.CreateFormat != null ? check + made : made + check) + PollWait(string.Format(kind.Pending, x), ct);
+            }
+
+            /// <summary>トークンつきの待ち（#296）：まだ終わっていないあいだ、1 フレームずつ待ち、止まったら（終わっていなければ）そのコルーチンを終える</summary>
+            private static string PollWait(string pending, string ct) => $"while ({pending}) {{ yield return null; if ({pending}) {Stop(ct)}}}";
+
+            /// <summary>
+            /// ToUniTask・LoadUrlAsync・RequestSerializationAsync の CancellationToken の引数（#296）を書き換えた式。
+            /// ない・止まらないトークン（destroyCancellationToken など）なら null（トークンなしと同じ、完了のイベントで再開する待ち）
+            /// </summary>
+            private string TokenOf(InvocationExpressionSyntax call)
+            {
+                var method = (IMethodSymbol)_model.GetSymbolInfo(call).Symbol;
+                if (!ArgumentsOf(call, method).TryGetValue(ExternalWaits.TokenParameter, out ExpressionSyntax e))
+                    return null;
+                string text = _edits.Take(e);
+                return IsNoToken(e) || IsNullText(text) ? null : text;
             }
 
             /// <summary>変数・フィールドの初期化子が X.ToUniTask() か（var t = req.ToUniTask();）</summary>
@@ -1007,11 +1036,16 @@ namespace UdonSharpPlus
 
                 var waits = new StringBuilder();
                 var reads = new List<string>();
+                // トークンつきの ToUniTask の子があるとき（#296）は、全部が終わるまで 1 フレームずつ見て、まだ終わっていない子のトークンが止まったら終える
+                // （本物の WhenAll も、子のどれかがキャンセルされたら、ほかを待たずにキャンセルになる）。async の子は、そのあとで順に待つ（キャンセルを親に伝えるため）
+                if (elements.Any(e => e.Token != null))
+                    waits.Append($"while ({string.Join(" || ", elements.Select(e => $"({e.Pending})"))}) {{ {CancelChecks(elements)}yield return null; }} ");
                 foreach (TaskElement e in elements)
                 {
-                    waits.Append(e.External != null
-                        ? $"if ({e.Pending}) yield return __co_wx({e.Handle}, \"{e.External.Key}\"); "
-                        : $"yield return {e.Handle}; ");
+                    if (e.External == null)
+                        waits.Append($"yield return {e.Handle}; ");
+                    else if (!elements.Any(t => t.Token != null))
+                        waits.Append($"if ({e.Pending}) yield return __co_wx({e.Handle}, \"{e.External.Key}\"); ");
                     if (generic)
                         reads.Add($"({TypeText(e.Result)}){e.Value}");
                 }
@@ -1029,6 +1063,8 @@ namespace UdonSharpPlus
                 public ITypeSymbol Result;
                 /// <summary>ToUniTask の子（#298）の種類。async の子は null</summary>
                 public ExternalWaits.Kind External;
+                /// <summary>ToUniTask の子に渡したトークン（#296。int[] の変数）。なければ null</summary>
+                public string Token;
 
                 /// <summary>値の取り出し方（型は object か Result）。async の子は値の置き場、ToUniTask の子は待つものそのもの</summary>
                 public string Value => External != null ? External.ValueOf(Handle) : Holder + "[0]";
@@ -1036,6 +1072,10 @@ namespace UdonSharpPlus
                 /// <summary>まだ終わっていない条件</summary>
                 public string Pending => External != null ? string.Format(External.Pending, Handle) : $"__co_alive({Handle})";
             }
+
+            /// <summary>トークンつきの ToUniTask の子（#296）の、まだ終わっていないうちにトークンが止まったら終える文</summary>
+            private static string CancelChecks(IEnumerable<TaskElement> elements) =>
+                string.Concat(elements.Where(e => e.Token != null).Select(e => $"if ({e.Pending}) {Stop(e.Token)}"));
 
             /// <summary>
             /// WhenAll・WhenAny の引数を、1 つずつ見る。async の呼び出しは、starts に、置き場の宣言と開始の文を足す（変数に入れたものは、もう始まっている）。
@@ -1051,20 +1091,25 @@ namespace UdonSharpPlus
                     if (v != null)
                     {
                         Use(e);
-                        list.Add(new TaskElement { Handle = v.Handle, Holder = v.Holder, Result = v.Result, External = v.External });
+                        list.Add(new TaskElement { Handle = v.Handle, Holder = v.Holder, Result = v.Result, External = v.External, Token = v.Token });
                         continue;
                     }
                     InvocationExpressionSyntax call = e as InvocationExpressionSyntax;
                     if (call != null && _model.GetSymbolInfo(call).Symbol is IMethodSymbol tu && ExternalWaits.Of(tu) is ExternalWaits.Kind kind)
                     {
                         // X.ToUniTask()（#298）：X を並べた順に一時変数に入れる（作る関数を呼ぶのもこのとき）
+                        string token = TokenOf(call);
                         string made = HandleOf(call, kind);
                         if (made == null)
                             return null;
                         string x = $"__xw{temp++}";
                         Pad(starts, call);
-                        starts.Append($"{kind.HandleTypeText} {x} = {made}; ");
-                        list.Add(new TaskElement { Handle = x, Result = kind.HasValue ? ((INamedTypeSymbol)tu.ReturnType).TypeArguments[0] : null, External = kind });
+                        // トークンつき（#296）：止まっていたら始めない（並べた順に、文の await と同じ順で）
+                        string ct = token == null ? null : $"__ct{temp++}";
+                        string check = ct == null ? "" : $"int[] {ct} = {token}; {Stop(ct)}";
+                        string declare = $"{kind.HandleTypeText} {x} = {made}; ";
+                        starts.Append(kind.CreateFormat != null ? check + declare : declare + check);
+                        list.Add(new TaskElement { Handle = x, Result = kind.HasValue ? ((INamedTypeSymbol)tu.ReturnType).TypeArguments[0] : null, External = kind, Token = ct });
                         continue;
                     }
                     AsyncMethod target = call == null ? null : AsyncOf(call);
@@ -1125,7 +1170,8 @@ namespace UdonSharpPlus
                 string pick = "-1";
                 for (int i = elements.Count - 1; i >= 0; i--)
                     pick = $"!({elements[i].Pending}) ? {i} : {pick}";
-                string wait = $"while ({string.Join(" && ", elements.Select(e => $"({e.Pending})"))}) yield return null; int {index} = {pick};";
+                // トークンつきの ToUniTask の子（#296）は、まだ終わっていないうちにトークンが止まったら終える（本物の WhenAny も、キャンセルになる）
+                string wait = $"while ({string.Join(" && ", elements.Select(e => $"({e.Pending})"))}) {{ {CancelChecks(elements)}yield return null; }} int {index} = {pick};";
                 if (!generic)
                     value = index;
                 else if (left)
@@ -1163,12 +1209,24 @@ namespace UdonSharpPlus
                 public ITypeSymbol Result;
                 /// <summary>ToUniTask の変数（#298）の種類。中身は待つもの X（Coroutine ではない）。async の変数は null</summary>
                 public ExternalWaits.Kind External;
+                /// <summary>ToUniTask の変数に、トークンつきのもの（#296）を入れることがあるなら、そのトークンを持つ変数（名前 + __ct）。なければ null</summary>
+                public string Token;
             }
 
             private readonly HashSet<string> _taskNames = new HashSet<string>();
 
             /// <summary>ToUniTask の変数（#298）：X.ToUniTask() だけを入れる UniTask の変数・フィールドと、その種類</summary>
             private readonly Dictionary<ISymbol, ExternalWaits.Kind> _externalVars = new Dictionary<ISymbol, ExternalWaits.Kind>(SymbolEqualityComparer.Default);
+
+            /// <summary>ToUniTask の変数のうち、トークンつきのもの（#296）を入れることがあるもの。トークンを、名前 + __ct の変数に持つ</summary>
+            private readonly HashSet<ISymbol> _tokenVars = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+
+            /// <summary>X.ToUniTask(token) などに、止まるかもしれないトークン（止まらないトークン以外）を渡しているか（#296）</summary>
+            private bool HasToken(InvocationExpressionSyntax call)
+            {
+                var method = _model.GetSymbolInfo(call).Symbol as IMethodSymbol;
+                return method != null && ArgumentsOf(call, method).TryGetValue(ExternalWaits.TokenParameter, out ExpressionSyntax e) && !IsNoToken(e);
+            }
 
             /// <summary>e が X.ToUniTask() なら、その種類（かっこは外す）</summary>
             private ExternalWaits.Kind ToUniTaskOf(ExpressionSyntax e, out InvocationExpressionSyntax call)
@@ -1215,6 +1273,9 @@ namespace UdonSharpPlus
                         continue;
                     }
                     _externalVars[pair.Key] = first;
+                    if (pair.Value.Any(k => k.At is VariableDeclaratorSyntax d ? ToUniTaskOf(d.Initializer.Value, out var c1) != null && HasToken(c1)
+                            : ToUniTaskOf(((AssignmentExpressionSyntax)k.At).Right, out var c2) != null && HasToken(c2)))
+                        _tokenVars.Add(pair.Key);
                 }
             }
             private readonly HashSet<SimpleNameSyntax> _taskUses = new HashSet<SimpleNameSyntax>();
@@ -1280,6 +1341,7 @@ namespace UdonSharpPlus
                     Holder = external != null ? null : prefix + text + "__ar",
                     Result = type is INamedTypeSymbol nt && nt.TypeArguments.Length == 1 ? nt.TypeArguments[0] : null,
                     External = external,
+                    Token = external != null && _tokenVars.Contains(symbol) ? prefix + text + "__ct" : null,
                 };
             }
 
@@ -1325,8 +1387,10 @@ namespace UdonSharpPlus
                 }
                 if (_externalVars.TryGetValue(_model.GetDeclaredSymbol(f.Declaration.Variables[0]), out ExternalWaits.Kind external))
                 {
-                    // ToUniTask のフィールド（#298）：待つもの X を持つ
+                    // ToUniTask のフィールド（#298）：待つもの X を持つ。トークンつきのもの（#296）を入れるなら、トークンのフィールドも足す
                     _edits.Add(f.Declaration.Type.Span, external.HandleTypeText);
+                    if (_tokenVars.Contains(_model.GetDeclaredSymbol(f.Declaration.Variables[0])))
+                        _edits.Add(new TextSpan(f.Span.End, 0), $" private {(f.Modifiers.Any(SyntaxKind.StaticKeyword) ? "static " : "")}int[] {f.Declaration.Variables[0].Identifier.ValueText}__ct;");
                     return;
                 }
                 _edits.Add(f.Declaration.Type.Span, "UnityEngine.Coroutine");
@@ -1354,16 +1418,19 @@ namespace UdonSharpPlus
                     string code;
                     if (_externalVars.TryGetValue(_model.GetDeclaredSymbol(d.Variables[0]), out ExternalWaits.Kind external))
                     {
-                        // ToUniTask の変数（#298）：UniTask t = X.ToUniTask(); → T t = X;
-                        string x = "null";
+                        // ToUniTask の変数（#298）：UniTask t = X.ToUniTask(); → T t = X;（トークンつき（#296）を入れることがあるなら、int[] t__ct = トークン; も）
+                        string x = "null", token = null;
                         if (init != null)
                         {
                             ToUniTaskOf(init, out InvocationExpressionSyntax tu);
+                            token = TokenOf(tu);
                             x = HandleOf(tu, external);
                             if (x == null)
                                 return;
                         }
                         code = $"{external.HandleTypeText} {name} = {x};";
+                        if (_tokenVars.Contains(_model.GetDeclaredSymbol(d.Variables[0])))
+                            code += $" int[] {name}__ct = {token ?? "null"};";
                     }
                     else if (init == null)
                         code = $"UnityEngine.Coroutine {name};" + (generic ? $" object[] {name}__ar;" : "");
@@ -1395,10 +1462,11 @@ namespace UdonSharpPlus
                         // ToUniTask の変数（#298）：t = X.ToUniTask(); → t = X;（種類は CollectExternalVars で確かめた）
                         if (ToUniTaskOf(right, out InvocationExpressionSyntax tu) != v.External)
                             return;
+                        string token = TokenOf(tu);
                         string handle = HandleOf(tu, v.External);
                         if (handle == null)
                             return;
-                        _edits.Add(es.Span, KeepLines($"{v.Handle} = {handle};", original));
+                        _edits.Add(es.Span, KeepLines($"{v.Handle} = {handle};" + (v.Token != null ? $" {v.Token} = {token ?? "null"};" : ""), original));
                         return;
                     }
                     if (!(right is InvocationExpressionSyntax rc) || AsyncOf(rc) == null)
@@ -1485,13 +1553,14 @@ namespace UdonSharpPlus
             }
 
             /// <summary>TimeSpan.FromSeconds(x) ・ FromMilliseconds(x) ・ FromMinutes(x) の、秒の式（TimeSpan は Udon にないので、この形だけ）</summary>
-            private string SecondsOf(ExpressionSyntax span)
+            private string SecondsOf(ExpressionSyntax span, string what = "UniTask.Delay", bool pad = true)
             {
                 if (span is InvocationExpressionSyntax call && call.Expression is MemberAccessExpressionSyntax access
                     && _model.GetSymbolInfo(call).Symbol is IMethodSymbol m && m.ContainingType.ToDisplayString() == "System.TimeSpan"
                     && call.ArgumentList.Arguments.Count == 1)
                 {
-                    string value = Arg(call.ArgumentList.Arguments[0].Expression);
+                    ExpressionSyntax arg = call.ArgumentList.Arguments[0].Expression;
+                    string value = pad ? Arg(arg) : _edits.Take(arg);
                     switch (access.Name.Identifier.ValueText)
                     {
                         case "FromSeconds": return $"(float)({value})";
@@ -1499,16 +1568,42 @@ namespace UdonSharpPlus
                         case "FromMinutes": return $"({value}) * 60f";
                     }
                 }
-                Error(span, Loc.T("UniTask.Delay の TimeSpan は、TimeSpan.FromSeconds(x)・FromMilliseconds(x)・FromMinutes(x) の形で書いてください（TimeSpan は Udon にありません）",
-                    "Write the TimeSpan of UniTask.Delay as TimeSpan.FromSeconds(x), FromMilliseconds(x) or FromMinutes(x) (TimeSpan does not exist in Udon)"));
+                Error(span, Loc.T($"{what} の TimeSpan は、TimeSpan.FromSeconds(x)・FromMilliseconds(x)・FromMinutes(x) の形で書いてください（TimeSpan は Udon にありません）",
+                    $"Write the TimeSpan of {what} as TimeSpan.FromSeconds(x), FromMilliseconds(x) or FromMinutes(x) (TimeSpan does not exist in Udon)"));
                 return null;
             }
 
-            /// <summary>トークン c がキャンセルされていたら、そのコルーチンを終える（待っている親も終わる。__co_tk）</summary>
-            private static string Stop(string c) => $"if ({c} != null && {c}[0] != 0) {{ __co_tk(__s); yield break; }} ";
+            /// <summary>
+            /// CancelAfter・new CancellationTokenSource の時間（ミリ秒の int、または TimeSpan）から、期限の式（#296）。
+            /// -1（Timeout.Infinite）は期限なしで "0"。書けないものはエラーにして null
+            /// </summary>
+            private string DeadlineOf(ExpressionSyntax delay)
+            {
+                if (_model.GetTypeInfo(delay).Type?.ToDisplayString() == "System.TimeSpan")
+                {
+                    string seconds = SecondsOf(delay, "CancelAfter・new CancellationTokenSource", false);
+                    return seconds == null ? null : $"{NowMs} + (int)(({seconds}) * 1000f)";
+                }
+                Optional<object> constant = _model.GetConstantValue(delay);
+                if (constant.HasValue && constant.Value is int ms && ms == -1)
+                {
+                    _edits.Take(delay);
+                    return "0";
+                }
+                return $"{NowMs} + ({_edits.Take(delay)})";
+            }
 
-            /// <summary>トークン c がまだキャンセルされていない（null は、キャンセルされないトークン）</summary>
-            private static string Live(string c) => $"({c} == null || {c}[0] == 0)";
+            /// <summary>トークン c がキャンセルされていたら、そのコルーチンを終える（待っている親も終わる。__co_tk）</summary>
+            private static string Stop(string c) => $"if (!{Live(c)}) {{ __co_tk(__s); yield break; }} ";
+
+            /// <summary>
+            /// トークン c がまだキャンセルされていない（null は、キャンセルされないトークン）。
+            /// トークンは int[2]：[0] は Cancel() の印、[1] は CancelAfter の期限（起動からのミリ秒。0 は期限なし。#296）
+            /// </summary>
+            private static string Live(string c) => $"({c} == null || {c}[0] == 0 && ({c}[1] == 0 || {NowMs} < {c}[1]))";
+
+            /// <summary>CancelAfter の時計：起動からの実時間のミリ秒（本物の CancelAfter と同じく、timeScale に左右されない）</summary>
+            private const string NowMs = "(int)(UnityEngine.Time.realtimeSinceStartup * 1000f)";
 
             /// <summary>UniTask.WaitUntil・WaitWhile の条件（() => 式 の式、またはメソッドの名前の呼び出し）。書けないものはエラーにして null</summary>
             private string PredicateBody(ExpressionSyntax predicate)
@@ -1559,8 +1654,8 @@ namespace UdonSharpPlus
             }
 
             private void TokenError(SyntaxNode at, string what) => Error(at, Loc.T(
-                $"{what} は未対応です。CancellationToken は、new CancellationTokenSource()・Token・Cancel()・IsCancellationRequested・ThrowIfCancellationRequested()・Dispose()・CancellationToken.None・default・destroyCancellationToken・GetCancellationTokenOnDestroy() と、UniTask.Delay・Yield・NextFrame・DelayFrame・WaitUntil・WaitWhile の引数だけ使えます",
-                $"{what} is not supported. CancellationToken supports only new CancellationTokenSource(), Token, Cancel(), IsCancellationRequested, ThrowIfCancellationRequested(), Dispose(), CancellationToken.None, default, destroyCancellationToken, GetCancellationTokenOnDestroy(), and as an argument of UniTask.Delay, Yield, NextFrame, DelayFrame, WaitUntil and WaitWhile"));
+                $"{what} は未対応です。CancellationToken は、new CancellationTokenSource()・new CancellationTokenSource(時間)・CreateLinkedTokenSource(destroyCancellationToken)・Token・Cancel()・CancelAfter(時間)・IsCancellationRequested・ThrowIfCancellationRequested()・Dispose()・CancellationToken.None・default・destroyCancellationToken・GetCancellationTokenOnDestroy() と、UniTask.Delay・Yield・NextFrame・DelayFrame・WaitUntil・WaitWhile・ToUniTask・LoadUrlAsync・RequestSerializationAsync の引数だけ使えます",
+                $"{what} is not supported. CancellationToken supports only new CancellationTokenSource(), new CancellationTokenSource(delay), CreateLinkedTokenSource(destroyCancellationToken), Token, Cancel(), CancelAfter(delay), IsCancellationRequested, ThrowIfCancellationRequested(), Dispose(), CancellationToken.None, default, destroyCancellationToken, GetCancellationTokenOnDestroy(), and as an argument of UniTask.Delay, Yield, NextFrame, DelayFrame, WaitUntil, WaitWhile, ToUniTask, LoadUrlAsync and RequestSerializationAsync"));
 
             /// <summary>node を、text に置き換える（中にある書き換えは捨てる）</summary>
             private void Replace(SyntaxNode node, string text)
@@ -1596,7 +1691,7 @@ namespace UdonSharpPlus
 
             /// <summary>
             /// CancellationTokenSource・CancellationToken を int[1] に書き換える。Udon に、これらの型の実体がないため。
-            /// 型の名前は int[]、new CancellationTokenSource() は new int[1]、default・None・destroyCancellationToken は null（止まらないトークン）
+            /// 型の名前は int[]、new CancellationTokenSource() は new int[2]、default・None・destroyCancellationToken は null（止まらないトークン）
             /// </summary>
             private void TokenRewrite()
             {
@@ -1626,11 +1721,24 @@ namespace UdonSharpPlus
                     switch (n)
                     {
                         case ObjectCreationExpressionSyntax creation when IsTokenType(_model.GetTypeInfo(creation).Type):
-                            if (creation.ArgumentList?.Arguments.Count > 0 || creation.Initializer != null || _model.GetTypeInfo(creation).Type.ToDisplayString() != CancellationTokenSourceName)
-                                TokenError(creation, Loc.T("引数のある new CancellationTokenSource(...)・new CancellationToken(...)", "new CancellationTokenSource(...) / new CancellationToken(...) with arguments"));
-                            else
-                                Replace(creation, "new int[1]");
+                        {
+                            int count = creation.ArgumentList?.Arguments.Count ?? 0;
+                            if (count > 1 || creation.Initializer != null || _model.GetTypeInfo(creation).Type.ToDisplayString() != CancellationTokenSourceName)
+                            {
+                                TokenError(creation, Loc.T("new CancellationToken(...)・引数が 2 つ以上の new CancellationTokenSource(...)", "new CancellationToken(...) / new CancellationTokenSource(...) with two or more arguments"));
+                                break;
+                            }
+                            if (count == 0)
+                            {
+                                Replace(creation, "new int[2]");
+                                break;
+                            }
+                            // new CancellationTokenSource(ミリ秒・TimeSpan)（#296）：期限つきで作る
+                            string deadline = DeadlineOf(creation.ArgumentList.Arguments[0].Expression);
+                            if (deadline != null)
+                                Replace(creation, deadline == "0" ? "new int[2]" : $"new int[] {{ 0, {deadline} }}");
                             break;
+                        }
                         case DefaultExpressionSyntax _:
                         case LiteralExpressionSyntax _ when n.IsKind(SyntaxKind.DefaultLiteralExpression):
                             if (IsTokenType(_model.GetTypeInfo(n).ConvertedType) || IsTokenType(_model.GetTypeInfo(n).Type))
@@ -1700,6 +1808,8 @@ namespace UdonSharpPlus
                     return;
                 if (symbol.IsStatic)
                 {
+                    if (symbol.Name == "CreateLinkedTokenSource" && access.Parent is InvocationExpressionSyntax linked && linked.Expression == access)
+                        return;   // 呼び出しは、TokenCall で書き換える（#296）
                     if (symbol.Name == "None" && owner == CancellationTokenName)
                         Replace(access, "null");
                     else
@@ -1715,10 +1825,11 @@ namespace UdonSharpPlus
                     {
                         string recv = Receiver(access.Expression);
                         if (recv != null)
-                            Replace(access, IsNullText(recv) ? "false" : $"({recv} != null && {recv}[0] != 0)");   // null は、キャンセルされないトークン
+                            Replace(access, IsNullText(recv) ? "false" : $"!{Live(recv)}");   // null は、キャンセルされないトークン
                         return;
                     }
                     case "Cancel":
+                    case "CancelAfter":
                     case "Dispose":
                     case "ThrowIfCancellationRequested":
                         if (!(access.Parent is InvocationExpressionSyntax call && call.Expression == access))
@@ -1741,6 +1852,19 @@ namespace UdonSharpPlus
                     return;
                 }
                 string owner = method.ContainingType?.ToDisplayString();
+                if (owner == CancellationTokenSourceName && method.IsStatic && method.Name == "CreateLinkedTokenSource")
+                {
+                    // CreateLinkedTokenSource（#296）：つなげるのは、止まらないトークン（destroyCancellationToken・None・default）だけ。
+                    // 止まらないトークンにつないだものは、new CancellationTokenSource() と同じ。自分で作ったトークン同士をつなぐ形は未対応（#300）
+                    if (call.ArgumentList.Arguments.Count == 0 || call.ArgumentList.Arguments.Any(a => !IsNoToken(a.Expression)))
+                    {
+                        Error(call, Loc.T("CreateLinkedTokenSource でつなげるのは、destroyCancellationToken・GetCancellationTokenOnDestroy()・CancellationToken.None・default だけです（自分で作ったトークン同士をつなぐ書き方は未対応です）",
+                            "CreateLinkedTokenSource can only link destroyCancellationToken, GetCancellationTokenOnDestroy(), CancellationToken.None and default (linking tokens you created is not supported)"));
+                        return;
+                    }
+                    Replace(call, "new int[2]");
+                    return;
+                }
                 if ((owner != CancellationTokenName && owner != CancellationTokenSourceName) || method.IsStatic || !(call.Expression is MemberAccessExpressionSyntax access))
                     return;
                 switch (method.Name)
@@ -1754,6 +1878,22 @@ namespace UdonSharpPlus
                         }
                         string recv = _edits.Take(access.Expression);
                         Replace(call, System.Text.RegularExpressions.Regex.IsMatch(recv, @"^[\w\.]+$") ? $"{recv}[0] = 1" : $"({recv})[0] = 1");
+                        return;
+                    }
+                    case "CancelAfter":
+                    {
+                        // cts.CancelAfter(ミリ秒・TimeSpan)（#296）：期限を書く（あとから呼んだもので上書き）。もうキャンセルされたものは、そのまま
+                        if (!(call.Parent is ExpressionStatementSyntax afterStatement))
+                        {
+                            TokenError(call, Loc.T("式の中の CancelAfter()", "CancelAfter() inside an expression"));
+                            return;
+                        }
+                        string recv = Receiver(access.Expression);
+                        if (recv == null || call.ArgumentList.Arguments.Count != 1)
+                            return;
+                        string deadline = DeadlineOf(call.ArgumentList.Arguments[0].Expression);
+                        if (deadline != null)
+                            Replace(afterStatement, $"{{ if ({Live(recv)}) {recv}[1] = {deadline}; }}");
                         return;
                     }
                     case "Dispose":
@@ -1771,7 +1911,7 @@ namespace UdonSharpPlus
                         }
                         string recv = Receiver(access.Expression);
                         if (recv != null)
-                            Replace(statement, IsNullText(recv) ? ";" : $"if ({recv} != null && {recv}[0] != 0) {{ __co_tk(__s); yield break; }}");
+                            Replace(statement, IsNullText(recv) ? ";" : Stop(recv).TrimEnd());
                         return;
                     }
                     default:

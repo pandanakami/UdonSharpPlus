@@ -168,7 +168,16 @@ namespace UdonSharpPlus
             if (definition.ContainingType?.ToDisplayString() != ExtensionsName || definition.Parameters.Length == 0)
                 return null;
             string receiver = definition.Parameters[0].Type.ToDisplayString();
-            return Kinds.FirstOrDefault(k => k.Method == definition.Name && k.ParameterCount == definition.Parameters.Length && k.Receiver == receiver);
+            // 最後の CancellationToken の引数（#296。省略できる）は、数に入れない
+            int count = definition.Parameters.Length;
+            if (count > 1 && definition.Parameters[count - 1].Type.ToDisplayString() == CancellationTokenName)
+                count--;
+            return Kinds.FirstOrDefault(k => k.Method == definition.Name && k.ParameterCount == count && k.Receiver == receiver);
         }
+
+        public const string CancellationTokenName = "System.Threading.CancellationToken";
+
+        /// <summary>ToUniTask・LoadUrlAsync などの、CancellationToken の引数の名前（#296）</summary>
+        public const string TokenParameter = "cancellationToken";
     }
 }
