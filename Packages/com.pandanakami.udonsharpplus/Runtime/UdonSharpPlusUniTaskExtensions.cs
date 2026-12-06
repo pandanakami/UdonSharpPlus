@@ -50,6 +50,18 @@ namespace Cysharp.Threading.Tasks
         }
 
         /// <summary>
+        /// 同期を頼み（self.RequestSerialization()）、同期が終わる（OnPostSerialization が届く）まで待って、結果を返す（#294）。
+        /// 同じフレームに何回か頼んだものは 1 回の同期にまとまり、一緒に再開する。オーナーでなければ同期は起きないので、待たずに success = false の結果を返す。
+        /// self は await を書いたビヘイビア（this）で、同期の方式が Manual のクラスだけで使える。
+        /// Udon では、OnPostSerialization で続きを動かすコードに書き換わる。普通の C# では完了のイベントが届かないので、終わらない
+        /// </summary>
+        public static async UniTask<VRC.Udon.Common.SerializationResult> RequestSerializationAsync(this UdonSharpBehaviour self)
+        {
+            await UniTask.Never(CancellationToken.None);
+            return default;
+        }
+
+        /// <summary>
         /// tween が終わる（完了・Kill）まで待つ（#232）。無限ループ（SetLoops(-1)）の tween は終わらないので、待ちも終わらない。
         /// Udon では、毎フレームは確かめず、終わるはずの時刻に確かめる。OnComplete には触らないので、自分で付けた OnComplete もそのまま届く
         /// </summary>

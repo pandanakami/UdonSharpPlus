@@ -140,6 +140,19 @@ namespace UdonSharpPlus.Tests
         }
 
         [Test]
+        public void TheRequestSerializationAsyncExampleCompiles()
+        {
+            string doc = Doc();
+            int section = doc.IndexOf("### 同期を待つ（RequestSerializationAsync）\n", System.StringComparison.Ordinal);
+            Assert.That(section, Is.GreaterThanOrEqualTo(0), "RequestSerializationAsync の節がありません");
+            int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
+            int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
+            string example = doc.Substring(start, end - start);
+            Assert.That(example, Does.Contain("this.RequestSerializationAsync()"));
+            AssertCompiles("using Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\nusing VRC.SDKBase;\nusing VRC.Udon.Common;\n" + example, "RequestSerializationAsync の例");
+        }
+
+        [Test]
         public void TheFormsListedInTheDocAreInTheDoc()
         {
             string doc = Doc();

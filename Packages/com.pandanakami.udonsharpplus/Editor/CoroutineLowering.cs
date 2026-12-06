@@ -146,8 +146,9 @@ namespace UdonSharpPlus
         /// <summary>AsyncLowering が、await X.ToUniTask() の待ちに書く yield return __co_wx(x, "種類")（#295）</summary>
         private static readonly string[] ExternalMarker = { "__co_wx" };
 
-        /// <summary>AsyncLowering が、this.LoadUrlAsync(url) の受け取り券を作るのに書く __co_sl(url)（#293）</summary>
-        private static readonly string[] StringTicketMarker = { "__co_sl" };
+        /// <summary>AsyncLowering が、this.LoadUrlAsync(url) などの受け取り券を作るのに書く __co_sl(url)・__co_ser()（#293・#294）と、その種類</summary>
+        private static readonly ExternalWaits.Kind[] TicketKinds = ExternalWaits.Kinds.Where(k => k.CreateMethod != null).ToArray();
+        private static readonly string[] TicketMarker = TicketKinds.Select(k => k.CreateMethod).ToArray();
 
         /// <summary>yield return __co_wx(x, "種類") の種類（その形でなければ null）</summary>
         private static string ExternalKey(InvocationExpressionSyntax call) =>
@@ -229,10 +230,11 @@ namespace UdonSharpPlus
                     foreach (InvocationExpressionSyntax wx in OwnNodes(c.Class).OfType<InvocationExpressionSyntax>())
                         if (ExternalKey(wx) is string key)
                             c.Work.Externals.Add(key);
-                // this.LoadUrlAsync(url) の受け取り券（#293）。WhenAny だけで待つと __co_wx がないので、券を作る呼び出しでも見る
-                if (MayContain(c.Class, StringTicketMarker)
-                    && OwnNodes(c.Class).OfType<InvocationExpressionSyntax>().Any(i => i.Expression is IdentifierNameSyntax n && n.Identifier.ValueText == "__co_sl"))
-                    c.Work.Externals.Add("string");
+                // this.LoadUrlAsync(url) などの受け取り券（#293・#294）。WhenAny だけで待つと __co_wx がないので、券を作る呼び出しでも見る
+                if (MayContain(c.Class, TicketMarker))
+                    foreach (InvocationExpressionSyntax made in OwnNodes(c.Class).OfType<InvocationExpressionSyntax>())
+                        if (made.Expression is IdentifierNameSyntax n && TicketKinds.FirstOrDefault(k => k.CreateMethod == n.Identifier.ValueText) is ExternalWaits.Kind tk)
+                            c.Work.Externals.Add(tk.Key);
             }
             PlanOnDisable(classes.Select(c => (c.Class, c.Type, c.Work)).ToList(), inSource);
             // DispatchHosts のうち、Root の分は Host の振り分け（virtual）に入れる
@@ -898,6 +900,21 @@ namespace UdonSharpPlus
                                  + "for (int i = 0; i < __co_sln; i++) if ((object)((object[])__co_slq[i])[0] == (object)u) { k = i; break; } "
                                  + "if (k < 0 && u != null) for (int i = 0; i < __co_sln; i++) { object c = ((object[])__co_slq[i])[0]; if (c != null && u.Equals(c)) { k = i; break; } } "
                                  + "if (k < 0) return; object[] t = (object[])__co_slq[k]; __co_sln--; for (int j = k; j < __co_sln; j++) __co_slq[j] = __co_slq[j + 1]; __co_slq[__co_sln] = null; t[1] = r; __co_xres(t); }";
+                }
+                if (_work.Externals.Contains("serialization"))
+                {
+                    // this.RequestSerializationAsync()（#294）：受け取り券 object[] { null, 結果 } を作って、まだ結果の来ていない券の一覧に入れ、RequestSerialization を呼ぶ。
+                    // オーナーでなければ同期は起きない（OnPostSerialization も来ない）ので、RequestSerialization は呼ばず、既定の結果（success = false・byteCount = 0。
+                    // SerializationResult のコンストラクタは Udon にないので、配列の要素の既定の値）を入れて返す
+                    yield return "private object[] __co_srq = new object[4]; private int __co_srn;";
+                    yield return "protected object[] __co_ser() { object[] t = new object[2]; "
+                                 + "if (!global::VRC.SDKBase.Networking.IsOwner(gameObject)) { t[1] = (new global::VRC.Udon.Common.SerializationResult[1])[0]; return t; } "
+                                 + "if (__co_srn == __co_srq.Length) { object[] g = new object[__co_srn * 2]; for (int i = 0; i < __co_srn; i++) g[i] = __co_srq[i]; __co_srq = g; } "
+                                 + "__co_srq[__co_srn] = t; __co_srn++; RequestSerialization(); return t; }";
+                    // OnPostSerialization から：何回かの RequestSerialization は 1 回の同期にまとまり、どの頼みの結果かは分からないので、その時点の券の全部に結果を入れて再開する。
+                    // 再開した続きが、また RequestSerializationAsync を呼んだときは、次の同期を待つ（一覧を先に空にしてから再開する）
+                    yield return "protected void __co_serres(global::VRC.Udon.Common.SerializationResult r) { int n = __co_srn; if (n == 0) return; object[] q = __co_srq; "
+                                 + "__co_srq = new object[q.Length]; __co_srn = 0; for (int i = 0; i < n; i++) { object[] t = (object[])q[i]; t[1] = r; __co_xres(t); } }";
                 }
                 // GameObject が非アクティブになったときだけ止める（ビヘイビアを無効にしただけなら止めない。Unity と同じ）
                 yield return "protected void __co_off() { if (!gameObject.activeInHierarchy) __co_stopall(); }";

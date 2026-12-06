@@ -1,0 +1,77 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using VRC.Udon;
+using VRC.Udon.Common;
+
+namespace FeatureTests.EditorTools
+{
+    /// <summary>
+    /// #294 のパネル（SerializationRunner）のための、エディタの Play のときだけの仕掛け。
+    /// ClientSim は、プレイヤーオブジェクトでない UdonBehaviour の OnPreSerialization・OnPostSerialization を呼ばない
+    /// （RequestSerialization しても同期のイベントが来ない）ので、SerializationRunner の UdonBehaviour が RequestSerialization したら
+    /// （UdonBehaviour.RequestSerializationHook）、VRChat と同じく、次のフレームに 1 回の同期（OnPreSerialization のあとに OnPostSerialization）にまとめて呼ぶ。
+    /// 呼ぶのは UdonBehaviour の public のメソッドで、VRChat が同期のあとに呼ぶものと同じ（引数は Udon の変数 result に入る）。
+    /// シーンには何も置かない（EditorOnly のタグの GameObject は、Play に入るときに消える）
+    /// </summary>
+    [InitializeOnLoad]
+    internal static class SerializationSim
+    {
+        private const string Program = "SerializationRunner";
+
+        private static readonly List<UdonBehaviour> Pending = new List<UdonBehaviour>();
+        private static int _requestedFrame = -1;
+
+        static SerializationSim()
+        {
+            EditorApplication.playModeStateChanged += OnPlayMode;
+            if (EditorApplication.isPlaying)
+                Start();
+        }
+
+        private static void OnPlayMode(PlayModeStateChange change)
+        {
+            if (change == PlayModeStateChange.EnteredPlayMode)
+                Start();
+            else if (change == PlayModeStateChange.ExitingPlayMode)
+                Stop();
+        }
+
+        private static void Start()
+        {
+            Stop();
+            UdonBehaviour.RequestSerializationHook += OnRequest;
+            EditorApplication.update += Tick;
+        }
+
+        private static void Stop()
+        {
+            UdonBehaviour.RequestSerializationHook -= OnRequest;
+            EditorApplication.update -= Tick;
+            Pending.Clear();
+        }
+
+        private static void OnRequest(UdonBehaviour behaviour)
+        {
+            if (behaviour == null || behaviour.programSource == null || behaviour.programSource.name != Program || Pending.Contains(behaviour))
+                return;
+            Pending.Add(behaviour);
+            _requestedFrame = Time.frameCount;
+        }
+
+        private static void Tick()
+        {
+            if (Pending.Count == 0 || Time.frameCount <= _requestedFrame)
+                return;
+            UdonBehaviour[] now = Pending.ToArray();
+            Pending.Clear();
+            foreach (UdonBehaviour b in now)
+            {
+                if (b == null)
+                    continue;
+                b.OnPreSerialization();
+                b.OnPostSerialization(new SerializationResult(true, 4));
+            }
+        }
+    }
+}

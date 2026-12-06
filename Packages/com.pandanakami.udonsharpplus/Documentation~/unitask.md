@@ -55,6 +55,7 @@ UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Pl
   | `await X.ToUniTask();`（`X` は Udon の非同期の機能。下の節） | `X` の完了のイベントが届くまで |
   | `await h.ToUniTask();`（`h` は `VRCTweenHandle`。下の節） | tween が終わる（完了・`Kill`）まで |
   | `var r = await this.LoadUrlAsync(url);`（文字列の読み込み。下の節） | 読み込みが終わる（成功・失敗）まで |
+  | `var r = await this.RequestSerializationAsync();`（同期。下の節） | 同期が終わる（`OnPostSerialization`）まで |
 
 - **待たずに呼ぶ**：`Foo();`・`Foo().Forget();`・`_ = Foo();`（警告を消す書き方。並行して動きます。最初の `await` までは、呼んだ場所で動きます）
 - **値を返す async**（`UniTask<T>`）：`async UniTask<int> Add(int a, int b) { await UniTask.Yield(); return a + b; }` を、次の形で受け取れます。`T` は、数・文字列・クラスなど、ふつうの値です
@@ -179,6 +180,34 @@ private async UniTask<string> LoadText()
 - `this.LoadUrlAsync(url).Forget()`・引数に渡す・戻す書き方はコンパイルエラーです。待たずに読み込むときは、今までどおり `VRCStringDownloader.LoadUrl(url, this)` を使ってください
 - 自分のクラスに `LoadUrlAsync` という名前のメソッドがあれば、そちらを呼びます（書き換えません）
 
+### 同期を待つ（RequestSerializationAsync）
+
+`RequestSerialization()` も戻り値がないので、`this.RequestSerializationAsync()` を `await` します。同期を頼み、同期が終わる（`OnPostSerialization` が届く）と続きが動きます。値は同期の結果（`SerializationResult`。`success`・`byteCount`）です。
+
+```csharp
+[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
+public class Score : UdonSharpBehaviour
+{
+    [UdonSynced] public int score;
+
+    public async UniTask AddScore(int n)
+    {
+        score += n;
+        var r = await this.RequestSerializationAsync();
+        if (!r.success)
+            Debug.Log("sync failed");
+    }
+}
+```
+
+- **`[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]` のクラス（または基底クラスが Manual）だけで使えます**（Continuous は勝手に同期し、None は同期しないので、コンパイルエラーにします）。`this.` を付けて書いてください
+- **オーナーでないときは、同期は起きないので、待たずに続き、`success` が `false`（`byteCount` は `0`）の結果を返します**（`RequestSerialization()` は呼びません）。先に `Networking.SetOwner` してください
+- **同じフレームに何回か頼んだものは、1 回の同期にまとまり、一緒に再開します**（VRChat の `RequestSerialization` と同じです。`OnPostSerialization` には、どの頼みの結果かが分からないので、そのとき待っているものを全部再開します）。再開した続きの中でもう一度 `await this.RequestSerializationAsync()` すると、次の同期を待ちます
+- **ClientSim（エディタの Play）では、再開しません。** ClientSim は、プレイヤーオブジェクトでない UdonBehaviour の `OnPreSerialization`・`OnPostSerialization` を呼ばないためです（[ClientSim の説明](https://creators.vrchat.com/worlds/clientsim/)。`RequestSerialization` しても同期のイベントが来ません）。エディタで確かめるときは、Play の間だけ、`RequestSerialization` が呼ばれたら（`UdonBehaviour.RequestSerializationHook`）次のフレームに `UdonBehaviour.OnPreSerialization()`・`OnPostSerialization(new SerializationResult(true, n))` を呼ぶエディタのスクリプトを書いてください（このリポジトリの `Assets/FeatureTests/Editor/SerializationSim.cs` が例です。`EditorOnly` のタグの GameObject は、Play に入るときに消えるので、シーンには置けません）
+- 自分で `OnPostSerialization` を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します。`OnPreSerialization` には触りません
+- `ToUniTask()` と同じく、`WhenAll`・`WhenAny` の引数、`UniTask<SerializationResult>` の変数・フィールドへの代入にも使えます。呼んだ時点で同期を頼みます（`await` しなくても）
+- `this.RequestSerializationAsync().Forget()`・引数に渡す・戻す書き方はコンパイルエラーです。待たないときは、今までどおり `RequestSerialization()` を使ってください
+
 ## UniTask との違い
 
 - **`UniTask.Yield()` は、次のフレームに再開します。** UniTask は、`Update` より前（`Start` など）で呼ぶと、同じフレームのうちに再開することがあります（`NextFrame()` は必ず次のフレーム）。ここでは、どちらも次のフレームです
@@ -194,7 +223,7 @@ private async UniTask<string> LoadText()
 
 エラーは、`await`・メソッドの宣言の行に出ます。
 
-- `ToUniTask()`・`this.LoadUrlAsync(url)` を、文の `await`・`WhenAll`・`WhenAny` の引数・`UniTask` の変数への代入以外で使う書き方（引数に渡す・戻す・`X.ToUniTask().Forget()`）
+- `ToUniTask()`・`this.LoadUrlAsync(url)`・`this.RequestSerializationAsync()` を、文の `await`・`WhenAll`・`WhenAny` の引数・`UniTask` の変数への代入以外で使う書き方（引数に渡す・戻す・`X.ToUniTask().Forget()`）
 - 配列・List に入れた `UniTask` を渡す `WhenAll`・`WhenAny`、`Run`・`SwitchToThreadPool`・`WaitUntilValueChanged`・`UniTaskCompletionSource` など、上の表にない `await`
 - `UniTask` の値を、引数・戻り値・配列・List に入れる書き方（変数・フィールドに入れるのは使えます）、`UniTask.CompletedTask` を変数に入れる書き方
 - 式の途中の `await`（`n += await Foo();` のような複合代入も同じです。`+=` は、`await` の前に左の値を読むので、`var d = await Foo(); n += d;` と書いてください）
@@ -252,6 +281,8 @@ object[] __xw0 = __co_sl(url);   // 券を作って LoadUrl(url, this)
 if (__xw0[1] == null) /* 止めて、一覧に入れる */;
 var r = (IVRCStringDownload)__xw0[1];
 ```
+
+`this.RequestSerializationAsync()` も同じく受け取り券を作り（オーナーなら一覧に入れて `RequestSerialization()` を呼び、オーナーでなければ失敗の結果を入れてすぐ返す）、`OnPostSerialization` の先頭で、そのとき一覧にある券の全部に結果を入れて再開します。
 
 VRCTween は、完了のイベントの代わりに、終わるはずの時刻に届く遅れのイベント（`SendCustomEventDelayedSeconds`）で確かめます。待っているものの一覧（tween, コルーチンの番号, 確かめる時刻）を見て、`IsActive` が `false` のものを待ち始めた順に再開し、確かめる時刻を過ぎてまだ動いているものは、残りの時間で予約し直します。このクラスの中の `h.Kill()` などは、`h.Kill()` のあとに次のフレームの確かめを予約するメソッド（`__co_twkill(h)` など）の呼び出しにします。
 

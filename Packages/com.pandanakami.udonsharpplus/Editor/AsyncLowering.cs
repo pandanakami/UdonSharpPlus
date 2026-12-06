@@ -918,10 +918,34 @@ namespace UdonSharpPlus
                         $"Write {kind.Method} as this.{kind.Method}(...) (the completion is reported to the behaviour that awaits)"));
                     return null;
                 }
+                // this.RequestSerializationAsync()（#294）：同期の方式が Manual のクラスだけ（Continuous は勝手に同期し、None は同期しない）
+                if (kind.ManualSyncOnly && !IsManualSync(_model.GetDeclaredSymbol(_cls) as INamedTypeSymbol))
+                {
+                    Error(receiver, Loc.T($"{kind.Method}() は、[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)] のクラスだけで使えます（同期の方式が Manual のときだけ、RequestSerialization で同期します）",
+                        $"{kind.Method}() can only be used in a class with [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)] (RequestSerialization only syncs in Manual sync mode)"));
+                    return null;
+                }
+                if (kind.CreateArgument == null)
+                    return kind.CreateFormat;
                 var method = (IMethodSymbol)_model.GetSymbolInfo(call).Symbol;
                 if (!ArgumentsOf(call, method).TryGetValue(kind.CreateArgument, out ExpressionSyntax argument))
                     return null;
                 return string.Format(kind.CreateFormat, Arg(argument));
+            }
+
+            /// <summary>クラス（なければ基底）に [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)] が付いているか（いちばん近いものを見る）</summary>
+            private static bool IsManualSync(INamedTypeSymbol type)
+            {
+                for (INamedTypeSymbol t = type; t != null; t = t.BaseType)
+                    foreach (AttributeData a in t.GetAttributes())
+                    {
+                        if (a.AttributeClass?.ToDisplayString() != "UdonSharp.UdonBehaviourSyncModeAttribute" || a.ConstructorArguments.Length == 0)
+                            continue;
+                        TypedConstant mode = a.ConstructorArguments[0];
+                        return mode.Type is INamedTypeSymbol e
+                               && e.GetMembers().OfType<IFieldSymbol>().Any(f => f.HasConstantValue && Equals(f.ConstantValue, mode.Value) && f.Name == "Manual");
+                    }
+                return false;
             }
 
             /// <summary>

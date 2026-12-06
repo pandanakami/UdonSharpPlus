@@ -63,6 +63,11 @@ namespace UdonSharpPlus
             public string ValueFormat;
             /// <summary>完了のイベントで再開する呼び出し（{0} はイベントの引数。null なら __co_xres(引数)）</summary>
             public string ResumeFormat;
+            /// <summary>[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)] のクラスだけで書ける（this.RequestSerializationAsync()。#294）</summary>
+            public bool ManualSyncOnly;
+
+            /// <summary>CreateFormat の、ハンドルを作る生成メソッドの名前（__co_sl など。なければ null）</summary>
+            public string CreateMethod => CreateFormat == null ? null : CreateFormat.Substring(0, CreateFormat.IndexOf('('));
 
             public string HandleTypeText => HandleType ?? "global::" + Receiver;
             public string ValueOf(string handle) => ValueFormat == null ? handle : string.Format(ValueFormat, handle);
@@ -115,6 +120,27 @@ namespace UdonSharpPlus
                 HandleType = "object[]",
                 ValueFormat = "((global::VRC.SDK3.StringLoading.IVRCStringDownload){0}[1])",
                 ResumeFormat = "__co_slres({0});",
+            },
+            // 同期（#294）：await this.RequestSerializationAsync()。RequestSerialization は void で、同じフレームの何回かは 1 回の同期にまとまり、
+            // OnPostSerialization には何回目の頼みかが分からない。ハンドルは受け取り券 object[] { null, 結果 }（__co_ser が作って RequestSerialization を呼ぶ）。
+            // イベントの __co_serres が、その時点で待っている券の全部に結果を入れて再開する。オーナーでなければ同期は起きないので、
+            // __co_ser は RequestSerialization を呼ばず、券に既定の結果（success = false・byteCount = 0）を入れて返す（待たずに続く）。
+            // ClientSim は OnPreSerialization・OnPostSerialization を呼ばない（プレイヤーオブジェクトの永続化だけ）ので、エディタの Play では再開しない
+            new Kind
+            {
+                Key = "serialization",
+                Method = "RequestSerializationAsync",
+                ParameterCount = 1,
+                Receiver = "UdonSharp.UdonSharpBehaviour",
+                Events = new[] { "OnPostSerialization" },
+                ParameterType = "global::VRC.Udon.Common.SerializationResult",
+                ParameterName = "result",
+                Pending = "{0}[1] == null",
+                CreateFormat = "__co_ser()",
+                HandleType = "object[]",
+                ValueFormat = "((global::VRC.Udon.Common.SerializationResult){0}[1])",
+                ResumeFormat = "__co_serres({0});",
+                ManualSyncOnly = true,
             },
             // VRCTween のハンドル（#232）。終わったハンドル（完了・Kill）は IsActive が false になり、二度と動き出さない（Restart しても）
             new Kind
