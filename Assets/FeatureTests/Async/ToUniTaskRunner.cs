@@ -7,7 +7,7 @@ using VRC.SDK3.Rendering;
 namespace FeatureTests.Async
 {
     // #295（#291）のパネル：await X.ToUniTask() で、GPU の読み出し（VRCAsyncGPUReadback）の完了を待つ。
-    // 完了のイベント（OnAsyncGpuReadbackComplete）で続きが動くこと、値（同じ要求）が返ること、同時に 2 つ待てること、
+    // 完了のイベント（OnAsyncGpuReadbackComplete）で続きが動くこと、値（同じ要求）が返ること、同時に 2 つ待てること、WhenAll・WhenAny に並べられること（#298）、
     // もう終わった要求は待たずに続くこと、自分で書いた OnAsyncGpuReadbackComplete も動くことを見る
     public class ToUniTaskRunner : UdonSharpBehaviour
     {
@@ -19,8 +19,10 @@ namespace FeatureTests.Async
 
         // r4x4c：値（読み出した要求の大きさと、最初の画素が赤）。f：1 フレーム以上あとに再開した。
         // ab2：2 つを同時に待って、両方再開した（終わった数）。d0：もう終わった要求は、待たずに同じフレームで続く。
-        // e4：自分で書いた OnAsyncGpuReadbackComplete が、読み出しの数（4 回）だけ呼ばれた
-        private const string Expected = "r4x4c;f;ab2;d0;e4;";
+        // wa8：WhenAll に 2 つの ToUniTask を並べて、両方終わった値（幅の合計）が返った（#298）。
+        // wyd：WhenAny に 2 つの ToUniTask を並べて、終わったほうの値が返った（#298）。
+        // e8：自分で書いた OnAsyncGpuReadbackComplete が、読み出しの数（8 回）だけ呼ばれた
+        private const string Expected = "r4x4c;f;ab2;wa8;wyd;d0;e8;";
         private const string Name = "#295 ToUniTask (GPU readback)";
 
         public Text display;
@@ -65,6 +67,16 @@ namespace FeatureTests.Async
             B();
             await UniTask.WaitUntil(() => _both == 2);
             _log += "ab" + _both + ";";
+
+            var (wa, wb) = await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(), VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask());
+            _log += "wa" + (wa.done && wb.done ? wa.width + wb.width : -1) + ";";
+
+            VRCAsyncGPUReadbackRequest p1 = VRCAsyncGPUReadback.Request(tex, 0, this);
+            VRCAsyncGPUReadbackRequest p2 = VRCAsyncGPUReadback.Request(tex, 0, this);
+            var (wi, w1, w2) = await UniTask.WhenAny(p1.ToUniTask(), p2.ToUniTask());
+            VRCAsyncGPUReadbackRequest won = wi == 0 ? w1 : w2;
+            _log += "wy" + (won != null && won.done ? "d" : "?") + ";";
+            await UniTask.WaitUntil(() => p1.done && p2.done);
 
             VRCAsyncGPUReadbackRequest q = VRCAsyncGPUReadback.Request(tex, 0, this);
             await UniTask.WaitUntil(() => q.done);

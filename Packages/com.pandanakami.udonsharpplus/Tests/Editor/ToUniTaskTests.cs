@@ -164,6 +164,80 @@ namespace UdonSharpPlus.Tests
             Assert.That(code.Split(new[] { "VRCAsyncGPUReadback.Request(tex, 0, other)" }, System.StringSplitOptions.None).Length - 1, Is.EqualTo(2), code);
         }
 
+        // ---- WhenAll・WhenAny に並べる（#298） ----
+
+        private const string Two = "VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(), VRCAsyncGPUReadback.Request(tex, 0, TextureFormat.RGBA32, this).ToUniTask()";
+
+        /// <summary>WhenAll：並べた順に要求を作り、順に待つ。まだ終わっていなければ、完了のイベントで再開する。値は要求そのもの</summary>
+        [Test]
+        public void WhenAllOfToUniTasksWaitsForEachCompletionEvent()
+        {
+            string code = Lowered(nameof(WhenAllOfToUniTasksWaitsForEachCompletionEvent), Fields +
+                "public async UniTask Read() { var (ra, rb) = await UniTask.WhenAll(" + Two + "); width = ra.width + rb.width; }");
+            StringAssert.Contains("__co_wx(__s, __xw0);", code);
+            StringAssert.Contains("__co_wx(__s, __xw1);", code);
+            StringAssert.Contains("public override void OnAsyncGpuReadbackComplete(global::VRC.SDK3.Rendering.VRCAsyncGPUReadbackRequest request) { __co_xres(request); }", code);
+            StringAssert.DoesNotContain("ToUniTask", code);
+            StringAssert.DoesNotContain("WhenAll", code);
+        }
+
+        [Test]
+        public void WhenAllOfToUniTasksWithoutTakingTheValue()
+        {
+            string code = Lowered(nameof(WhenAllOfToUniTasksWithoutTakingTheValue), Fields +
+                "public async UniTask Read() { await UniTask.WhenAll(" + Two + "); }");
+            StringAssert.Contains("__co_wx(__s, __xw1);", code);
+        }
+
+        /// <summary>UniTask&lt;T&gt; は UniTask に変換できるので、値を返さない async メソッドと混ぜて並べられる（値を返さない WhenAll）</summary>
+        [Test]
+        public void WhenAllMixesToUniTaskAndAsyncMethods()
+        {
+            string code = Lowered(nameof(WhenAllMixesToUniTaskAndAsyncMethods), Fields +
+                "public async UniTask Foo() { await UniTask.Yield(); }\n" +
+                "public async UniTask<int> Add() { await UniTask.Yield(); return 1; }\n" +
+                "public async UniTask Read() { var q = VRCAsyncGPUReadback.Request(tex, 0, this); await UniTask.WhenAll(Foo(), q.ToUniTask(), Add()); await UniTask.WhenAll(Foo(), Add()); }");
+            StringAssert.Contains("__co_wx(__s, __xw", code);
+            StringAssert.DoesNotContain("ToUniTask", code);
+        }
+
+        /// <summary>WhenAny：1 フレームごとに done を見る（完了のイベントでは起きないので、イベントは足さない）</summary>
+        [Test]
+        public void WhenAnyOfToUniTasksLooksAtDoneEveryFrame()
+        {
+            string code = Lowered(nameof(WhenAnyOfToUniTasksLooksAtDoneEveryFrame), Fields +
+                "public async UniTask Read() { var (i, r1, r2) = await UniTask.WhenAny(" + Two + "); width = i + (i == 0 ? r1.width : r2.width); }");
+            StringAssert.Contains("!__xw0.done", code);
+            StringAssert.Contains("!__xw1.done", code);
+            StringAssert.DoesNotContain("__co_xres", code);
+            StringAssert.DoesNotContain("ToUniTask", code);
+        }
+
+        [Test]
+        public void WhenAnyMixesToUniTaskAndAsyncMethods()
+        {
+            string code = Lowered(nameof(WhenAnyMixesToUniTaskAndAsyncMethods), Fields +
+                "public async UniTask Foo() { await UniTask.Yield(); }\n" +
+                "public async UniTask Read() { int i = await UniTask.WhenAny(Foo(), VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask()); width = i; }");
+            StringAssert.Contains("!__xw", code);
+            StringAssert.DoesNotContain("ToUniTask", code);
+        }
+
+        [Test]
+        public void AnotherBehaviourAsTheReceiverInWhenAllIsAnError() =>
+            AssertError(Fields + "public UdonSharpBehaviour other;\npublic async UniTask Read() { await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(), VRCAsyncGPUReadback.Request(tex, 0, other).ToUniTask()); }",
+                "this を渡してください", BodyLine + 2);
+
+        /// <summary>変数に入れた ToUniTask を await しても、エラーは ToUniTask の 1 つだけ（「この await は未対応」は出さない）</summary>
+        [Test]
+        public void AwaitingAVariableThatHoldsToUniTaskGivesOneError()
+        {
+            CompileResult r = Compile(Fields + "public async UniTask Read() { var q = VRCAsyncGPUReadback.Request(tex, 0, this); var t = q.ToUniTask(); var v = await t; width = v.width; }");
+            var errors = r.Diagnostics.Where(d => d.StartsWith("Error")).ToList();
+            Assert.That(errors.Count, Is.EqualTo(1), string.Join("\n", r.Diagnostics));
+            StringAssert.Contains("X（要求など）を変数に入れ、あとで await X.ToUniTask()", errors[0]);
+        }
+
         [Test]
         public void AnotherBehaviourAsTheReceiverIsAnError() =>
             AssertError(Fields + "public UdonSharpBehaviour other;\npublic async UniTask Read() { await VRCAsyncGPUReadback.Request(tex, 0, other).ToUniTask(); }",

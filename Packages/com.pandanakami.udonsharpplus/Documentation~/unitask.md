@@ -61,8 +61,8 @@ UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Pl
   - `return await Add(1, 2);`（値を返す async の中）
   - 値を使わない `await Add(1, 2);`・`Add(1, 2);`・`Add(1, 2).Forget();`・`_ = Add(1, 2);`・`_ = await Add(1, 2);`（値を捨てて待つ）
   - 式の途中の `await`（`n = 1 + await Add(1, 2);`・`if (await Check())`）は、前のものの評価の順番が変わるので、未対応です。`var` に受けてから使ってください
-- **`UniTask.WhenAll`**（`async` メソッドの呼び出しを並べる形）：全部を始めて、全部が終わるまで待ちます。値を返すものは、`var (a, b) = await UniTask.WhenAll(A(), B());`（タプル）で受け取れます（`UniTask` の本物と同じ。引数が 2〜15 個のとき）
-- **`UniTask.WhenAny`**（`async` メソッドの呼び出しか、変数を並べる形）：全部を始めて、どれかが終わるまで待ちます（残りは動き続けます）。`int i = await UniTask.WhenAny(A(), B());` は終わったものの番号、値を返すものは、`UniTask` の本物と同じ形で受け取れます：`var (i, r1, r2) = await UniTask.WhenAny(A(), B());`（2〜15 個。`i` は終わったものの番号、`r1`・`r2` は、それぞれの値。終わったもの以外は、既定の値）
+- **`UniTask.WhenAll`**（`async` メソッドの呼び出し・変数・`X.ToUniTask()` を並べる形）：全部を始めて、全部が終わるまで待ちます。値を返すものは、`var (a, b) = await UniTask.WhenAll(A(), B());`（タプル）で受け取れます（`UniTask` の本物と同じ。引数が 2〜15 個のとき）。値を返すものと返さないものを混ぜると、値を返さない `WhenAll` になります（`UniTask` の本物と同じ）
+- **`UniTask.WhenAny`**（`async` メソッドの呼び出し・変数・`X.ToUniTask()` を並べる形）：全部を始めて、どれかが終わるまで待ちます（残りは動き続けます）。`int i = await UniTask.WhenAny(A(), B());` は終わったものの番号、値を返すものは、`UniTask` の本物と同じ形で受け取れます：`var (i, r1, r2) = await UniTask.WhenAny(A(), B());`（2〜15 個。`i` は終わったものの番号、`r1`・`r2` は、それぞれの値。終わったもの以外は、既定の値）
 - **変数・フィールドに入れた `UniTask`**：`UniTask t = Foo();`・`var t = Foo();`・`_t = Foo();`（フィールドは `UniTask _t;` と宣言）で、その場で始めて、あとで `await t;`・`var x = await t;`（`UniTask<T>`）・`UniTask.WhenAll(t1, t2)`・`UniTask.WhenAny(t1, t2)` に渡せます。`t.Forget();` も書けます。変数に入れられるのは、`async` メソッドの呼び出しだけです。同じ `UniTask` を 2 回 `await` する書き方は、できません
 - **`return;`**、`if`・ループ・`switch`・`foreach` の中の `await`、`await` をまたぐローカル変数（[コルーチン](coroutines.md)と同じ）
 
@@ -122,7 +122,10 @@ private async UniTask<Color32> ReadFirstPixel()
 - **完了の知らせを受けるビヘイビアには、`this` を渡してください。** ほかのビヘイビアに知らせると、完了のイベントがそちらに届くので、この `await` は再開しません（その場で呼んだ `Request(..., other)` は、`Request` のどの形でもエラーにします。変数に入れたものは確かめられません）。`ToUniTask()` を付けない今までの書き方は、これまでどおり、ほかのビヘイビアに知らせてかまいません
 - 自分で完了のイベント（`OnAsyncGpuReadbackComplete` など）を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します
 - もう終わったもの（変数に入れて、あとで `await` する形）は、待たずに続きます。`null` も待たずに続きます
-- 書けるのは、文の `await`（`await X.ToUniTask();`・`var r = await X.ToUniTask();`・`r = await X.ToUniTask();`）だけです。変数に入れる・`Forget()`・`WhenAll`・`WhenAny` に渡す書き方と、`CancellationToken` は未対応です（コンパイルエラー）
+- 書けるのは、文の `await`（`await X.ToUniTask();`・`var r = await X.ToUniTask();`・`r = await X.ToUniTask();`）と、`UniTask.WhenAll`・`WhenAny` の引数です：
+  - `var (ra, rb) = await UniTask.WhenAll(qa.ToUniTask(), qb.ToUniTask());`：順に、まだ終わっていなければ完了のイベントで再開します。`async` メソッドと混ぜて並べられます
+  - `var (i, ra, rb) = await UniTask.WhenAny(qa.ToUniTask(), qb.ToUniTask());`：ほかの `WhenAny` と同じく、終わったかを 1 フレームごとに見ます（完了のイベントでは起きません）。終わったもの以外の値は `null` です
+- `ToUniTask()` を変数に入れる・`Forget()` と、`CancellationToken` は未対応です（コンパイルエラー）。待たずに持っておくときは、`X`（要求）を変数に入れ、あとで `await X.ToUniTask()` してください
 - 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても再開しません
 - `using Cysharp.Threading.Tasks;` だけで使えます（宣言は `UdonSharpPlus.Runtime` の `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions`）。Udon の外の普通の C# で呼ぶと、完了まで毎フレーム確かめて待ちます
 
@@ -141,7 +144,7 @@ private async UniTask<Color32> ReadFirstPixel()
 
 エラーは、`await`・メソッドの宣言の行に出ます。
 
-- `ToUniTask()` を、文の `await` 以外で使う書き方（変数に入れる・`Forget()`・`WhenAll`・`WhenAny` に渡す）
+- `ToUniTask()` を、文の `await`・`WhenAll`・`WhenAny` の引数以外で使う書き方（変数に入れる・`Forget()`）
 - 配列・List に入れた `UniTask` を渡す `WhenAll`・`WhenAny`、`Run`・`SwitchToThreadPool`・`WaitUntilValueChanged`・`UniTaskCompletionSource` など、上の表にない `await`
 - `UniTask` の値を、引数・戻り値・配列・List に入れる書き方（変数・フィールドに入れるのは使えます）、`UniTask.CompletedTask` を変数に入れる書き方
 - 式の途中の `await`（`n += await Foo();` のような複合代入も同じです。`+=` は、`await` の前に左の値を読むので、`var d = await Foo(); n += d;` と書いてください）
@@ -156,7 +159,7 @@ private async UniTask<Color32> ReadFirstPixel()
 
 `async` の呼び出し・`await` の負荷は、同じことをコルーチンで書いたときと同じです（[負荷の目安](cost.md)の「コルーチン」）。値を返す async（`UniTask<T>`）は、呼ぶたびに戻り値の置き場の `object[]`（要素 1 つ）を 1 つ作り、値の型（`int` など）の戻り値は、ボックス化で 1 回確保します。
 
-`await X.ToUniTask()` は、待っているあいだは何も動きません（毎フレーム確かめません）。待っているものの一覧は、ビヘイビアごとに 1 つ（最初は 4 つ分）で、満杯になると、止めたものを詰めてから、足りなければ 2 倍に広げます。
+`await X.ToUniTask()` は、待っているあいだは何も動きません（毎フレーム確かめません）。`WhenAny` に並べたものだけは、ほかの `WhenAny` と同じく 1 フレームごとに `done` を見ます。待っているものの一覧は、ビヘイビアごとに 1 つ（最初は 4 つ分）で、満杯になると、止めたものを詰めてから、足りなければ 2 倍に広げます。
 
 ## 仕組み
 

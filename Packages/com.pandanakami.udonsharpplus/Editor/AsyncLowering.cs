@@ -288,12 +288,12 @@ namespace UdonSharpPlus
                     int line = token.GetLocation().GetLineSpan().StartLinePosition.Line;
                     if (!reported.Add(line))
                         continue;
-                    // 書き換えた await X.ToUniTask() は残らないので、残ったものは、それ以外の書き方（変数に入れる・Forget・WhenAll など。#295）
+                    // 書き換えた await X.ToUniTask() と WhenAll・WhenAny の引数（#298）は残らないので、残ったものは、それ以外の書き方（変数に入れる・Forget など。#295）
                     if (token.ValueText == "ToUniTask")
                     {
                         diagnostics.Error(token.GetLocation(), Loc.T(
-                            "ToUniTask() は、async メソッドの中の文の await（await X.ToUniTask(); ・ var r = await X.ToUniTask();）だけで使えます。変数に入れる・Forget・WhenAll・WhenAny に渡す書き方は未対応です",
-                            "ToUniTask() can only be used in an await statement inside an async method (await X.ToUniTask(); or var r = await X.ToUniTask();). Storing it in a variable, Forget, or passing it to WhenAll / WhenAny is not supported"));
+                            "ToUniTask() は、async メソッドの中の文の await（await X.ToUniTask(); ・ var r = await X.ToUniTask();）と、UniTask.WhenAll・WhenAny の引数だけで使えます。変数に入れる・Forget は未対応です。待たずに持っておくときは、X（要求など）を変数に入れ、あとで await X.ToUniTask() してください（もう終わっていれば、待たずに続きます）",
+                            "ToUniTask() can only be used in an await statement inside an async method (await X.ToUniTask(); or var r = await X.ToUniTask();) and as an argument of UniTask.WhenAll / WhenAny. Storing it in a variable or calling Forget is not supported. To keep it without waiting, store X (the request, ...) in a variable and await X.ToUniTask() later (it continues without waiting if X has already finished)"));
                         continue;
                     }
                     diagnostics.Error(token.GetLocation(), Loc.T(
@@ -684,7 +684,8 @@ namespace UdonSharpPlus
                     code = AwaitCode(inv, ref temp, out value, out block);
                 if (code == null)
                 {
-                    if (!(operand is InvocationExpressionSyntax))
+                    // ToUniTask() を入れた変数（var t = req.ToUniTask();）は、ToUniTask の残りのエラーで案内するので、ここでは出さない（#298）
+                    if (!(operand is InvocationExpressionSyntax) && !HoldsToUniTask(operand))
                         Error(operand, Loc.T("この await は未対応です。UniTask.Yield()・NextFrame()・Delay(...)・DelayFrame(n)・WaitUntil(...)・WaitWhile(...)・WhenAll(...)・WhenAny(...)、async メソッドの呼び出し、または UniTask の変数を await してください",
                             "This await is not supported. Await UniTask.Yield(), NextFrame(), Delay(...), DelayFrame(n), WaitUntil(...), WaitWhile(...), WhenAll(...), WhenAny(...), a call to an async method or a UniTask variable"));
                     return;
@@ -844,15 +845,32 @@ namespace UdonSharpPlus
             {
                 value = null;
                 block = true;
-                var method = (IMethodSymbol)_model.GetSymbolInfo(inv).Symbol;
-                ExpressionSyntax receiver = method.ReducedFrom != null && inv.Expression is MemberAccessExpressionSyntax access
-                    ? access.Expression
-                    : inv.ArgumentList.Arguments.FirstOrDefault()?.Expression;
+                ExpressionSyntax receiver = ReceiverOf(inv);
                 if (receiver == null || !NotifiesThis(receiver, kind))
                     return null;
                 string x = $"__xw{temp++}";
                 value = x;
                 return $"global::{kind.Receiver} {x} = {Arg(receiver)}; if ({string.Format(kind.Pending, x)}) yield return __co_wx({x}, \"{kind.Key}\");";
+            }
+
+            /// <summary>変数・フィールドの初期化子が X.ToUniTask() か（var t = req.ToUniTask();）</summary>
+            private bool HoldsToUniTask(ExpressionSyntax operand)
+            {
+                ISymbol symbol = _model.GetSymbolInfo(operand).Symbol;
+                if (!(symbol is ILocalSymbol) && !(symbol is IFieldSymbol))
+                    return false;
+                return symbol.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<VariableDeclaratorSyntax>()
+                    .Any(d => d.Initializer?.Value is InvocationExpressionSyntax init && d.SyntaxTree == _model.SyntaxTree
+                        && ExternalWaits.Of(_model.GetSymbolInfo(init).Symbol as IMethodSymbol) != null);
+            }
+
+            /// <summary>X.ToUniTask() の X（拡張メソッドの書き方と、静的メソッドの書き方 ToUniTask(X) の両方）</summary>
+            private ExpressionSyntax ReceiverOf(InvocationExpressionSyntax inv)
+            {
+                var method = (IMethodSymbol)_model.GetSymbolInfo(inv).Symbol;
+                return method.ReducedFrom != null && inv.Expression is MemberAccessExpressionSyntax access
+                    ? access.Expression
+                    : inv.ArgumentList.Arguments.FirstOrDefault()?.Expression;
             }
 
             /// <summary>
@@ -881,7 +899,8 @@ namespace UdonSharpPlus
 
             /// <summary>
             /// await UniTask.WhenAll(A(), B()) → 子を全部始めて、順に待つ。値を返すもの（同じ型 T）は、値を T[] にして返す（var r = await ...; ）。
-            /// 先に終わったものを待つ動きは、コルーチンの「終わったものを待つ」と同じ（#174）
+            /// 先に終わったものを待つ動きは、コルーチンの「終わったものを待つ」と同じ（#174）。
+            /// X.ToUniTask() の子（#298）は、文の await と同じく、まだ終わっていなければ完了のイベントで再開する待ち（値は X そのもの）
             /// </summary>
             private string WhenAllCode(InvocationExpressionSyntax inv, IMethodSymbol method, ref int temp, out string value, out bool block)
             {
@@ -891,16 +910,18 @@ namespace UdonSharpPlus
                 List<TaskElement> elements = ElementsOf(inv, "WhenAll", starts, ref temp);
                 if (elements == null)
                     return null;
-                bool generic = elements[0].Result != null;
-                string elementType = generic ? TypeText(elements[0].Result) : null;
-                if (elements.Any(t => (t.Result != null) != generic))
+                // 値を返すかは、WhenAll の戻り値の型で決める。UniTask<T> は UniTask に暗黙に変換できるので、値を返さない WhenAll には、
+                // 値を返すもの（async・ToUniTask）も混ぜて並べられる（#298。値は捨てる）
+                ITypeSymbol resultArgument = method.ReturnType is INamedTypeSymbol rt && rt.TypeArguments.Length == 1 ? rt.TypeArguments[0] : null;
+                bool generic = resultArgument != null;
+                string elementType = generic && elements[0].Result != null ? TypeText(elements[0].Result) : null;
+                if (generic && elements.Any(t => t.Result == null))
                 {
                     Error(inv, Loc.T("UniTask.WhenAll に並べる async メソッド・変数は、すべて値を返さないか、すべて値を返してください",
                         "The async methods and variables in UniTask.WhenAll must all return no value, or all return a value"));
                     return null;
                 }
                 // 値を返す WhenAll は、引数が 2〜15 個なら、本物の UniTask ではタプル（T1, T2, ...）を返す。params の形（1 個）は配列を返す
-                ITypeSymbol resultArgument = method.ReturnType is INamedTypeSymbol rt && rt.TypeArguments.Length == 1 ? rt.TypeArguments[0] : null;
                 bool asArray = resultArgument is IArrayTypeSymbol;
                 bool asTuple = resultArgument is INamedTypeSymbol nt && nt.IsTupleType;
                 if (generic && !asArray && !asTuple)
@@ -913,21 +934,32 @@ namespace UdonSharpPlus
                 var reads = new List<string>();
                 foreach (TaskElement e in elements)
                 {
-                    waits.Append($"yield return {e.Handle}; ");
+                    waits.Append(e.External != null
+                        ? $"if ({e.Pending}) yield return __co_wx({e.Handle}, \"{e.External.Key}\"); "
+                        : $"yield return {e.Handle}; ");
                     if (generic)
-                        reads.Add($"({TypeText(e.Result)}){e.Holder}[0]");
+                        reads.Add($"({TypeText(e.Result)}){e.Value}");
                 }
                 if (generic)
                     value = asTuple ? $"({string.Join(", ", reads)})" : $"new {elementType}[] {{ {string.Join(", ", reads)} }}";
                 return (starts.ToString() + waits.ToString()).TrimEnd();
             }
 
-            /// <summary>WhenAll・WhenAny に並べた 1 つ（async の呼び出し、または UniTask の変数）</summary>
+            /// <summary>WhenAll・WhenAny に並べた 1 つ（async の呼び出し、UniTask の変数、または X.ToUniTask()）</summary>
             private sealed class TaskElement
             {
+                /// <summary>async の子：始めたコルーチン（Coroutine）。ToUniTask の子：待つもの X を入れた一時変数</summary>
                 public string Handle;
                 public string Holder;
                 public ITypeSymbol Result;
+                /// <summary>ToUniTask の子（#298）の種類。async の子は null</summary>
+                public ExternalWaits.Kind External;
+
+                /// <summary>値の取り出し方（型は object か Result）。async の子は値の置き場、ToUniTask の子は待つものそのもの</summary>
+                public string Value => External != null ? Handle : Holder + "[0]";
+
+                /// <summary>まだ終わっていない条件</summary>
+                public string Pending => External != null ? string.Format(External.Pending, Handle) : $"__co_alive({Handle})";
             }
 
             /// <summary>
@@ -948,11 +980,23 @@ namespace UdonSharpPlus
                         continue;
                     }
                     InvocationExpressionSyntax call = e as InvocationExpressionSyntax;
+                    if (call != null && _model.GetSymbolInfo(call).Symbol is IMethodSymbol tu && ExternalWaits.Of(tu) is ExternalWaits.Kind kind)
+                    {
+                        // X.ToUniTask()（#298）：X を並べた順に一時変数に入れる（作る関数を呼ぶのもこのとき）
+                        ExpressionSyntax receiver = ReceiverOf(call);
+                        if (receiver == null || !NotifiesThis(receiver, kind))
+                            return null;
+                        string x = $"__xw{temp++}";
+                        Pad(starts, call);
+                        starts.Append($"global::{kind.Receiver} {x} = {Arg(receiver)}; ");
+                        list.Add(new TaskElement { Handle = x, Result = ((INamedTypeSymbol)tu.ReturnType).TypeArguments[0], External = kind });
+                        continue;
+                    }
                     AsyncMethod target = call == null ? null : AsyncOf(call);
                     if (target == null)
                     {
-                        Error(inv, Loc.T($"UniTask.{name} は、async メソッドの呼び出しか、async の呼び出しを入れた UniTask の変数を並べる形（{name}(A(), t)）だけで書けます（配列・List・引数に入れた UniTask は未対応です）",
-                            $"UniTask.{name} can only list calls to async methods or UniTask variables that hold such a call ({name}(A(), t)). A UniTask in an array, list or parameter is not supported"));
+                        Error(inv, Loc.T($"UniTask.{name} は、async メソッドの呼び出し・async の呼び出しを入れた UniTask の変数・X.ToUniTask() を並べる形（{name}(A(), t, req.ToUniTask())）だけで書けます（配列・List・引数に入れた UniTask は未対応です）",
+                            $"UniTask.{name} can only list calls to async methods, UniTask variables that hold such a call, and X.ToUniTask() ({name}(A(), t, req.ToUniTask())). A UniTask in an array, list or parameter is not supported"));
                         return null;
                     }
                     string handle = $"__w{temp++}";
@@ -979,6 +1023,7 @@ namespace UdonSharpPlus
 
             /// <summary>
             /// await UniTask.WhenAny(A(), B()) → 子を全部始めて、どれかが終わるまで 1 フレームごとに見る（残りは動き続ける）。
+            /// X.ToUniTask() の子（#298）は、種類の「待つ条件」（done など）を見る（完了のイベントでは起きない）。
             /// 値は、終わったものの番号（UniTask&lt;int&gt;）、値を返すものは (winArgumentIndex, result)
             /// </summary>
             private string WhenAnyCode(InvocationExpressionSyntax inv, IMethodSymbol method, ref int temp, out string value, out bool block)
@@ -995,7 +1040,7 @@ namespace UdonSharpPlus
                 bool generic = tuple != null && tuple.IsTupleType;
                 bool left = generic && tuple.TupleElements[0].Type.SpecialType == SpecialType.System_Boolean;
                 if (left ? elements.Count != 2 || elements[0].Result == null || elements[1].Result != null
-                         : elements.Any(t => (t.Result != null) != generic))
+                         : generic && elements.Any(t => t.Result == null))
                 {
                     Error(inv, Loc.T("UniTask.WhenAny に並べる async メソッド・変数は、すべて値を返さないか、すべて値を返してください",
                         "The async methods and variables in UniTask.WhenAny must all return no value, or all return a value"));
@@ -1004,18 +1049,18 @@ namespace UdonSharpPlus
                 string index = $"__wi{temp++}";
                 string pick = "-1";
                 for (int i = elements.Count - 1; i >= 0; i--)
-                    pick = $"!__co_alive({elements[i].Handle}) ? {i} : {pick}";
-                string wait = $"while ({string.Join(" && ", elements.Select(e => $"__co_alive({e.Handle})"))}) yield return null; int {index} = {pick};";
+                    pick = $"!({elements[i].Pending}) ? {i} : {pick}";
+                string wait = $"while ({string.Join(" && ", elements.Select(e => $"({e.Pending})"))}) yield return null; int {index} = {pick};";
                 if (!generic)
                     value = index;
                 else if (left)
-                    value = $"(hasResultLeft: {index} == 0, result: {index} == 0 ? ({TypeText(elements[0].Result)}){elements[0].Holder}[0] : default({TypeText(elements[0].Result)}))";
+                    value = $"(hasResultLeft: {index} == 0, result: {index} == 0 ? ({TypeText(elements[0].Result)}){elements[0].Value} : default({TypeText(elements[0].Result)}))";
                 else if (tuple.TupleElements.Length == 2)
                 {
                     // params の形：終わったものの値
                     string chain = "null";
                     for (int i = elements.Count - 1; i >= 0; i--)
-                        chain = $"{index} == {i} ? {elements[i].Holder}[0] : {chain}";
+                        chain = $"{index} == {i} ? (object){elements[i].Value} : {chain}";
                     value = $"(winArgumentIndex: {index}, result: ({TypeText(elements[0].Result)})({chain}))";
                 }
                 else
@@ -1025,7 +1070,7 @@ namespace UdonSharpPlus
                     for (int i = 0; i < elements.Count; i++)
                     {
                         string type = TypeText(elements[i].Result);
-                        parts.Add($"result{i + 1}: {index} == {i} ? ({type}){elements[i].Holder}[0] : default({type})");
+                        parts.Add($"result{i + 1}: {index} == {i} ? ({type}){elements[i].Value} : default({type})");
                     }
                     value = $"({string.Join(", ", parts)})";
                 }
