@@ -63,6 +63,20 @@ namespace UdonSharpPlus
                 FactoryMethod = "Request",
                 ReceiverParameter = "udonBehaviour",
             },
+            // 画像の読み込み（#292）。完了のイベントには、DownloadImage が返したものと同じオブジェクトが届く。
+            // 失敗したときは State が Pending のまま Error が変わり、Dispose したときは State が Unloaded になって、次のフレームに OnImageLoadError が届く
+            new Kind
+            {
+                Key = "image",
+                Receiver = "VRC.SDK3.Image.IVRCImageDownload",
+                Events = new[] { "OnImageLoadSuccess", "OnImageLoadError" },
+                ParameterType = "global::VRC.SDK3.Image.IVRCImageDownload",
+                ParameterName = "result",
+                Pending = "{0} != null && {0}.State == global::VRC.SDK3.Image.VRCImageDownloadState.Pending && {0}.Error == global::VRC.SDK3.Image.VRCImageDownloadError.Unknown",
+                FactoryType = "VRC.SDK3.Image.VRCImageDownloader",
+                FactoryMethod = "DownloadImage",
+                ReceiverParameter = "udonBehaviour",
+            },
             // VRCTween のハンドル（#232）。終わったハンドル（完了・Kill）は IsActive が false になり、二度と動き出さない（Restart しても）
             new Kind
             {

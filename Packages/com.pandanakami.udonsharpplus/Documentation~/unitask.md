@@ -106,6 +106,7 @@ private async UniTask Step(CancellationToken token) { await UniTask.Yield(token)
 | 書き方 | 完了のイベント | 値 |
 |---|---|---|
 | `await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();` | `OnAsyncGpuReadbackComplete` | `VRCAsyncGPUReadbackRequest`（失敗は `hasError` で分かります。例外にはなりません） |
+| `await loader.DownloadImage(url, material, this, textureInfo).ToUniTask();` | `OnImageLoadSuccess`・`OnImageLoadError` | `IVRCImageDownload`（成功は `State == VRCImageDownloadState.Complete`、失敗は `Error`・`ErrorMessage` で分かります。例外にはなりません） |
 
 ```csharp
 public Texture source;
@@ -120,7 +121,8 @@ private async UniTask<Color32> ReadFirstPixel()
 }
 ```
 
-- **完了の知らせを受けるビヘイビアには、`this` を渡してください。** ほかのビヘイビアに知らせると、完了のイベントがそちらに届くので、この `await` は再開しません（その場で呼んだ `Request(..., other)` は、`Request` のどの形でもエラーにします。変数に入れたものは確かめられません）。`ToUniTask()` を付けない今までの書き方は、これまでどおり、ほかのビヘイビアに知らせてかまいません
+- **完了の知らせを受けるビヘイビアには、`this` を渡してください。** ほかのビヘイビアに知らせると、完了のイベントがそちらに届くので、この `await` は再開しません（その場で呼んだ `Request(..., other)`・`DownloadImage(url, material, other, textureInfo)` は、エラーにします。変数に入れたものは確かめられません）。`ToUniTask()` を付けない今までの書き方は、これまでどおり、ほかのビヘイビアに知らせてかまいません
+- 画像の読み込み（`VRCImageDownloader`）は、成功と失敗のどちらのイベントでも再開します。待っている途中で `Dispose()` した読み込みは、次のフレームに届く失敗のイベントで再開します。読み込みは VRChat の決まりで順番待ちがある（ClientSim では 5 秒ごとに 1 つ）ので、完了までかなりかかることがあります。ローダー（`VRCImageDownloader`）をいつ `Dispose()` するか（読み込んだテクスチャも消えます）は、これまでどおり使う側で決めてください
 - 自分で完了のイベント（`OnAsyncGpuReadbackComplete` など）を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します
 - もう終わったもの（変数に入れて、あとで `await` する形）は、待たずに続きます。`null` も待たずに続きます
 - 書けるのは、文の `await`（`await X.ToUniTask();`・`var r = await X.ToUniTask();`・`r = await X.ToUniTask();`）と、`UniTask.WhenAll`・`WhenAny` の引数です：

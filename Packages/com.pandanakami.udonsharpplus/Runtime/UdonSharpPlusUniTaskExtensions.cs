@@ -1,4 +1,5 @@
 using VRC.SDK3.Components;
+using VRC.SDK3.Image;
 using VRC.SDK3.Rendering;
 
 // UniTask の拡張メソッド（AsyncGPUReadbackRequest.ToUniTask() など）と同じく、using Cysharp.Threading.Tasks; だけで使えるように、UniTask の名前空間に置く
@@ -20,6 +21,17 @@ namespace Cysharp.Threading.Tasks
             if (request != null && !request.done)
                 await UniTask.WaitUntil(() => request.done);
             return request;
+        }
+
+        /// <summary>
+        /// 画像の読み込みが終わる（成功・失敗・Dispose）まで待ち、同じものを返す（#292）。成功は State == Complete、失敗は Error で分かる（例外にはならない）。
+        /// 完了の知らせ（OnImageLoadSuccess・OnImageLoadError）を受けるビヘイビアには、await を書いたビヘイビア（this）を渡す
+        /// </summary>
+        public static async UniTask<IVRCImageDownload> ToUniTask(this IVRCImageDownload download)
+        {
+            while (download != null && download.State == VRCImageDownloadState.Pending && download.Error == VRCImageDownloadError.Unknown)
+                await UniTask.Yield();
+            return download;
         }
 
         /// <summary>
