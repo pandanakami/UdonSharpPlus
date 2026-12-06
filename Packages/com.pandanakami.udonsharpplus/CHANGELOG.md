@@ -3,6 +3,20 @@
 Changes in each version of UdonSharp Plus. Each section is used as the body of the GitHub release.
 UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリリースの本文になります。
 
+## [0.1.9]
+
+### English
+
+New
+
+- `await X.ToUniTask()` waits for Udon features that report completion with an event, starting with GPU readback: `var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();` (every overload of `Request`). The method resumes in the completion event (`OnAsyncGpuReadbackComplete`), and the value is the request itself (check `hasError`). Several readbacks can be awaited at once, and your own `OnAsyncGpuReadbackComplete` still runs. Pass `this` as the behaviour to notify; without `ToUniTask()`, notifying other behaviours works as before. Only `await` statements are supported for now (not variables, `Forget()`, `WhenAll` / `WhenAny` or `CancellationToken`). `ToUniTask()` is declared in the new runtime assembly `UdonSharpPlus.Runtime` (it depends only on UniTask, which comes with the VRChat SDK), so `using Cysharp.Threading.Tasks;` is enough. See "Udon の非同期の機能を待つ（ToUniTask）" in Documentation~/unitask.md.
+
+### 日本語
+
+新しく使えるもの
+
+- 完了がイベントで届く Udon の機能を、`await X.ToUniTask()` で待てるようにしました。最初は GPU の読み出しです：`var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();`（`Request` のどの形でも）。完了のイベント（`OnAsyncGpuReadbackComplete`）で続きが動き、値は要求そのものです（失敗は `hasError` で分かります）。同時に複数を待てて、自分で書いた `OnAsyncGpuReadbackComplete` も動きます。完了の知らせを受けるビヘイビアには `this` を渡してください。`ToUniTask()` を付けない書き方は、今までどおりほかのビヘイビアに知らせてかまいません。今は文の `await` だけで使えます（変数に入れる・`Forget()`・`WhenAll`・`WhenAny`・`CancellationToken` は未対応）。`ToUniTask()` の宣言は新しい Runtime のアセンブリ `UdonSharpPlus.Runtime`（参照は VRChat SDK に同梱の UniTask だけ）にあるので、`using Cysharp.Threading.Tasks;` だけで使えます。Documentation~/unitask.md の「Udon の非同期の機能を待つ（ToUniTask）」を見てください。
+
 ## [0.1.8]
 
 ### English

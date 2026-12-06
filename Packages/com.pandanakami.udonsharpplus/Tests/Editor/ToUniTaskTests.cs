@@ -114,6 +114,56 @@ namespace UdonSharpPlus.Tests
             }
         }
 
+        /// <summary>SDK の Request の 4 つの形（#291）。どれも知らせを受ける引数は udonBehaviour</summary>
+        [TestCase("tex, 0, this", TestName = "EveryFormOfRequestCanBeAwaited_Texture")]
+        [TestCase("tex, 0, TextureFormat.RGBA32, this", TestName = "EveryFormOfRequestCanBeAwaited_Format")]
+        [TestCase("tex, 0, 0, 2, 0, 2, 0, 1, this", TestName = "EveryFormOfRequestCanBeAwaited_Region")]
+        [TestCase("tex, 0, 0, 2, 0, 2, 0, 1, TextureFormat.RGBA32, this", TestName = "EveryFormOfRequestCanBeAwaited_RegionAndFormat")]
+        [TestCase("udonBehaviour: this, mipIndex: 0, src: tex", TestName = "EveryFormOfRequestCanBeAwaited_NamedArguments")]
+        public void EveryFormOfRequestCanBeAwaited(string args)
+        {
+            string code = Lowered("Form" + args.Length, Fields +
+                "public async UniTask Read() { var r = await VRCAsyncGPUReadback.Request(" + args + ").ToUniTask(); width = r.width; }");
+            StringAssert.Contains("__co_wx(__s, __xw0);", code);
+            StringAssert.DoesNotContain("ToUniTask", code);
+        }
+
+        [TestCase("tex, 0, TextureFormat.RGBA32, other")]
+        [TestCase("tex, 0, 0, 2, 0, 2, 0, 1, other")]
+        [TestCase("tex, 0, 0, 2, 0, 2, 0, 1, TextureFormat.RGBA32, other")]
+        [TestCase("udonBehaviour: other, mipIndex: 0, src: tex")]
+        public void AnotherBehaviourAsTheReceiverIsAnErrorInEveryForm(string args) =>
+            AssertError(Fields + "public UdonSharpBehaviour other;\npublic async UniTask Read() { await VRCAsyncGPUReadback.Request(" + args + ").ToUniTask(); }",
+                "this を渡してください", BodyLine + 2);
+
+        /// <summary>
+        /// ToUniTask() を使わない従来の書き方（#291）：完了の知らせを、ほかのビヘイビアに送ってよい。async メソッドの中でも、
+        /// 同じクラスで ToUniTask() を使っていても、エラーにしない。ToUniTask() を使わないクラスの完了のイベントは書き換えない
+        /// </summary>
+        [Test]
+        public void WithoutToUniTaskAnotherBehaviourMayBeNotified()
+        {
+            string code = Lowered(nameof(WithoutToUniTaskAnotherBehaviourMayBeNotified), Fields +
+                "public UdonSharpBehaviour other;\npublic int seen;\n" +
+                "public void Plain() { VRCAsyncGPUReadback.Request(tex, 0, other); VRCAsyncGPUReadback.Request(tex, 0, TextureFormat.RGBA32, (UdonSharpBehaviour)other); }\n" +
+                "public async UniTask InAsync() { await UniTask.Yield(); var q = VRCAsyncGPUReadback.Request(tex, 0, other); width = q.width; }\n" +
+                "public override void OnAsyncGpuReadbackComplete(VRCAsyncGPUReadbackRequest req) { seen++; }");
+            StringAssert.Contains("VRCAsyncGPUReadback.Request(tex, 0, other);", code);
+            StringAssert.Contains("OnAsyncGpuReadbackComplete(VRCAsyncGPUReadbackRequest req) { seen++; }", code);
+            StringAssert.DoesNotContain("__co_xres", code);
+        }
+
+        [Test]
+        public void WithToUniTaskElsewhereAnotherBehaviourMayStillBeNotified()
+        {
+            string code = Lowered(nameof(WithToUniTaskElsewhereAnotherBehaviourMayStillBeNotified), Fields +
+                "public UdonSharpBehaviour other;\n" +
+                "public async UniTask Read() { VRCAsyncGPUReadback.Request(tex, 0, other); var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(); width = r.width; }\n" +
+                "public void Plain() { VRCAsyncGPUReadback.Request(tex, 0, other); }");
+            StringAssert.Contains("__co_wx(__s, __xw0);", code);
+            Assert.That(code.Split(new[] { "VRCAsyncGPUReadback.Request(tex, 0, other)" }, System.StringSplitOptions.None).Length - 1, Is.EqualTo(2), code);
+        }
+
         [Test]
         public void AnotherBehaviourAsTheReceiverIsAnError() =>
             AssertError(Fields + "public UdonSharpBehaviour other;\npublic async UniTask Read() { await VRCAsyncGPUReadback.Request(tex, 0, other).ToUniTask(); }",
