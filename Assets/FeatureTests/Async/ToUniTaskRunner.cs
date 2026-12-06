@@ -21,14 +21,17 @@ namespace FeatureTests.Async
         // ab2：2 つを同時に待って、両方再開した（終わった数）。d0：もう終わった要求は、待たずに同じフレームで続く。
         // wa8：WhenAll に 2 つの ToUniTask を並べて、両方終わった値（幅の合計）が返った（#298）。
         // wyd：WhenAny に 2 つの ToUniTask を並べて、終わったほうの値が返った（#298）。
-        // e8：自分で書いた OnAsyncGpuReadbackComplete が、読み出しの数（8 回）だけ呼ばれた
-        private const string Expected = "r4x4c;f;ab2;wa8;wyd;d0;e8;";
+        // v4s：ToUniTask を変数に入れて await し、値が返った。もう待った変数をまた WhenAll に並べても、同じ要求が返った（#298）。
+        // fd4：ToUniTask をフィールドに入れて await し、値が返った（#298）。
+        // e11：自分で書いた OnAsyncGpuReadbackComplete が、読み出しの数（11 回）だけ呼ばれた
+        private const string Expected = "r4x4c;f;ab2;wa8;wyd;v4s;fd4;d0;e11;";
         private const string Name = "#295 ToUniTask (GPU readback)";
 
         public Text display;
         public Texture tex;
 
         private string _log = "";
+        private UniTask<VRCAsyncGPUReadbackRequest> _tf;
         private int _events;
         private int _both;
 
@@ -77,6 +80,16 @@ namespace FeatureTests.Async
             VRCAsyncGPUReadbackRequest won = wi == 0 ? w1 : w2;
             _log += "wy" + (won != null && won.done ? "d" : "?") + ";";
             await UniTask.WaitUntil(() => p1.done && p2.done);
+
+            var tv = VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
+            var tu = VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
+            var rv = await tv;
+            var (x1, x2) = await UniTask.WhenAll(tv, tu);
+            _log += "v" + (rv.done ? rv.width : -1) + (x1 == rv && x2.done ? "s" : "?") + ";";
+
+            _tf = VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
+            var rf = await _tf;
+            _log += "fd" + (rf.done ? rf.width : -1) + ";";
 
             VRCAsyncGPUReadbackRequest q = VRCAsyncGPUReadback.Request(tex, 0, this);
             await UniTask.WaitUntil(() => q.done);

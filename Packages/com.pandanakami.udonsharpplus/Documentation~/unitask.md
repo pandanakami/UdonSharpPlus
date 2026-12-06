@@ -125,7 +125,9 @@ private async UniTask<Color32> ReadFirstPixel()
 - 書けるのは、文の `await`（`await X.ToUniTask();`・`var r = await X.ToUniTask();`・`r = await X.ToUniTask();`）と、`UniTask.WhenAll`・`WhenAny` の引数です：
   - `var (ra, rb) = await UniTask.WhenAll(qa.ToUniTask(), qb.ToUniTask());`：順に、まだ終わっていなければ完了のイベントで再開します。`async` メソッドと混ぜて並べられます
   - `var (i, ra, rb) = await UniTask.WhenAny(qa.ToUniTask(), qb.ToUniTask());`：ほかの `WhenAny` と同じく、終わったかを 1 フレームごとに見ます（完了のイベントでは起きません）。終わったもの以外の値は `null` です
-- `ToUniTask()` を変数に入れる・`Forget()` と、`CancellationToken` は未対応です（コンパイルエラー）。待たずに持っておくときは、`X`（要求）を変数に入れ、あとで `await X.ToUniTask()` してください
+- 変数・フィールドにも入れられます：`var t = q.ToUniTask();`・`UniTask<VRCAsyncGPUReadbackRequest> _t;` に `_t = q.ToUniTask();`。あとで `await t`・`WhenAll(t, …)` で待ち、`t.Forget()` は何もしません。中身は要求そのもの（`X`）なので、同じ変数を何度 `await` してもかまいません（本物の UniTask は 2 回目が例外です）
+  - 1 つの変数に入れられるのは、同じ種類の `ToUniTask()` だけです（`async` メソッドの呼び出しと混ぜるのはコンパイルエラー）
+- 引数に渡す・戻す・`X.ToUniTask().Forget()` と、`CancellationToken` は未対応です（コンパイルエラー）
 - 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても再開しません
 - `using Cysharp.Threading.Tasks;` だけで使えます（宣言は `UdonSharpPlus.Runtime` の `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions`）。Udon の外の普通の C# で呼ぶと、完了まで毎フレーム確かめて待ちます
 
@@ -144,7 +146,7 @@ private async UniTask<Color32> ReadFirstPixel()
 
 エラーは、`await`・メソッドの宣言の行に出ます。
 
-- `ToUniTask()` を、文の `await`・`WhenAll`・`WhenAny` の引数以外で使う書き方（変数に入れる・`Forget()`）
+- `ToUniTask()` を、文の `await`・`WhenAll`・`WhenAny` の引数・`UniTask` の変数への代入以外で使う書き方（引数に渡す・戻す・`X.ToUniTask().Forget()`）
 - 配列・List に入れた `UniTask` を渡す `WhenAll`・`WhenAny`、`Run`・`SwitchToThreadPool`・`WaitUntilValueChanged`・`UniTaskCompletionSource` など、上の表にない `await`
 - `UniTask` の値を、引数・戻り値・配列・List に入れる書き方（変数・フィールドに入れるのは使えます）、`UniTask.CompletedTask` を変数に入れる書き方
 - 式の途中の `await`（`n += await Foo();` のような複合代入も同じです。`+=` は、`await` の前に左の値を読むので、`var d = await Foo(); n += d;` と書いてください）
