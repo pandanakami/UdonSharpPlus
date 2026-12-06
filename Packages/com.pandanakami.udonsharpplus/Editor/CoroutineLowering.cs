@@ -33,6 +33,8 @@ namespace UdonSharpPlus
         private const string CoroutineName = "UnityEngine.Coroutine";
         private const string MonoBehaviourName = "UnityEngine.MonoBehaviour";
         private const string WaitForSecondsName = "UnityEngine.WaitForSeconds";
+        private const string TweenName = "VRC.SDK3.Components.VRCTween";
+        private const string TweenHandleName = "VRC.SDK3.Components.VRCTweenHandle";
         private const string DataTokenName = "VRC.SDK3.Data.DataToken";
 
         private static readonly string[] CoroutineWords = { "yield", "StartCoroutine", "StopCoroutine", "StopAllCoroutines" };
@@ -120,6 +122,8 @@ namespace UdonSharpPlus
             public bool Tokens;
             /// <summary>await X.ToUniTask() で、完了のイベントを待つ種類（ExternalWaits.Kind.Key。#295）。基底に、待っている一覧と、種類の完了のイベントを置く</summary>
             public readonly HashSet<string> Externals = new HashSet<string>();
+            /// <summary>Externals に、終わるはずの時刻に確かめる種類（VRCTween。#232）がある</summary>
+            public bool Tweens => Externals.Any(k => ExternalWaits.ByKey(k).Timed);
 
             public IEnumerable<Coroutine> Of(INamedTypeSymbol type) =>
                 Coroutines.Where(c => SymbolEqualityComparer.Default.Equals(c.Symbol?.ContainingType, type));
@@ -577,6 +581,8 @@ namespace UdonSharpPlus
             /// <summary>StartCoroutine・StopCoroutine・StopAllCoroutines → 状態の番号で開始・停止するメソッド</summary>
             private void RewriteCall(InvocationExpressionSyntax call)
             {
+                if (_work.Tweens && TweenCall(call))
+                    return;
                 if (!(_model.SymbolInfoOf(call).Symbol is IMethodSymbol method) || method.ContainingType.ToDisplayString() != MonoBehaviourName
                     || !(method.Name == "StartCoroutine" || method.Name == "StopCoroutine" || method.Name == "StopAllCoroutines"))
                     return;
@@ -604,6 +610,42 @@ namespace UdonSharpPlus
                     // 戻り値を使わないときは、開始したあとに何もしないメソッドにする（入れ子で呼ばれても、ローカル変数が上書きされて困ることがない）
                     target = call.Parent is ExpressionStatementSyntax ? "__co_go" : "__co_start";
                 _edits.Add(name.Span, target);
+            }
+
+            /// <summary>
+            /// await h.ToUniTask() で VRCTween を待つ組（#232）の、tween を止める呼び出し：h.Kill()・h.Complete()・VRCTween.KillAll()・VRCTween.KillAllTweens(x)・x.KillAllTweens()
+            /// → 止めたあと、次のフレームに待っているものを確かめる生成メソッド（__co_twkill(h) など）。終わるはずの時刻を待たずに再開するため。
+            /// その場で再開しないのは、呼んだメソッドの途中に続きが割り込み、同じ async メソッドの中から呼ぶと再入になるため。
+            /// h の式の中の置き換えを消さないよう、前に「__co_twkill(」を挿し、「.Kill()」を「)」に置き換える
+            /// </summary>
+            private bool TweenCall(InvocationExpressionSyntax call)
+            {
+                if (!(_model.SymbolInfoOf(call).Symbol is IMethodSymbol method))
+                    return false;
+                string owner = method.ContainingType.ToDisplayString();
+                // KillAllTweens は GameObject・Transform の拡張メソッド：target.KillAllTweens() → __co_twkillgo(target)
+                if (owner == TweenName && method.Name == "KillAllTweens" && method.ReducedFrom != null && call.Expression is MemberAccessExpressionSyntax self)
+                {
+                    _edits.Add(new TextSpan(call.SpanStart, 0), (method.ReducedFrom.Parameters[0].Type.ToDisplayString() == "UnityEngine.Transform" ? "__co_twkilltr" : "__co_twkillgo") + "(");
+                    _edits.Add(TextSpan.FromBounds(self.Expression.Span.End, call.Span.End), ")");
+                    return true;
+                }
+                if (owner == TweenHandleName && !method.IsStatic && method.Parameters.Length == 0 && (method.Name == "Kill" || method.Name == "Complete")
+                    && call.Expression is MemberAccessExpressionSyntax access)
+                {
+                    _edits.Add(new TextSpan(call.SpanStart, 0), method.Name == "Kill" ? "__co_twkill(" : "__co_twcomplete(");
+                    _edits.Add(TextSpan.FromBounds(access.Expression.Span.End, call.Span.End), ")");
+                    return true;
+                }
+                if (owner == TweenName && method.IsStatic && (method.Name == "KillAll" && method.Parameters.Length == 0
+                    || method.Name == "KillAllTweens" && method.Parameters.Length == 1))
+                {
+                    string target = method.Name == "KillAll" ? "__co_twkillall"
+                        : method.Parameters[0].Type.ToDisplayString() == "UnityEngine.Transform" ? "__co_twkilltr" : "__co_twkillgo";
+                    _edits.Add(call.Expression.Span, target);
+                    return true;
+                }
+                return false;
             }
 
             /// <summary>
@@ -694,8 +736,9 @@ namespace UdonSharpPlus
                 if (value.IsKind(SyntaxKind.NullLiteralExpression))
                     return "__co_wf(__s);";
                 // await X.ToUniTask()（#295）：止めて、完了のイベントで再開する
-                if (value is InvocationExpressionSyntax external && ExternalKey(external) != null)
-                    return $"__co_wx(__s, {_edits.Take(external.ArgumentList.Arguments[0].Expression)});";
+                if (value is InvocationExpressionSyntax external && ExternalKey(external) is string externalKey)
+                    // 終わるはずの時刻に確かめる種類（VRCTween。#232）は __co_wt
+                    return $"{(ExternalWaits.ByKey(externalKey).Timed ? "__co_wt" : "__co_wx")}(__s, {_edits.Take(external.ArgumentList.Arguments[0].Expression)});";
                 ITypeSymbol type = _model.GetTypeInfo(value).Type;
                 if (value is ObjectCreationExpressionSyntax create && create.ArgumentList?.Arguments.Count == 1 && type?.ToDisplayString() == WaitForSecondsName)
                     return $"__co_ws(__s, {_edits.Take(create.ArgumentList.Arguments[0].Expression)});";
@@ -729,6 +772,42 @@ namespace UdonSharpPlus
             private string Cases(INamedTypeSymbol type) => string.Concat(_work.Of(type).Select(co => $"case {co.Id}: {co.StepName}(s); return; "));
 
             /// <summary>状態の表・開始・待つ処理（継承でつながったクラスの組に 1 組。派生から呼ぶものは protected）</summary>
+            /// <summary>
+            /// await h.ToUniTask() で VRCTween を待つ（#232）。毎フレームは確かめず、終わるはずの時刻（Duration - Elapsed 秒後）に確かめる。
+            /// まだ動いていれば（SetDelay の遅れ・一時停止・ループを足したなど）、その時刻で予約し直す。一時停止中は、残りが小さくても 0.25 秒は空ける。
+            /// 確かめるイベント（__co_twt）は、届くたびに一覧の全部を見て、IsActive が false のもの（完了・Kill）を待ち始めた順に再開し、
+            /// 期限を過ぎたものを予約し直す。届いていない予約の数（__co_twp）を数え、一覧が残っているのに予約が 0 なら、いちばん早い期限で予約する
+            /// （Time.time と遅れのイベントの時計がずれて、期限の前に届いても、待ちが取り残されないように）
+            /// </summary>
+            private IEnumerable<string> TweenRuntime()
+            {
+                const string handle = "global::VRC.SDK3.Components.VRCTweenHandle";
+                yield return $"private {handle}[] __co_twh = new {handle}[4]; private int[] __co_twc = new int[4]; private float[] __co_twd = new float[4]; private int __co_twn; private int __co_twp; private int __co_twqf = -1;";
+                // i 番目の確かめを予約する。残りが 0 以下（終わるはずの時刻を過ぎた。Update のあとに終わる tween など）なら次のフレーム
+                yield return "private void __co_twat(int i) { " + handle + " h = __co_twh[i]; float t = h.Duration - h.Elapsed; if (!h.IsPlaying && t < 0.25f) t = 0.25f; __co_twp++; "
+                             + "if (t > 0f) { __co_twd[i] = UnityEngine.Time.time + t; SendCustomEventDelayedSeconds(\"__co_twt\", t); } "
+                             + "else { __co_twd[i] = UnityEngine.Time.time + 0.0001f; SendCustomEventDelayedFrames(\"__co_twt\", 1); } }";
+                // 止めて、一覧に入れる。一覧が満杯なら、止めた・終わったコルーチン（番号が見つからない）を詰め、半分より多く残れば 2 倍に広げる
+                yield return "protected void __co_wt(object[] s, " + handle + " h) { if (!__co_park(s)) return; "
+                             + "if (__co_twn == __co_twh.Length) { int n = 0; for (int i = 0; i < __co_twn; i++) if (__co_get(__co_twc[i]) != null) { __co_twh[n] = __co_twh[i]; __co_twc[n] = __co_twc[i]; __co_twd[n] = __co_twd[i]; n++; } __co_twn = n; "
+                             + "if (n * 2 > __co_twh.Length) { " + handle + "[] g = new " + handle + "[__co_twh.Length * 2]; int[] gc = new int[__co_twh.Length * 2]; float[] gd = new float[__co_twh.Length * 2]; "
+                             + "for (int i = 0; i < n; i++) { g[i] = __co_twh[i]; gc[i] = __co_twc[i]; gd[i] = __co_twd[i]; } __co_twh = g; __co_twc = gc; __co_twd = gd; } } "
+                             + "__co_twh[__co_twn] = h; __co_twc[__co_twn] = ((int[])s[0])[0]; __co_twat(__co_twn); __co_twn++; }";
+                // 確かめるイベント。再開したものが一覧を変える（また tween を待つ）ので、再開のたびに先頭から見直す
+                yield return "public void __co_twt() { if (__co_twp > 0) __co_twp--; float now = UnityEngine.Time.time; int i = 0; while (i < __co_twn) { object[] s = __co_get(__co_twc[i]); "
+                             + "if (s == null || !__co_twh[i].IsActive) { __co_twn--; for (int j = i; j < __co_twn; j++) { __co_twh[j] = __co_twh[j + 1]; __co_twc[j] = __co_twc[j + 1]; __co_twd[j] = __co_twd[j + 1]; } "
+                             + "if (s != null) { __co_step(s); i = 0; } continue; } if (__co_twd[i] <= now) __co_twat(i); i++; } "
+                             + "if (__co_twn > 0 && __co_twp == 0) { int m = 0; for (int k = 1; k < __co_twn; k++) if (__co_twd[k] < __co_twd[m]) m = k; float t = __co_twd[m] - now; __co_twp++; "
+                             + "if (t > 0f) SendCustomEventDelayedSeconds(\"__co_twt\", t); else SendCustomEventDelayedFrames(\"__co_twt\", 1); } }";
+                // tween を止めたあと（Kill など）：待っているものがあれば、次のフレームに確かめる（1 フレームに 1 回だけ予約する）
+                yield return "private void __co_twq() { if (__co_twn == 0 || __co_twqf == UnityEngine.Time.frameCount) return; __co_twqf = UnityEngine.Time.frameCount; __co_twp++; SendCustomEventDelayedFrames(\"__co_twt\", 1); }";
+                yield return "protected void __co_twkill(" + handle + " h) { h.Kill(); __co_twq(); }";
+                yield return "protected void __co_twcomplete(" + handle + " h) { h.Complete(); __co_twq(); }";
+                yield return "protected void __co_twkillall() { global::VRC.SDK3.Components.VRCTween.KillAll(); __co_twq(); }";
+                yield return "protected void __co_twkillgo(UnityEngine.GameObject g) { global::VRC.SDK3.Components.VRCTween.KillAllTweens(g); __co_twq(); }";
+                yield return "protected void __co_twkilltr(UnityEngine.Transform t) { global::VRC.SDK3.Components.VRCTween.KillAllTweens(t); __co_twq(); }";
+            }
+
             private IEnumerable<string> Runtime()
             {
                 int count = _work.Coroutines.Count;
@@ -782,7 +861,7 @@ namespace UdonSharpPlus
                 yield return "protected void __co_stopn(string n) { for (int i = 0; i < __co_used; i++) { object[] s = (object[])__co_slots[i]; int[] h = (int[])s[0]; if (h[3] != 0 && h[10] != 0 && __co_names[h[1]] == n) __co_kill(s); } }";
                 yield return "protected void __co_drop(int c) { object[] s = __co_get(c); if (s == null) return; int[] h = (int[])s[0]; if (h[3] != 0) return; __co_bump(h); __co_recycle(s); }";
                 yield return "protected void __co_stopall() { for (int i = 0; i < __co_used; i++) { object[] s = (object[])__co_slots[i]; if (((int[])s[0])[3] != 0) __co_kill(s); } }";
-                if (_work.Externals.Count > 0)
+                if (_work.Externals.Any(k => !ExternalWaits.ByKey(k).Timed))
                 {
                     // await X.ToUniTask()（#295）：完了のイベントを待っているもの（待つもの・コルーチンの番号）の一覧
                     yield return "private object[] __co_xo = new object[4]; private int[] __co_xc = new int[4]; private int __co_xn;";
@@ -796,6 +875,9 @@ namespace UdonSharpPlus
                     yield return "protected void __co_xres(object o) { int i = 0; while (i < __co_xn) { if (__co_xo[i] != o) { i++; continue; } int c = __co_xc[i]; __co_xn--; "
                                  + "for (int j = i; j < __co_xn; j++) { __co_xo[j] = __co_xo[j + 1]; __co_xc[j] = __co_xc[j + 1]; } __co_xo[__co_xn] = null; object[] s = __co_get(c); if (s != null) { __co_step(s); i = 0; } } }";
                 }
+                if (_work.Tweens)
+                    foreach (string member in TweenRuntime())
+                        yield return member;
                 // GameObject が非アクティブになったときだけ止める（ビヘイビアを無効にしただけなら止めない。Unity と同じ）
                 yield return "protected void __co_off() { if (!gameObject.activeInHierarchy) __co_stopall(); }";
 

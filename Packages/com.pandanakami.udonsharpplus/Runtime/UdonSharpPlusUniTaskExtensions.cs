@@ -1,3 +1,4 @@
+using VRC.SDK3.Components;
 using VRC.SDK3.Rendering;
 
 // UniTask の拡張メソッド（AsyncGPUReadbackRequest.ToUniTask() など）と同じく、using Cysharp.Threading.Tasks; だけで使えるように、UniTask の名前空間に置く
@@ -19,6 +20,16 @@ namespace Cysharp.Threading.Tasks
             if (request != null && !request.done)
                 await UniTask.WaitUntil(() => request.done);
             return request;
+        }
+
+        /// <summary>
+        /// tween が終わる（完了・Kill）まで待つ（#232）。無限ループ（SetLoops(-1)）の tween は終わらないので、待ちも終わらない。
+        /// Udon では、毎フレームは確かめず、終わるはずの時刻に確かめる。OnComplete には触らないので、自分で付けた OnComplete もそのまま届く
+        /// </summary>
+        public static async UniTask ToUniTask(this VRCTweenHandle handle)
+        {
+            while (handle.IsActive)
+                await UniTask.Yield();
         }
     }
 }

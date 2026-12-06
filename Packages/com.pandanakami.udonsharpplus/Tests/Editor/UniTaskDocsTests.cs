@@ -110,6 +110,21 @@ namespace UdonSharpPlus.Tests
                 + "\nvoid Start() { ReadFirstPixel().Forget(); }\n}", "ToUniTask の例");
         }
 
+        /// <summary>「VRCTween を待つ」の節の例が、そのままコンパイルできる（#232）</summary>
+        [Test]
+        public void TheTweenExampleCompiles()
+        {
+            string doc = Doc();
+            int section = doc.IndexOf("### VRCTween を待つ\n", System.StringComparison.Ordinal);
+            Assert.That(section, Is.GreaterThanOrEqualTo(0), "VRCTween の節がありません");
+            int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
+            int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
+            string example = doc.Substring(start, end - start);
+            Assert.That(example, Does.Contain(".ToUniTask()"));
+            AssertCompiles("using Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\nusing VRC.SDK3.Components;\npublic class TweenDoc : UdonSharpBehaviour\n{\n" + example
+                + "\nvoid Start() { OpenDoor().Forget(); }\n}", "VRCTween の例");
+        }
+
         [Test]
         public void TheFormsListedInTheDocAreInTheDoc()
         {

@@ -859,7 +859,7 @@ namespace UdonSharpPlus
                 if (receiver == null || !NotifiesThis(receiver, kind))
                     return null;
                 string x = $"__xw{temp++}";
-                value = x;
+                value = kind.HasValue ? x : null;
                 return $"global::{kind.Receiver} {x} = {Arg(receiver)}; if ({string.Format(kind.Pending, x)}) yield return __co_wx({x}, \"{kind.Key}\");";
             }
 
@@ -999,7 +999,7 @@ namespace UdonSharpPlus
                         string x = $"__xw{temp++}";
                         Pad(starts, call);
                         starts.Append($"global::{kind.Receiver} {x} = {Arg(receiver)}; ");
-                        list.Add(new TaskElement { Handle = x, Result = ((INamedTypeSymbol)tu.ReturnType).TypeArguments[0], External = kind });
+                        list.Add(new TaskElement { Handle = x, Result = kind.HasValue ? ((INamedTypeSymbol)tu.ReturnType).TypeArguments[0] : null, External = kind });
                         continue;
                     }
                     AsyncMethod target = call == null ? null : AsyncOf(call);

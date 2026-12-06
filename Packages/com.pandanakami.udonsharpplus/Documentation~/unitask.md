@@ -53,6 +53,7 @@ UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Pl
   | `await UniTask.WaitUntil(() => 条件);`・`WaitWhile` | 条件が成り立つ（外れる）まで。条件は、式のラムダかメソッドの名前 |
   | `await Foo();`（`Foo` も async） | 子の `Foo` が終わるまで。終わると、同じフレームのうちに再開します |
   | `await X.ToUniTask();`（`X` は Udon の非同期の機能。下の節） | `X` の完了のイベントが届くまで |
+  | `await h.ToUniTask();`（`h` は `VRCTweenHandle`。下の節） | tween が終わる（完了・`Kill`）まで |
 
 - **待たずに呼ぶ**：`Foo();`・`Foo().Forget();`・`_ = Foo();`（警告を消す書き方。並行して動きます。最初の `await` までは、呼んだ場所で動きます）
 - **値を返す async**（`UniTask<T>`）：`async UniTask<int> Add(int a, int b) { await UniTask.Yield(); return a + b; }` を、次の形で受け取れます。`T` は、数・文字列・クラスなど、ふつうの値です
@@ -131,6 +132,28 @@ private async UniTask<Color32> ReadFirstPixel()
 - 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても再開しません
 - `using Cysharp.Threading.Tasks;` だけで使えます（宣言は `UdonSharpPlus.Runtime` の `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions`）。Udon の外の普通の C# で呼ぶと、完了まで毎フレーム確かめて待ちます
 
+### VRCTween を待つ
+
+`VRCTween` の tween（`VRCTweenHandle`）も、`ToUniTask()` を付けて `await` できます。tween が終わる（最後まで進む・`Complete()`・`Kill()`）と、続きが動きます。値は返しません（`UniTask`）。
+
+```csharp
+public GameObject door;
+
+private async UniTask OpenDoor()
+{
+    await VRCTween.TweenLocalPosition(door, new Vector3(0, 2, 0), 1f, VRCTweenEase.OutQuad).ToUniTask();
+    Debug.Log("opened");
+}
+```
+
+- **毎フレームは確かめません。** 終わるはずの時刻（`Duration - Elapsed` 秒後）に 1 回確かめ、まだ動いていれば（`SetDelay` の遅れ・一時停止・あとから足したループなど）、その時刻で確かめ直します。一時停止中は、0.25 秒より短い間隔では確かめません
+- **再開するのは、tween が終わった次のフレームです**（普通の `Update` の tween は、`Update` のあとに終わるため。`OnComplete` のイベントより 1 フレーム遅くなります）
+- **`OnComplete` には触りません。** 自分で付けた `OnComplete` も、そのまま届きます（`VRCTween` の `OnComplete` は 1 つの tween に 1 つしか付けられず、引数もないので、待つのには使いません）
+- **このクラス（と、継承でつながったクラス）の中で** tween を止めたとき（`h.Kill()`・`h.Complete()`・`VRCTween.KillAll()`・`VRCTween.KillAllTweens(x)`・`x.KillAllTweens()`）は、終わるはずの時刻を待たずに、次のフレームに再開します。**ほかのビヘイビアが止めたときは、終わるはずの時刻に気づいて再開します**（それまで待ちます）
+- もう終わった tween は、待たずに続きます（終わった tween は、`Restart()` しても動き出しません）
+- **無限ループ（`SetLoops(-1)`）の tween は終わらないので、`await` も終わりません**（`Kill()` すれば続きます）
+- `WhenAll`・`WhenAny` の引数（`await UniTask.WhenAll(a.ToUniTask(), b.ToUniTask());`・`int i = await UniTask.WhenAny(...)`）、`UniTask` の変数・フィールド（`UniTask t = h.ToUniTask();`）にも、GPU の読み出しと同じく使えます。`WhenAny` に並べたものは、ほかの `WhenAny` と同じく 1 フレームごとに `IsActive` を見ます
+
 ## UniTask との違い
 
 - **`UniTask.Yield()` は、次のフレームに再開します。** UniTask は、`Update` より前（`Start` など）で呼ぶと、同じフレームのうちに再開することがあります（`NextFrame()` は必ず次のフレーム）。ここでは、どちらも次のフレームです
@@ -161,7 +184,7 @@ private async UniTask<Color32> ReadFirstPixel()
 
 `async` の呼び出し・`await` の負荷は、同じことをコルーチンで書いたときと同じです（[負荷の目安](cost.md)の「コルーチン」）。値を返す async（`UniTask<T>`）は、呼ぶたびに戻り値の置き場の `object[]`（要素 1 つ）を 1 つ作り、値の型（`int` など）の戻り値は、ボックス化で 1 回確保します。
 
-`await X.ToUniTask()` は、待っているあいだは何も動きません（毎フレーム確かめません）。`WhenAny` に並べたものだけは、ほかの `WhenAny` と同じく 1 フレームごとに `done` を見ます。待っているものの一覧は、ビヘイビアごとに 1 つ（最初は 4 つ分）で、満杯になると、止めたものを詰めてから、足りなければ 2 倍に広げます。
+`await X.ToUniTask()` は、待っているあいだは何も動きません（毎フレーム確かめません）。VRCTween は、終わるはずの時刻に確かめるイベントが、1 つの tween で普通 1〜2 回届きます（一時停止中は 0.25 秒より短い間隔では確かめません）。`WhenAny` に並べたものだけは、ほかの `WhenAny` と同じく 1 フレームごとに `done` を見ます。待っているものの一覧は、ビヘイビアごとに 1 つ（最初は 4 つ分）で、満杯になると、止めたものを詰めてから、足りなければ 2 倍に広げます。
 
 ## 仕組み
 
@@ -193,6 +216,15 @@ VRCAsyncGPUReadbackRequest __xw0 = VRCAsyncGPUReadback.Request(tex, 0, this);
 if (__xw0 != null && !__xw0.done) /* 止めて、一覧に入れる */;
 var r = __xw0;
 public override void OnAsyncGpuReadbackComplete(VRCAsyncGPUReadbackRequest request) { /* request を待っているものを再開 */ }
+```
+
+VRCTween は、完了のイベントの代わりに、終わるはずの時刻に届く遅れのイベント（`SendCustomEventDelayedSeconds`）で確かめます。待っているものの一覧（tween, コルーチンの番号, 確かめる時刻）を見て、`IsActive` が `false` のものを待ち始めた順に再開し、確かめる時刻を過ぎてまだ動いているものは、残りの時間で予約し直します。このクラスの中の `h.Kill()` などは、`h.Kill()` のあとに次のフレームの確かめを予約するメソッド（`__co_twkill(h)` など）の呼び出しにします。
+
+```csharp
+await h.ToUniTask();
+// →
+VRCTweenHandle __xw0 = h;
+if (__xw0.IsActive) /* 止めて、一覧に入れ、Duration - Elapsed 秒後の確かめを予約する */;
 ```
 
 行は増やしません。コルーチンの状態機械・デバッグ情報（実行時例外の位置）も、コルーチンと同じです。

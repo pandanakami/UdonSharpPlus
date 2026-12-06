@@ -39,6 +39,14 @@ namespace UdonSharpPlus
             public string FactoryType;
             public string FactoryMethod;
             public string ReceiverParameter;
+            /// <summary>ToUniTask が値（待つものそのもの）を返すか。false は値を返さない UniTask（VRCTween。#232）</summary>
+            public bool HasValue = true;
+            /// <summary>
+            /// 完了のイベントではなく、終わるはずの時刻に確かめて待つ（VRCTween。#232）。コルーチンの段は __co_wx を __co_wt にする。
+            /// VRCTween の OnComplete は 1 つのハンドルに 1 つしか付けられず（利用者のものと上書きし合う）、引数がなくどのハンドルが終わったか分からず、
+            /// Kill では届かないため、イベントは使わない
+            /// </summary>
+            public bool Timed;
         }
 
         public static readonly Kind[] Kinds =
@@ -54,6 +62,16 @@ namespace UdonSharpPlus
                 FactoryType = "VRC.SDK3.Rendering.VRCAsyncGPUReadback",
                 FactoryMethod = "Request",
                 ReceiverParameter = "udonBehaviour",
+            },
+            // VRCTween のハンドル（#232）。終わったハンドル（完了・Kill）は IsActive が false になり、二度と動き出さない（Restart しても）
+            new Kind
+            {
+                Key = "tween",
+                Receiver = "VRC.SDK3.Components.VRCTweenHandle",
+                Events = new string[0],
+                Pending = "{0}.IsActive",
+                HasValue = false,
+                Timed = true,
             },
         };
 
