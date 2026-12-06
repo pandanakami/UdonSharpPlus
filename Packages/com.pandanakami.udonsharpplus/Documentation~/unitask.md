@@ -54,6 +54,7 @@ UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Pl
   | `await Foo();`（`Foo` も async） | 子の `Foo` が終わるまで。終わると、同じフレームのうちに再開します |
   | `await X.ToUniTask();`（`X` は Udon の非同期の機能。下の節） | `X` の完了のイベントが届くまで |
   | `await h.ToUniTask();`（`h` は `VRCTweenHandle`。下の節） | tween が終わる（完了・`Kill`）まで |
+  | `var r = await this.LoadUrlAsync(url);`（文字列の読み込み。下の節） | 読み込みが終わる（成功・失敗）まで |
 
 - **待たずに呼ぶ**：`Foo();`・`Foo().Forget();`・`_ = Foo();`（警告を消す書き方。並行して動きます。最初の `await` までは、呼んだ場所で動きます）
 - **値を返す async**（`UniTask<T>`）：`async UniTask<int> Add(int a, int b) { await UniTask.Yield(); return a + b; }` を、次の形で受け取れます。`T` は、数・文字列・クラスなど、ふつうの値です
@@ -156,6 +157,28 @@ private async UniTask OpenDoor()
 - **無限ループ（`SetLoops(-1)`）の tween は終わらないので、`await` も終わりません**（`Kill()` すれば続きます）
 - `WhenAll`・`WhenAny` の引数（`await UniTask.WhenAll(a.ToUniTask(), b.ToUniTask());`・`int i = await UniTask.WhenAny(...)`）、`UniTask` の変数・フィールド（`UniTask t = h.ToUniTask();`）にも、GPU の読み出しと同じく使えます。`WhenAny` に並べたものは、ほかの `WhenAny` と同じく 1 フレームごとに `IsActive` を見ます
 
+### 文字列を読み込む（LoadUrlAsync）
+
+文字列の読み込み（`VRCStringDownloader.LoadUrl`）は、戻り値がないので `ToUniTask()` は付けられません。代わりに `this.LoadUrlAsync(url)` を `await` します。読み込みが終わる（成功・失敗）と続きが動き、値は読み込みそのもの（`IVRCStringDownload`）です。
+
+```csharp
+public VRCUrl url;
+
+private async UniTask<string> LoadText()
+{
+    var d = await this.LoadUrlAsync(url);
+    return d.Error == null ? d.Result : null;
+}
+```
+
+- **`this.` を付けて書いてください**（`LoadUrlAsync` は `UdonSharpBehaviour` の拡張メソッドで、完了は `this` に届きます）。ほかのビヘイビアの `other.LoadUrlAsync(url)` はコンパイルエラーです
+- 失敗は、例外にならず、`Error`・`ErrorCode`（HTTP の状態。ないファイルは `404`）で分かります（成功のときは `Error` が `null`、失敗のときは `Result` が `null`）。成功と失敗のどちらのイベントでも再開します
+- **どの読み込みが終わったかは、`Url` で見分けます。** 読み込みは VRChat の決まりで順番待ちがあり（ClientSim では 5 秒ごとに 1 つ）、**頼んだ順に終わるとは限りません**。渡した `VRCUrl` そのものを先に探し、なければ同じ文字列の URL の読み込みを、頼んだ順に再開します。同じ URL をいくつか並べて待つと、どれがどの値を受け取るかは決まりません（中身は同じです）
+- 自分で `OnStringLoadSuccess`・`OnStringLoadError` を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します
+- `ToUniTask()` と同じく、`WhenAll`・`WhenAny` の引数（`var (a, b) = await UniTask.WhenAll(this.LoadUrlAsync(u1), this.LoadUrlAsync(u2));`）、`UniTask<IVRCStringDownload>` の変数・フィールドへの代入にも使えます。`LoadUrlAsync` を呼んだ時点で読み込みは始まります（`await` しなくても）
+- `this.LoadUrlAsync(url).Forget()`・引数に渡す・戻す書き方はコンパイルエラーです。待たずに読み込むときは、今までどおり `VRCStringDownloader.LoadUrl(url, this)` を使ってください
+- 自分のクラスに `LoadUrlAsync` という名前のメソッドがあれば、そちらを呼びます（書き換えません）
+
 ## UniTask との違い
 
 - **`UniTask.Yield()` は、次のフレームに再開します。** UniTask は、`Update` より前（`Start` など）で呼ぶと、同じフレームのうちに再開することがあります（`NextFrame()` は必ず次のフレーム）。ここでは、どちらも次のフレームです
@@ -171,7 +194,7 @@ private async UniTask OpenDoor()
 
 エラーは、`await`・メソッドの宣言の行に出ます。
 
-- `ToUniTask()` を、文の `await`・`WhenAll`・`WhenAny` の引数・`UniTask` の変数への代入以外で使う書き方（引数に渡す・戻す・`X.ToUniTask().Forget()`）
+- `ToUniTask()`・`this.LoadUrlAsync(url)` を、文の `await`・`WhenAll`・`WhenAny` の引数・`UniTask` の変数への代入以外で使う書き方（引数に渡す・戻す・`X.ToUniTask().Forget()`）
 - 配列・List に入れた `UniTask` を渡す `WhenAll`・`WhenAny`、`Run`・`SwitchToThreadPool`・`WaitUntilValueChanged`・`UniTaskCompletionSource` など、上の表にない `await`
 - `UniTask` の値を、引数・戻り値・配列・List に入れる書き方（変数・フィールドに入れるのは使えます）、`UniTask.CompletedTask` を変数に入れる書き方
 - 式の途中の `await`（`n += await Foo();` のような複合代入も同じです。`+=` は、`await` の前に左の値を読むので、`var d = await Foo(); n += d;` と書いてください）
@@ -218,6 +241,16 @@ VRCAsyncGPUReadbackRequest __xw0 = VRCAsyncGPUReadback.Request(tex, 0, this);
 if (__xw0 != null && !__xw0.done) /* 止めて、一覧に入れる */;
 var r = __xw0;
 public override void OnAsyncGpuReadbackComplete(VRCAsyncGPUReadbackRequest request) { /* request を待っているものを再開 */ }
+```
+
+`this.LoadUrlAsync(url)` は、受け取り券（`object[]`。URL と、届いた読み込み）を作って、まだ届いていない券の一覧に入れ、`LoadUrl(url, this)` を呼びます。完了のイベントの先頭で、届いた読み込みの `Url` と同じ券（同じ `VRCUrl` を先に、なければ同じ文字列のもの）を一覧から外して読み込みを入れ、その券を待っているものを再開します。
+
+```csharp
+var r = await this.LoadUrlAsync(url);
+// →
+object[] __xw0 = __co_sl(url);   // 券を作って LoadUrl(url, this)
+if (__xw0[1] == null) /* 止めて、一覧に入れる */;
+var r = (IVRCStringDownload)__xw0[1];
 ```
 
 VRCTween は、完了のイベントの代わりに、終わるはずの時刻に届く遅れのイベント（`SendCustomEventDelayedSeconds`）で確かめます。待っているものの一覧（tween, コルーチンの番号, 確かめる時刻）を見て、`IsActive` が `false` のものを待ち始めた順に再開し、確かめる時刻を過ぎてまだ動いているものは、残りの時間で予約し直します。このクラスの中の `h.Kill()` などは、`h.Kill()` のあとに次のフレームの確かめを予約するメソッド（`__co_twkill(h)` など）の呼び出しにします。

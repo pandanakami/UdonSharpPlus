@@ -47,6 +47,9 @@ namespace UdonSharpPlus
 
         private static readonly string[] Words = { "async", "UniTask" };
 
+        // ExternalWaits の拡張メソッド（LoadUrlAsync など）の名前も。async・UniTask の語がなくても、その使い方を案内つきのエラーにする
+        private static readonly string[] WordsAndMethods = Words.Concat(ExternalWaits.Methods).Distinct().ToArray();
+
         /// <summary>Udon がイベント名で呼ぶ、override ではないもの（Unity のメッセージ）。override のものは、名前によらずイベントとして扱う</summary>
         private static readonly HashSet<string> UnityMessages = new HashSet<string>
         {
@@ -58,9 +61,9 @@ namespace UdonSharpPlus
 
         /// <summary>async のキーワード、または UniTask の名前（識別子）があるか。async がなくても、UniTask を返す非 async のメソッドなどを、案内つきのエラーにする（#216）</summary>
         public static bool MayHaveAsync(IEnumerable<SyntaxTree> trees) =>
-            trees.Any(t => CoroutineLowering.MayContain(t.GetRoot(), Words)
+            trees.Any(t => CoroutineLowering.MayContain(t.GetRoot(), WordsAndMethods)
                 && t.GetRoot().DescendantTokens().Any(token => token.IsKind(SyntaxKind.AsyncKeyword)
-                    || token.IsKind(SyntaxKind.IdentifierToken) && (token.ValueText == "UniTask" || token.ValueText == "ToUniTask"))
+                    || token.IsKind(SyntaxKind.IdentifierToken) && (token.ValueText == "UniTask" || ExternalWaits.Methods.Contains(token.ValueText)))
                 || CoroutineLowering.MayContain(t.GetRoot(), TokenWords));
 
         private sealed class AsyncMethod
@@ -273,7 +276,7 @@ namespace UdonSharpPlus
         /// <summary>書き換えたあとに残った UniTask・UniTaskVoid の名前（変数・フィールド・引数・式の中）を、案内つきのエラーにする</summary>
         private static void ReportLeftovers(SyntaxTree tree, HashSet<string> behaviourNames, InterfaceLowering.LoweringDiagnostics diagnostics)
         {
-            if (!CoroutineLowering.MayContain(tree.GetRoot(), new[] { "UniTask" }))
+            if (!CoroutineLowering.MayContain(tree.GetRoot(), WordsAndMethods))
                 return;
             foreach (ClassDeclarationSyntax cls in TypeDeclarations.Of<ClassDeclarationSyntax>(tree.GetRoot()))
             {
@@ -283,12 +286,24 @@ namespace UdonSharpPlus
                 var reported = new HashSet<int>();
                 foreach (SyntaxToken token in cls.DescendantTokens(n => !(n is BaseTypeDeclarationSyntax b) || n == cls))
                 {
-                    if (!token.IsKind(SyntaxKind.IdentifierToken) || token.ValueText != "UniTask" && token.ValueText != "UniTaskVoid" && token.ValueText != "ToUniTask")
+                    if (!token.IsKind(SyntaxKind.IdentifierToken) || token.ValueText != "UniTask" && token.ValueText != "UniTaskVoid" && !ExternalWaits.Methods.Contains(token.ValueText))
+                        continue;
+                    // this.LoadUrlAsync(url) など（#293）：呼び出しの名前のときだけ（同じ名前の自分のメソッド・変数は見ない）
+                    if (token.ValueText != "UniTask" && token.ValueText != "UniTaskVoid" && token.ValueText != "ToUniTask"
+                        && !(token.Parent is IdentifierNameSyntax tn && tn.Parent is MemberAccessExpressionSyntax tm && tm.Name == tn && tm.Parent is InvocationExpressionSyntax
+                             && !cls.Members.OfType<MethodDeclarationSyntax>().Any(m => m.Identifier.ValueText == token.ValueText)))
                         continue;
                     int line = token.GetLocation().GetLineSpan().StartLinePosition.Line;
                     if (!reported.Add(line))
                         continue;
                     // 書き換えた await X.ToUniTask()・WhenAll・WhenAny の引数・UniTask の変数への代入（#298）は残らないので、残ったものは、それ以外の書き方（引数に渡す・戻す・X.ToUniTask().Forget() など。#295）
+                    if (token.ValueText != "ToUniTask" && ExternalWaits.Methods.Contains(token.ValueText))
+                    {
+                        diagnostics.Error(token.GetLocation(), Loc.T(
+                            $"{token.ValueText}() は、async メソッドの中の文の await（var r = await this.{token.ValueText}(...);）、UniTask.WhenAll・WhenAny の引数、UniTask の変数・フィールドへの代入だけで使えます。引数に渡す・戻す・Forget() などは未対応です",
+                            $"{token.ValueText}() can only be used in an await statement inside an async method (var r = await this.{token.ValueText}(...);), as an argument of UniTask.WhenAll / WhenAny, and to store in a UniTask variable or field. Passing it as an argument, returning it, Forget() and so on are not supported"));
+                        continue;
+                    }
                     if (token.ValueText == "ToUniTask")
                     {
                         diagnostics.Error(token.GetLocation(), Loc.T(
@@ -681,7 +696,7 @@ namespace UdonSharpPlus
                     // ToUniTask の変数（#298）：中身は待つもの X。文の await X.ToUniTask() と同じ待ち
                     Use(operand);
                     code = $"if ({string.Format(held.External.Pending, held.Handle)}) yield return __co_wx({held.Handle}, \"{held.External.Key}\");";
-                    value = held.Result == null ? null : held.Handle;
+                    value = held.Result == null ? null : held.External.ValueOf(held.Handle);
                     block = true;
                 }
                 else if (held != null)
@@ -855,12 +870,12 @@ namespace UdonSharpPlus
             {
                 value = null;
                 block = true;
-                ExpressionSyntax receiver = ReceiverOf(inv);
-                if (receiver == null || !NotifiesThis(receiver, kind))
+                string handle = HandleOf(inv, kind);
+                if (handle == null)
                     return null;
                 string x = $"__xw{temp++}";
-                value = kind.HasValue ? x : null;
-                return $"global::{kind.Receiver} {x} = {Arg(receiver)}; if ({string.Format(kind.Pending, x)}) yield return __co_wx({x}, \"{kind.Key}\");";
+                value = kind.HasValue ? kind.ValueOf(x) : null;
+                return $"{kind.HandleTypeText} {x} = {handle}; if ({string.Format(kind.Pending, x)}) yield return __co_wx({x}, \"{kind.Key}\");";
             }
 
             /// <summary>変数・フィールドの初期化子が X.ToUniTask() か（var t = req.ToUniTask();）</summary>
@@ -881,6 +896,32 @@ namespace UdonSharpPlus
                 return method.ReducedFrom != null && inv.Expression is MemberAccessExpressionSyntax access
                     ? access.Expression
                     : inv.ArgumentList.Arguments.FirstOrDefault()?.Expression;
+            }
+
+            /// <summary>
+            /// X.ToUniTask()・this.LoadUrlAsync(url) の、待つもの（ハンドル）を作る式（X そのもの、または __co_sl(url) など）。書けなければエラーにして null
+            /// </summary>
+            private string HandleOf(InvocationExpressionSyntax call, ExternalWaits.Kind kind)
+            {
+                ExpressionSyntax receiver = ReceiverOf(call);
+                if (receiver == null)
+                    return null;
+                if (kind.CreateFormat == null)
+                    return NotifiesThis(receiver, kind) ? Arg(receiver) : null;
+                // this.LoadUrlAsync(url)（#293）：完了の知らせは this に届くので、this（base）に付けた形だけ
+                ExpressionSyntax self = receiver;
+                while (self is ParenthesizedExpressionSyntax || self is CastExpressionSyntax)
+                    self = self is ParenthesizedExpressionSyntax sp ? sp.Expression : ((CastExpressionSyntax)self).Expression;
+                if (!(self is ThisExpressionSyntax || self is BaseExpressionSyntax))
+                {
+                    Error(receiver, Loc.T($"{kind.Method} は、this.{kind.Method}(...) の形で書いてください（完了の知らせは、await を書いたビヘイビアに届きます）",
+                        $"Write {kind.Method} as this.{kind.Method}(...) (the completion is reported to the behaviour that awaits)"));
+                    return null;
+                }
+                var method = (IMethodSymbol)_model.GetSymbolInfo(call).Symbol;
+                if (!ArgumentsOf(call, method).TryGetValue(kind.CreateArgument, out ExpressionSyntax argument))
+                    return null;
+                return string.Format(kind.CreateFormat, Arg(argument));
             }
 
             /// <summary>
@@ -966,7 +1007,7 @@ namespace UdonSharpPlus
                 public ExternalWaits.Kind External;
 
                 /// <summary>値の取り出し方（型は object か Result）。async の子は値の置き場、ToUniTask の子は待つものそのもの</summary>
-                public string Value => External != null ? Handle : Holder + "[0]";
+                public string Value => External != null ? External.ValueOf(Handle) : Holder + "[0]";
 
                 /// <summary>まだ終わっていない条件</summary>
                 public string Pending => External != null ? string.Format(External.Pending, Handle) : $"__co_alive({Handle})";
@@ -993,12 +1034,12 @@ namespace UdonSharpPlus
                     if (call != null && _model.GetSymbolInfo(call).Symbol is IMethodSymbol tu && ExternalWaits.Of(tu) is ExternalWaits.Kind kind)
                     {
                         // X.ToUniTask()（#298）：X を並べた順に一時変数に入れる（作る関数を呼ぶのもこのとき）
-                        ExpressionSyntax receiver = ReceiverOf(call);
-                        if (receiver == null || !NotifiesThis(receiver, kind))
+                        string made = HandleOf(call, kind);
+                        if (made == null)
                             return null;
                         string x = $"__xw{temp++}";
                         Pad(starts, call);
-                        starts.Append($"global::{kind.Receiver} {x} = {Arg(receiver)}; ");
+                        starts.Append($"{kind.HandleTypeText} {x} = {made}; ");
                         list.Add(new TaskElement { Handle = x, Result = kind.HasValue ? ((INamedTypeSymbol)tu.ReturnType).TypeArguments[0] : null, External = kind });
                         continue;
                     }
@@ -1261,7 +1302,7 @@ namespace UdonSharpPlus
                 if (_externalVars.TryGetValue(_model.GetDeclaredSymbol(f.Declaration.Variables[0]), out ExternalWaits.Kind external))
                 {
                     // ToUniTask のフィールド（#298）：待つもの X を持つ
-                    _edits.Add(f.Declaration.Type.Span, $"global::{external.Receiver}");
+                    _edits.Add(f.Declaration.Type.Span, external.HandleTypeText);
                     return;
                 }
                 _edits.Add(f.Declaration.Type.Span, "UnityEngine.Coroutine");
@@ -1294,12 +1335,11 @@ namespace UdonSharpPlus
                         if (init != null)
                         {
                             ToUniTaskOf(init, out InvocationExpressionSyntax tu);
-                            ExpressionSyntax receiver = ReceiverOf(tu);
-                            if (receiver == null || !NotifiesThis(receiver, external))
+                            x = HandleOf(tu, external);
+                            if (x == null)
                                 return;
-                            x = Arg(receiver);
                         }
-                        code = $"global::{external.Receiver} {name} = {x};";
+                        code = $"{external.HandleTypeText} {name} = {x};";
                     }
                     else if (init == null)
                         code = $"UnityEngine.Coroutine {name};" + (generic ? $" object[] {name}__ar;" : "");
@@ -1331,10 +1371,10 @@ namespace UdonSharpPlus
                         // ToUniTask の変数（#298）：t = X.ToUniTask(); → t = X;（種類は CollectExternalVars で確かめた）
                         if (ToUniTaskOf(right, out InvocationExpressionSyntax tu) != v.External)
                             return;
-                        ExpressionSyntax receiver = ReceiverOf(tu);
-                        if (receiver == null || !NotifiesThis(receiver, v.External))
+                        string handle = HandleOf(tu, v.External);
+                        if (handle == null)
                             return;
-                        _edits.Add(es.Span, KeepLines($"{v.Handle} = {Arg(receiver)};", original));
+                        _edits.Add(es.Span, KeepLines($"{v.Handle} = {handle};", original));
                         return;
                     }
                     if (!(right is InvocationExpressionSyntax rc) || AsyncOf(rc) == null)

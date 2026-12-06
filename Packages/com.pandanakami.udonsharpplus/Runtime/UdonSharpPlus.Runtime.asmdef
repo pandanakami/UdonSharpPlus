@@ -2,7 +2,8 @@
     "name": "UdonSharpPlus.Runtime",
     "rootNamespace": "",
     "references": [
-        "UniTask"
+        "UniTask",
+        "UdonSharp.Runtime"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

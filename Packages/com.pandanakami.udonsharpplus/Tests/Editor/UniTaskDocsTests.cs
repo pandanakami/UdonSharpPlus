@@ -126,6 +126,20 @@ namespace UdonSharpPlus.Tests
         }
 
         [Test]
+        public void TheLoadUrlAsyncExampleCompiles()
+        {
+            string doc = Doc();
+            int section = doc.IndexOf("### 文字列を読み込む（LoadUrlAsync）\n", System.StringComparison.Ordinal);
+            Assert.That(section, Is.GreaterThanOrEqualTo(0), "LoadUrlAsync の節がありません");
+            int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
+            int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
+            string example = doc.Substring(start, end - start);
+            Assert.That(example, Does.Contain("this.LoadUrlAsync("));
+            AssertCompiles("using Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\nusing VRC.SDK3.StringLoading;\nusing VRC.SDKBase;\npublic class LoadDoc : UdonSharpBehaviour\n{\n" + example
+                + "\npublic string text;\nasync void Start() { text = await LoadText(); }\n}", "LoadUrlAsync の例");
+        }
+
+        [Test]
         public void TheFormsListedInTheDocAreInTheDoc()
         {
             string doc = Doc();

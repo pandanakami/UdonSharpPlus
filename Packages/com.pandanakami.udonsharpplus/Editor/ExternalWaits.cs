@@ -47,6 +47,26 @@ namespace UdonSharpPlus
             /// Kill では届かないため、イベントは使わない
             /// </summary>
             public bool Timed;
+
+            /// <summary>書き換えるメソッドの名前（ToUniTask のほか、this.LoadUrlAsync(url) など。#293）と、引数の数（this を含む）</summary>
+            public string Method = "ToUniTask";
+            public int ParameterCount = 1;
+            /// <summary>
+            /// 待つもの（ハンドル）の作り方。null なら X.ToUniTask() の X そのもの。ほかは、{0} に引数 CreateArgument を入れた式（this.LoadUrlAsync(url) → __co_sl(url)。
+            /// 呼び出しの戻り値が void で、待つものがない機能のため。#293）。そのときは、this（base）に付けた形だけ書ける
+            /// </summary>
+            public string CreateFormat;
+            public string CreateArgument;
+            /// <summary>ハンドルの型（null なら global::Receiver）</summary>
+            public string HandleType;
+            /// <summary>値の取り出し方（{0} はハンドル。null ならハンドルそのもの）</summary>
+            public string ValueFormat;
+            /// <summary>完了のイベントで再開する呼び出し（{0} はイベントの引数。null なら __co_xres(引数)）</summary>
+            public string ResumeFormat;
+
+            public string HandleTypeText => HandleType ?? "global::" + Receiver;
+            public string ValueOf(string handle) => ValueFormat == null ? handle : string.Format(ValueFormat, handle);
+            public string ResumeOf(string parameter) => ResumeFormat == null ? $"__co_xres({parameter});" : string.Format(ResumeFormat, parameter);
         }
 
         public static readonly Kind[] Kinds =
@@ -77,6 +97,25 @@ namespace UdonSharpPlus
                 FactoryMethod = "DownloadImage",
                 ReceiverParameter = "udonBehaviour",
             },
+            // 文字列の読み込み（#293）：await this.LoadUrlAsync(url)。LoadUrl は void で、完了のイベントで分かるのは Url（渡した VRCUrl と同じオブジェクト）だけ。
+            // 完了の順は頼んだ順と限らない。ハンドルは受け取り券 object[] { url, 結果 }（__co_sl が作って LoadUrl を呼ぶ）。イベントの __co_slres が、
+            // Url が同じ券（同じオブジェクトを先に、なければ Equals）に結果を入れてから、その券を待っているものを再開する
+            new Kind
+            {
+                Key = "string",
+                Method = "LoadUrlAsync",
+                ParameterCount = 2,
+                Receiver = "UdonSharp.UdonSharpBehaviour",
+                Events = new[] { "OnStringLoadSuccess", "OnStringLoadError" },
+                ParameterType = "global::VRC.SDK3.StringLoading.IVRCStringDownload",
+                ParameterName = "result",
+                Pending = "{0}[1] == null",
+                CreateFormat = "__co_sl({0})",
+                CreateArgument = "url",
+                HandleType = "object[]",
+                ValueFormat = "((global::VRC.SDK3.StringLoading.IVRCStringDownload){0}[1])",
+                ResumeFormat = "__co_slres({0});",
+            },
             // VRCTween のハンドル（#232）。終わったハンドル（完了・Kill）は IsActive が false になり、二度と動き出さない（Restart しても）
             new Kind
             {
@@ -91,16 +130,19 @@ namespace UdonSharpPlus
 
         public static Kind ByKey(string key) => Kinds.FirstOrDefault(k => k.Key == key);
 
-        /// <summary>method が UdonSharp Plus の ToUniTask なら、その種類（ほかは null）</summary>
+        /// <summary>書き換えるメソッドの名前（ToUniTask・LoadUrlAsync など）</summary>
+        public static readonly string[] Methods = Kinds.Select(k => k.Method).Distinct().ToArray();
+
+        /// <summary>method が UdonSharp Plus の ToUniTask・LoadUrlAsync などなら、その種類（ほかは null）</summary>
         public static Kind Of(IMethodSymbol method)
         {
-            if (method == null || method.Name != "ToUniTask")
+            if (method == null || !Methods.Contains(method.Name))
                 return null;
             IMethodSymbol definition = method.ReducedFrom ?? method;
-            if (definition.ContainingType?.ToDisplayString() != ExtensionsName || definition.Parameters.Length != 1)
+            if (definition.ContainingType?.ToDisplayString() != ExtensionsName || definition.Parameters.Length == 0)
                 return null;
             string receiver = definition.Parameters[0].Type.ToDisplayString();
-            return Kinds.FirstOrDefault(k => k.Receiver == receiver);
+            return Kinds.FirstOrDefault(k => k.Method == definition.Name && k.ParameterCount == definition.Parameters.Length && k.Receiver == receiver);
         }
     }
 }

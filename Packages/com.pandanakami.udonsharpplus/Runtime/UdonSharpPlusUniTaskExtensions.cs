@@ -1,6 +1,10 @@
+using System.Threading;
+using UdonSharp;
 using VRC.SDK3.Components;
 using VRC.SDK3.Image;
 using VRC.SDK3.Rendering;
+using VRC.SDK3.StringLoading;
+using VRC.SDKBase;
 
 // UniTask の拡張メソッド（AsyncGPUReadbackRequest.ToUniTask() など）と同じく、using Cysharp.Threading.Tasks; だけで使えるように、UniTask の名前空間に置く
 namespace Cysharp.Threading.Tasks
@@ -32,6 +36,17 @@ namespace Cysharp.Threading.Tasks
             while (download != null && download.State == VRCImageDownloadState.Pending && download.Error == VRCImageDownloadError.Unknown)
                 await UniTask.Yield();
             return download;
+        }
+
+        /// <summary>
+        /// 文字列を読み込み（VRCStringDownloader.LoadUrl(url, self)）、終わる（成功・失敗）まで待って、結果を返す（#293）。成功は Result・ResultBytes、
+        /// 失敗は Error・ErrorCode で分かる（例外にはならない）。self は await を書いたビヘイビア（this）。
+        /// Udon では、完了のイベント（OnStringLoadSuccess・OnStringLoadError）で続きを動かすコードに書き換わる。普通の C# では完了のイベントが届かないので、終わらない
+        /// </summary>
+        public static async UniTask<IVRCStringDownload> LoadUrlAsync(this UdonSharpBehaviour self, VRCUrl url)
+        {
+            await UniTask.Never(CancellationToken.None);
+            return null;
         }
 
         /// <summary>

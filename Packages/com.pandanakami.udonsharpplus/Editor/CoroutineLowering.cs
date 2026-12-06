@@ -146,6 +146,9 @@ namespace UdonSharpPlus
         /// <summary>AsyncLowering が、await X.ToUniTask() の待ちに書く yield return __co_wx(x, "種類")（#295）</summary>
         private static readonly string[] ExternalMarker = { "__co_wx" };
 
+        /// <summary>AsyncLowering が、this.LoadUrlAsync(url) の受け取り券を作るのに書く __co_sl(url)（#293）</summary>
+        private static readonly string[] StringTicketMarker = { "__co_sl" };
+
         /// <summary>yield return __co_wx(x, "種類") の種類（その形でなければ null）</summary>
         private static string ExternalKey(InvocationExpressionSyntax call) =>
             call.Expression is IdentifierNameSyntax name && name.Identifier.ValueText == "__co_wx" && call.ArgumentList.Arguments.Count == 2
@@ -226,6 +229,10 @@ namespace UdonSharpPlus
                     foreach (InvocationExpressionSyntax wx in OwnNodes(c.Class).OfType<InvocationExpressionSyntax>())
                         if (ExternalKey(wx) is string key)
                             c.Work.Externals.Add(key);
+                // this.LoadUrlAsync(url) の受け取り券（#293）。WhenAny だけで待つと __co_wx がないので、券を作る呼び出しでも見る
+                if (MayContain(c.Class, StringTicketMarker)
+                    && OwnNodes(c.Class).OfType<InvocationExpressionSyntax>().Any(i => i.Expression is IdentifierNameSyntax n && n.Identifier.ValueText == "__co_sl"))
+                    c.Work.Externals.Add("string");
             }
             PlanOnDisable(classes.Select(c => (c.Class, c.Type, c.Work)).ToList(), inSource);
             // DispatchHosts のうち、Root の分は Host の振り分け（virtual）に入れる
@@ -498,7 +505,7 @@ namespace UdonSharpPlus
                     {
                         if (m.Identifier.ValueText != ev || m.ParameterList.Parameters.Count != 1 || m.Modifiers.Any(SyntaxKind.StaticKeyword))
                             continue;
-                        string resume = $"__co_xres({m.ParameterList.Parameters[0].Identifier.Text});";
+                        string resume = kind.ResumeOf(m.ParameterList.Parameters[0].Identifier.Text);
                         if (m.Body != null)
                             _edits.Add(new TextSpan(m.Body.OpenBraceToken.Span.End, 0), " " + resume);
                         else if (m.ExpressionBody != null)
@@ -510,7 +517,7 @@ namespace UdonSharpPlus
                         }
                     }
                     if (_cls == _work.Host && !_work.Root.GetMembers(ev).OfType<IMethodSymbol>().Any(x => x.Parameters.Length == 1 && !x.IsStatic))
-                        _members.Add($"public override void {ev}({kind.ParameterType} {kind.ParameterName}) {{ __co_xres({kind.ParameterName}); }}");
+                        _members.Add($"public override void {ev}({kind.ParameterType} {kind.ParameterName}) {{ {kind.ResumeOf(kind.ParameterName)} }}");
                 }
             }
 
@@ -878,6 +885,20 @@ namespace UdonSharpPlus
                 if (_work.Tweens)
                     foreach (string member in TweenRuntime())
                         yield return member;
+                if (_work.Externals.Contains("string"))
+                {
+                    // this.LoadUrlAsync(url)（#293）：受け取り券 object[] { url, 結果 } を作って LoadUrl を呼び、まだ結果の来ていない券の一覧に入れる
+                    yield return "private object[] __co_slq = new object[4]; private int __co_sln;";
+                    yield return "protected object[] __co_sl(global::VRC.SDKBase.VRCUrl u) { object[] t = new object[2]; t[0] = u; "
+                                 + "if (__co_sln == __co_slq.Length) { object[] g = new object[__co_sln * 2]; for (int i = 0; i < __co_sln; i++) g[i] = __co_slq[i]; __co_slq = g; } "
+                                 + "__co_slq[__co_sln] = t; __co_sln++; global::VRC.SDK3.StringLoading.VRCStringDownloader.LoadUrl(u, (global::VRC.Udon.Common.Interfaces.IUdonEventReceiver)this); return t; }";
+                    // 完了のイベントから：Url が同じ券（同じ VRCUrl のオブジェクトを先に、なければ同じ文字列。どちらも、先に頼んだもの）に結果を入れ、一覧から外して、その券を待っているものを再開する。
+                    // 券のない（ToUniTask を使わずに LoadUrl した）完了は何もしない
+                    yield return "protected void __co_slres(global::VRC.SDK3.StringLoading.IVRCStringDownload r) { global::VRC.SDKBase.VRCUrl u = r.Url; int k = -1; "
+                                 + "for (int i = 0; i < __co_sln; i++) if ((object)((object[])__co_slq[i])[0] == (object)u) { k = i; break; } "
+                                 + "if (k < 0 && u != null) for (int i = 0; i < __co_sln; i++) { object c = ((object[])__co_slq[i])[0]; if (c != null && u.Equals(c)) { k = i; break; } } "
+                                 + "if (k < 0) return; object[] t = (object[])__co_slq[k]; __co_sln--; for (int j = k; j < __co_sln; j++) __co_slq[j] = __co_slq[j + 1]; __co_slq[__co_sln] = null; t[1] = r; __co_xres(t); }";
+                }
                 // GameObject が非アクティブになったときだけ止める（ビヘイビアを無効にしただけなら止めない。Unity と同じ）
                 yield return "protected void __co_off() { if (!gameObject.activeInHierarchy) __co_stopall(); }";
 
