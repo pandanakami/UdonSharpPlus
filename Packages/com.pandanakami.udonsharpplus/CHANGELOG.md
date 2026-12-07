@@ -18,6 +18,12 @@ New
 - `ToUniTask()`, `LoadUrlAsync()` and `RequestSerializationAsync()` take a `CancellationToken`: `var d = await this.LoadUrlAsync(url, cts.Token);`. Combined with `CancelAfter`, this stops a wait whose completion never comes. With a token, the wait checks every frame whether it is done or cancelled instead of resuming in the completion event, and when cancelled, the rest of the method does not run (no exception). A token that is already cancelled does not start the download or serialization. It also works in `UniTask.WhenAll` / `WhenAny` (they stop as soon as an unfinished child's token is cancelled) and in `UniTask` variables and fields. Tokens that never cancel, such as `destroyCancellationToken`, are the same as no token.
 - `UniTask.WhenAll` / `WhenAny` can now mix async methods that return a value with ones that do not (`await UniTask.WhenAll(Foo(), Add(1, 2));`), as in UniTask: it is the no-value form, and the values are discarded. Before, it was an error.
 
+Fixes
+
+- With incremental compile, when a derived class started or stopped awaiting `ToUniTask()` / `LoadUrlAsync()` / `RequestSerializationAsync()` or waiting with a `CancellationToken`, its base class was not lowered again, so the completion event or the coroutine table in the base was stale (a compile error, or a wait that never resumed). The base classes of such a file are now lowered again too.
+- In a part of a `partial` class or in a derived class that does not write `CancellationToken` itself, using a token field of the other part or of the base class (`_cts.Cancel()`, `_cts.Token`, `IsCancellationRequested`) was error CS1061.
+- A `UniTask` field declared in another part of a `partial` class or in the base class could not be awaited, assigned or used in `WhenAll` / `WhenAny` ("this await is not supported"). The fields UdonSharp Plus adds next to it now have the same access as the field.
+
 ### 日本語
 
 新しく使えるもの
@@ -30,6 +36,12 @@ New
 - `CancellationToken` のタイムアウトを足しました：`cts.CancelAfter(ミリ秒)`・`CancelAfter(TimeSpan)`・`new CancellationTokenSource(ミリ秒)`・`new CancellationTokenSource(TimeSpan)`。時間が過ぎると、`Cancel()` したのと同じになります（実時間で、`Time.timeScale` に左右されません。`CancelAfter` をもう一度呼ぶと、あとの時間で上書きします。`-1` は期限なし）。`CancellationTokenSource.CreateLinkedTokenSource(token1, token2, …)` も書けます。つないだトークンのどれかが止まると（`CancelAfter` の時間切れも）、作ったものも止まり、作ったものを止めても、つないだトークンには伝わりません。受け取ったトークンにタイムアウトを足す書き方（`var cts = CancellationTokenSource.CreateLinkedTokenSource(token); cts.CancelAfter(5000);`）ができます。`destroyCancellationToken` などの止まらないトークンは、つないでも何もしません。
 - `ToUniTask()`・`LoadUrlAsync()`・`RequestSerializationAsync()` に `CancellationToken` を渡せるようにしました：`var d = await this.LoadUrlAsync(url, cts.Token);`。`CancelAfter` と組み合わせると、完了が来ない待ちを止められます。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになり、止まると続きは動きません（例外は出ません）。トークンがもう止まっていたら、読み込み・同期を頼みません。`UniTask.WhenAll`・`WhenAny`（まだ終わっていない子のトークンが止まったら、ほかを待たずに止まります）と、`UniTask` の変数・フィールドでも使えます。`destroyCancellationToken` などの止まらないトークンは、渡さないのと同じです。
 - `UniTask.WhenAll`・`WhenAny` に、値を返す async メソッドと返さないものを混ぜて並べられるようにしました（`await UniTask.WhenAll(Foo(), Add(1, 2));`）。UniTask と同じく値を返さない形になり、値は捨てます。これまではエラーでした。
+
+直したもの
+
+- 変更分だけのコンパイルで、派生クラスが `ToUniTask()`・`LoadUrlAsync()`・`RequestSerializationAsync()` を待ち始める・やめる、`CancellationToken` つきで待ち始めるなどしたときに、基底クラスを書き換え直さず、基底に置く完了のイベント・コルーチンの表が前のままになっていました（コンパイルエラーや、再開しない待ちになる）。そのようなファイルの基底クラスも書き換え直すようにしました。
+- `partial` クラスのほかの部分・派生クラスで、`CancellationToken` と書かずに、相手の部分・基底クラスのトークンのフィールドを使う（`_cts.Cancel()`・`_cts.Token`・`IsCancellationRequested`）と、エラー CS1061 になっていました。
+- `partial` クラスのほかの部分・基底クラスで宣言した `UniTask` のフィールドを、await・代入・`WhenAll`・`WhenAny` で使えませんでした（「この await は未対応です」）。あわせて、UdonSharp Plus がそのフィールドにつれて足すフィールドを、元のフィールドと同じアクセスにしました。
 
 ## [0.1.8]
 

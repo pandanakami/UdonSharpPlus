@@ -1187,6 +1187,36 @@ internal static volatile bool LogEnabled;
             foreach (Record r in removed)
                 AddNames(r.declared, users: true);
 
+            // 組の基底（Root）に置くもの（await X.ToUniTask() などの完了のイベント・受け取り券のメソッド・tween の確かめ・トークンの表の大きさ）は、
+            // 組の全体の待ち・トークンの使い方で決まる。派生・partial のほかの部分で使い始める・やめると、基底のファイルの出力も変わるので、
+            // それを使う（使っていた）ファイルを書き換えるときは、基底をたどった宣言のファイルも書き換え直す（#301）
+            foreach (int i in changed)
+            {
+                oldByPath.TryGetValue(current[i].path, out Record old);
+                if (UsesGroupWaits(current[i].used) || old != null && UsesGroupWaits(old.used))
+                    AddBaseChain(current[i].bases.Concat(old?.bases ?? new string[0]));
+            }
+            foreach (Record r in removed)
+                if (UsesGroupWaits(r.used))
+                    AddBaseChain(r.bases);
+            void AddBaseChain(IEnumerable<string> bases)
+            {
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var names = new Queue<string>(bases);
+                while (names.Count > 0)
+                {
+                    string name = names.Dequeue();
+                    if (!seen.Add(name))
+                        continue;
+                    foreach (int k in index.Declarers(name))
+                    {
+                        dirty.Add(k);
+                        foreach (string b in current[k].bases)
+                            names.Enqueue(b);
+                    }
+                }
+            }
+
             // 書き換え直すファイルから、さらに先へたどる：
             // - 派生クラス（基底と派生の、同じ名前の生成メソッドの名前を変えるため。#111）
             // - UdonSharpBehaviour 以外の型（普通のクラス・ジェネリッククラスなど）のファイルなら、それを使うファイルと、
@@ -1215,6 +1245,19 @@ internal static volatile bool LogEnabled;
             }
             return dirty;
         }
+
+        /// <summary>
+        /// 組の基底の出力を変えうる名前（#301）：#290 の待ち（ToUniTask・LoadUrlAsync・RequestSerializationAsync）、tween を止めるもの（同じ組の中の Kill などは、
+        /// 基底に置く確かめのメソッドの呼び出しにする）、CancellationToken（トークンで終わるコルーチンがあると、基底の状態の表が大きくなる）
+        /// </summary>
+        private static readonly HashSet<string> GroupWaitNames = new HashSet<string>(ExternalWaits.Methods.Concat(new[]
+        {
+            "Kill", "Complete", "KillAll", "KillAllTweens",
+            "CancellationToken", "CancellationTokenSource", "destroyCancellationToken", "GetCancellationTokenOnDestroy",
+            "Token", "Cancel", "CancelAfter", "IsCancellationRequested", "ThrowIfCancellationRequested", "CreateLinkedTokenSource",
+        }), StringComparer.Ordinal);
+
+        private static bool UsesGroupWaits(string[] used) => used != null && used.Any(GroupWaitNames.Contains);
 
         /// <summary>
         /// 生成したクラスのうち、それを使う全ファイルで中身・置き場所が決まるもの（匿名型 __Anon_・タプル __Tuple_・デリゲート __dlg_）と、

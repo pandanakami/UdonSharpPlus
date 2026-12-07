@@ -87,6 +87,57 @@ namespace UdonSharpPlusTests.AsyDebug
 
         private static int[] Lines(DebugMethodInfo m) => m.Positions.Select(p => p.Line + 1).ToArray();
 
+        // #290 の待ち（LoadUrlAsync・RequestSerializationAsync・ToUniTask・WhenAll）の引数と、そのあとの文（#301）。行番号は 1 始まり
+        private const string ExternalSource = @"
+using Cysharp.Threading.Tasks;
+using UdonSharp;
+using UnityEngine;
+using VRC.SDKBase;
+using VRC.SDK3.Rendering;
+
+[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
+public class AsyXw : UdonSharpBehaviour
+{
+    public int[] a = new int[1];
+    public VRCUrl[] urls;
+    public Texture tex;
+    private System.Threading.CancellationTokenSource _cts = new System.Threading.CancellationTokenSource();
+
+    void Start() { Foo(3); }
+
+    async UniTask Foo(int n)
+    {
+        var s = await this.LoadUrlAsync(urls[n]);
+        int x = a[n] + s.Result.Length;
+        var q = await this.RequestSerializationAsync(_cts.Token);
+        int y = a[n] + q.byteCount;
+        var r = await VRCAsyncGPUReadback.Request(tex, a[n], this).ToUniTask();
+        int z = a[n] + r.width;
+        var (b, c) = await UniTask.WhenAll(this.LoadUrlAsync(urls[n]), this.LoadUrlAsync(
+            urls[n + 1]));
+        Debug.Log(x + y + z + b.Result.Length);
+    }
+}";
+
+        [Test]
+        public void ExternalWaitsPointToTheirLines()
+        {
+            var result = UdonSharpTestCompiler.Compile(new TestSource("AsyXw.cs", ExternalSource));
+            Assert.That(result.Diagnostics.Where(d => d.StartsWith("Error")), Is.Empty, string.Join("\n", result.Diagnostics));
+            ProgramResult program = result["AsyXw"];
+            DebugMethodInfo foo = program.DebugMethods.FirstOrDefault(m => m.MethodName.StartsWith("__co_Foo"));
+            Assert.That(foo, Is.Not.Null, string.Join(" / ", program.DebugMethods));
+            Assert.That(Lines(foo), Is.All.InRange(18, 30), foo.ToString());
+            Assert.That(Lines(foo), Does.Contain(20), "LoadUrlAsync の引数：" + foo);
+            Assert.That(Lines(foo), Does.Contain(21), "LoadUrlAsync のあとの文：" + foo);
+            Assert.That(Lines(foo), Does.Contain(23), "RequestSerializationAsync のあとの文：" + foo);
+            Assert.That(Lines(foo), Does.Contain(24), "ToUniTask の待つものの式：" + foo);
+            Assert.That(Lines(foo), Does.Contain(25), "ToUniTask のあとの文：" + foo);
+            Assert.That(Lines(foo), Does.Contain(26), "WhenAll の 1 つ目の引数：" + foo);
+            Assert.That(Lines(foo), Does.Contain(27), "WhenAll の 2 つ目の引数（2 行目）：" + foo);
+            Assert.That(Lines(foo), Does.Contain(28), "最後の文：" + foo);
+        }
+
         [Test]
         public void SingleLineStatementsPointToTheirLines()
         {

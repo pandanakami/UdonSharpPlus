@@ -12,12 +12,13 @@ namespace FeatureTests.EditorTools
     /// （RequestSerialization しても同期のイベントが来ない）ので、SerializationRunner の UdonBehaviour が RequestSerialization したら
     /// （UdonBehaviour.RequestSerializationHook）、VRChat と同じく、次のフレームに 1 回の同期（OnPreSerialization のあとに OnPostSerialization）にまとめて呼ぶ。
     /// 呼ぶのは UdonBehaviour の public のメソッドで、VRChat が同期のあとに呼ぶものと同じ（引数は Udon の変数 result に入る）。
-    /// シーンには何も置かない（EditorOnly のタグの GameObject は、Play に入るときに消える）
+    /// シーンには何も置かない（EditorOnly のタグの GameObject は、Play に入るときに消える）。
+    /// #301 のパネル（MixedWaitRunner）も同じ。MixedWaitRunner の holdSync が true の間に頼んだ同期は捨てる（完了が来ない同期として、止める形を確かめる）
     /// </summary>
     [InitializeOnLoad]
     internal static class SerializationSim
     {
-        private const string Program = "SerializationRunner";
+        private static readonly HashSet<string> Programs = new HashSet<string> { "SerializationRunner", "MixedWaitRunner" };
 
         private static readonly List<UdonBehaviour> Pending = new List<UdonBehaviour>();
         private static int _requestedFrame = -1;
@@ -53,7 +54,9 @@ namespace FeatureTests.EditorTools
 
         private static void OnRequest(UdonBehaviour behaviour)
         {
-            if (behaviour == null || behaviour.programSource == null || behaviour.programSource.name != Program || Pending.Contains(behaviour))
+            if (behaviour == null || behaviour.programSource == null || !Programs.Contains(behaviour.programSource.name) || Pending.Contains(behaviour))
+                return;
+            if (behaviour.GetProgramVariable("holdSync") is bool hold && hold)
                 return;
             Pending.Add(behaviour);
             _requestedFrame = Time.frameCount;

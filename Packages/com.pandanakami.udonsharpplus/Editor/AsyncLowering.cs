@@ -90,6 +90,9 @@ namespace UdonSharpPlus
             var methods = new Dictionary<IMethodSymbol, AsyncMethod>(SymbolEqualityComparer.Default);
             var behaviourNames = new HashSet<string>();
             var reportedInterfaceMethods = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+            // CancellationToken・CancellationTokenSource の型のフィールド・プロパティ・メソッドの名前。partial のほかの部分・派生クラスは、
+            // 型の名前を書かずに _cts.Cancel() などだけを書くことがあるので、その名前でも書き換えるクラスを選ぶ（#301）
+            var tokenMembers = new HashSet<string>(System.StringComparer.Ordinal);
             foreach (SyntaxTree tree in trees)
             {
                 SemanticModel model = compilation.Model(tree);
@@ -102,6 +105,8 @@ namespace UdonSharpPlus
                     {
                         behaviourNames.Add(type.Name);
                         ReportInterfaceMethods(type, reportedInterfaceMethods, diagnostics);
+                        if (CoroutineLowering.MayContain(cls, TokenWords))
+                            CollectTokenMembers(cls, tokenMembers);
                     }
                     foreach (MethodDeclarationSyntax m in cls.Members.OfType<MethodDeclarationSyntax>())
                     {
@@ -170,7 +175,21 @@ namespace UdonSharpPlus
             }
 
             // 2) ファイルごとに書き換える。async・UniTask の文字か、async メソッドの名前（呼ぶだけのクラス）を含むクラスだけを見る
-            string[] words = Words.Concat(TokenWords).Concat(methods.Values.Select(m => m.Symbol.Name)).Distinct().ToArray();
+            // ExternalWaits の名前（LoadUrlAsync など）は、基底の UniTask のフィールドに代入するだけの派生クラスのため（#301）
+            string[] tokenWords = TokenWords.Concat(tokenMembers).Distinct().ToArray();
+            string[] words = WordsAndMethods.Concat(tokenWords).Concat(methods.Values.Select(m => m.Symbol.Name)).Distinct().ToArray();
+            // UniTask のフィールドに入れるもの（#298）は、組の全部のクラス（partial のほかの部分・派生クラス）の代入から決める（#301）。
+            // フィールドの宣言を書き換えるクラスと、代入・await を書くクラスが違うことがあるため
+            var fieldWaits = new FieldWaits();
+            foreach (SyntaxTree tree in trees)
+            {
+                SemanticModel model = compilation.Model(tree);
+                foreach (ClassDeclarationSyntax cls in TypeDeclarations.Of<ClassDeclarationSyntax>(tree.GetRoot()))
+                    if (model.GetDeclaredSymbol(cls) is INamedTypeSymbol type && InterfaceLowering.IsUdonSharpBehaviour(type) && CoroutineLowering.MayContain(cls, words))
+                        new Rewriter(model, cls, null, diagnostics, methods, tokenWords, null).CollectFieldValues(fieldWaits);
+            }
+            fieldWaits.Decide(diagnostics);
+
             var result = new List<SyntaxTree>(trees.Count);
             foreach (SyntaxTree tree in trees)
             {
@@ -186,7 +205,7 @@ namespace UdonSharpPlus
                     if (!CoroutineLowering.MayContain(cls, words))
                         continue;
                     edits = edits ?? new Edits(tree.GetText());
-                    new Rewriter(model, cls, edits, diagnostics, methods).Run(ref temp);
+                    new Rewriter(model, cls, edits, diagnostics, methods, tokenWords, fieldWaits).Run(ref temp);
                 }
                 SyntaxTree next = edits == null || !edits.Any
                     ? tree
@@ -195,6 +214,22 @@ namespace UdonSharpPlus
                 result.Add(next);
             }
             return result;
+        }
+
+        /// <summary>cls が宣言する、CancellationToken・CancellationTokenSource（とその配列など）の型のフィールド・プロパティ・メソッドの名前を names に足す（#301）</summary>
+        private static void CollectTokenMembers(ClassDeclarationSyntax cls, HashSet<string> names)
+        {
+            bool IsToken(TypeSyntax t) => t != null && t.ToString().IndexOf("CancellationToken", System.StringComparison.Ordinal) >= 0;
+            foreach (MemberDeclarationSyntax m in cls.Members)
+            {
+                if (m is FieldDeclarationSyntax f && IsToken(f.Declaration.Type))
+                    foreach (VariableDeclaratorSyntax v in f.Declaration.Variables)
+                        names.Add(v.Identifier.ValueText);
+                else if (m is PropertyDeclarationSyntax p && IsToken(p.Type))
+                    names.Add(p.Identifier.ValueText);
+                else if (m is MethodDeclarationSyntax md && IsToken(md.ReturnType))
+                    names.Add(md.Identifier.ValueText);
+            }
         }
 
         /// <summary>
@@ -321,6 +356,47 @@ namespace UdonSharpPlus
             }
         }
 
+        /// <summary>
+        /// UniTask のフィールドに入れるもの（#298・#301）：組の全部のクラスの代入（フィールド = 値）を集め、X.ToUniTask() だけを入れるフィールドの種類と、
+        /// トークンつきのもの（#296）を入れるかを決める
+        /// </summary>
+        private sealed class FieldWaits
+        {
+            public readonly Dictionary<ISymbol, List<(SyntaxNode At, ExternalWaits.Kind Kind, bool Token)>> Values =
+                new Dictionary<ISymbol, List<(SyntaxNode, ExternalWaits.Kind, bool)>>(SymbolEqualityComparer.Default);
+            public readonly Dictionary<ISymbol, ExternalWaits.Kind> Kinds = new Dictionary<ISymbol, ExternalWaits.Kind>(SymbolEqualityComparer.Default);
+            public readonly HashSet<ISymbol> Tokens = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+
+            public void Add(ISymbol field, SyntaxNode at, ExternalWaits.Kind kind, bool token)
+            {
+                if (!Values.TryGetValue(field, out var list))
+                    Values[field] = list = new List<(SyntaxNode, ExternalWaits.Kind, bool)>();
+                list.Add((at, kind, token));
+            }
+
+            public void Decide(InterfaceLowering.LoweringDiagnostics diagnostics)
+            {
+                foreach (var pair in Values)
+                {
+                    ExternalWaits.Kind first = pair.Value.Select(k => k.Kind).FirstOrDefault(k => k != null);
+                    if (first == null)
+                        continue;
+                    var wrong = pair.Value.FirstOrDefault(k => k.Kind != first);
+                    if (wrong.At != null)
+                    {
+                        diagnostics.Error(wrong.At.GetLocation(), MixedKindsMessage);
+                        continue;
+                    }
+                    Kinds[pair.Key] = first;
+                    if (pair.Value.Any(k => k.Token))
+                        Tokens.Add(pair.Key);
+                }
+            }
+        }
+
+        private static string MixedKindsMessage => Loc.T("1 つの UniTask の変数に入れられるのは、同じ種類の X.ToUniTask() だけです（async メソッドの呼び出しや、別の種類の ToUniTask() と混ぜられません）",
+            "A UniTask variable can only hold X.ToUniTask() of one kind (it cannot be mixed with calls to async methods or another kind of ToUniTask())");
+
         private sealed class Rewriter
         {
             private readonly SemanticModel _model;
@@ -328,15 +404,21 @@ namespace UdonSharpPlus
             private readonly Edits _edits;
             private readonly InterfaceLowering.LoweringDiagnostics _diagnostics;
             private readonly Dictionary<IMethodSymbol, AsyncMethod> _methods;
+            /// <summary>トークンの書き換えをするクラスを選ぶ語（TokenWords と、トークンの型のメンバーの名前。#301）</summary>
+            private readonly string[] _tokenWords;
+            /// <summary>UniTask のフィールドに入れるもの（組の全部のクラスから集めたもの。#301）</summary>
+            private readonly FieldWaits _fieldWaits;
 
             public Rewriter(SemanticModel model, ClassDeclarationSyntax cls, Edits edits, InterfaceLowering.LoweringDiagnostics diagnostics,
-                Dictionary<IMethodSymbol, AsyncMethod> methods)
+                Dictionary<IMethodSymbol, AsyncMethod> methods, string[] tokenWords, FieldWaits fieldWaits)
             {
+                _fieldWaits = fieldWaits;
                 _model = model;
                 _cls = cls;
                 _edits = edits;
                 _diagnostics = diagnostics;
                 _methods = methods;
+                _tokenWords = tokenWords;
             }
 
             private void Error(SyntaxNode at, string message) => _diagnostics.Error(at.GetLocation(), message);
@@ -1250,7 +1332,8 @@ namespace UdonSharpPlus
                 var kinds = new Dictionary<ISymbol, List<(SyntaxNode At, ExternalWaits.Kind Kind)>>(SymbolEqualityComparer.Default);
                 void Add(ISymbol symbol, SyntaxNode at, ExpressionSyntax value)
                 {
-                    if (symbol == null || value == null || !_taskNames.Contains(symbol.Name))
+                    // フィールドは、組の全部のクラスから集めたもの（_fieldWaits）で決める（#301）
+                    if (symbol == null || value == null || !_taskNames.Contains(symbol.Name) || symbol is IFieldSymbol)
                         return;
                     if (!kinds.TryGetValue(symbol, out var list))
                         kinds[symbol] = list = new List<(SyntaxNode, ExternalWaits.Kind)>();
@@ -1272,14 +1355,34 @@ namespace UdonSharpPlus
                     var wrong = pair.Value.FirstOrDefault(k => k.Kind != first);
                     if (wrong.At != null)
                     {
-                        Error(wrong.At, Loc.T("1 つの UniTask の変数に入れられるのは、同じ種類の X.ToUniTask() だけです（async メソッドの呼び出しや、別の種類の ToUniTask() と混ぜられません）",
-                            "A UniTask variable can only hold X.ToUniTask() of one kind (it cannot be mixed with calls to async methods or another kind of ToUniTask())"));
+                        Error(wrong.At, MixedKindsMessage);
                         continue;
                     }
                     _externalVars[pair.Key] = first;
                     if (pair.Value.Any(k => k.At is VariableDeclaratorSyntax d ? ToUniTaskOf(d.Initializer.Value, out var c1) != null && HasToken(c1)
                             : ToUniTaskOf(((AssignmentExpressionSyntax)k.At).Right, out var c2) != null && HasToken(c2)))
                         _tokenVars.Add(pair.Key);
+                }
+                foreach (var pair in _fieldWaits.Kinds)
+                    _externalVars[pair.Key] = pair.Value;
+                _tokenVars.UnionWith(_fieldWaits.Tokens);
+            }
+
+            /// <summary>このクラスの、UniTask のフィールドへの代入（フィールド = 値）を集める（#301。フィールドは、ほかのクラスで宣言したものも）</summary>
+            public void CollectFieldValues(FieldWaits into)
+            {
+                foreach (SyntaxNode n in OwnNodes())
+                {
+                    if (!(n is AssignmentExpressionSyntax a) || !a.IsKind(SyntaxKind.SimpleAssignmentExpression) || a.Right is AwaitExpressionSyntax)
+                        continue;
+                    // 型の名前・ToUniTask などの名前を書いた右辺だけを問い合わせる（ほかの代入は、UniTask のフィールドに入れられない）
+                    SimpleNameSyntax name = NameOf(a.Left);
+                    if (name == null || !(a.Right.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any()))
+                        continue;
+                    if (!(_model.GetSymbolInfo(name).Symbol is IFieldSymbol field) || !(field.Type is INamedTypeSymbol named) || named.Name != "UniTask" || !IsTaskType(field.Type))
+                        continue;
+                    ExternalWaits.Kind kind = ToUniTaskOf(a.Right, out InvocationExpressionSyntax call);
+                    into.Add(field.OriginalDefinition, a, kind, kind != null && HasToken(call));
                 }
             }
             private readonly HashSet<SimpleNameSyntax> _taskUses = new HashSet<SimpleNameSyntax>();
@@ -1295,6 +1398,12 @@ namespace UdonSharpPlus
             /// <summary>UniTask の名前を型に書いた（または var に async の呼び出しを入れた）変数・フィールドの名前を集める（以後の問い合わせは、この名前だけ）</summary>
             private void CollectTaskNames()
             {
+                // partial のほかの部分・基底クラスで宣言した UniTask のフィールド（#301）
+                for (ITypeSymbol t = _model.GetDeclaredSymbol(_cls) as INamedTypeSymbol; t != null && t.Locations.Any(l => l.IsInSource); t = t.BaseType)
+                    foreach (IFieldSymbol f in t.GetMembers().OfType<IFieldSymbol>())
+                        // 型の名前で先に絞る（タプルの型などを文字列にすると、Roslyn が例外を出すことがある）
+                        if (!f.IsImplicitlyDeclared && f.Type is INamedTypeSymbol named && named.Name == "UniTask" && IsTaskType(f.Type))
+                            _taskNames.Add(f.Name);
                 foreach (SyntaxNode n in OwnNodes())
                 {
                     if (!(n is VariableDeclarationSyntax d))
@@ -1394,12 +1503,26 @@ namespace UdonSharpPlus
                     // ToUniTask のフィールド（#298）：待つもの X を持つ。トークンつきのもの（#296）を入れるなら、トークンのフィールドも足す
                     _edits.Add(f.Declaration.Type.Span, external.HandleTypeText);
                     if (_tokenVars.Contains(_model.GetDeclaredSymbol(f.Declaration.Variables[0])))
-                        _edits.Add(new TextSpan(f.Span.End, 0), $" private {(f.Modifiers.Any(SyntaxKind.StaticKeyword) ? "static " : "")}{TokenTypeText} {f.Declaration.Variables[0].Identifier.ValueText}__ct;");
+                        _edits.Add(new TextSpan(f.Span.End, 0), $" {CompanionModifiers(f)}{TokenTypeText} {f.Declaration.Variables[0].Identifier.ValueText}__ct;");
                     return;
                 }
                 _edits.Add(f.Declaration.Type.Span, "UnityEngine.Coroutine");
                 if (type is INamedTypeSymbol nt && nt.TypeArguments.Length == 1)
-                    _edits.Add(new TextSpan(f.Span.End, 0), $" private {(f.Modifiers.Any(SyntaxKind.StaticKeyword) ? "static " : "")}object[] {f.Declaration.Variables[0].Identifier.ValueText}__ar;");
+                    _edits.Add(new TextSpan(f.Span.End, 0), $" {CompanionModifiers(f)}object[] {f.Declaration.Variables[0].Identifier.ValueText}__ar;");
+            }
+
+            /// <summary>
+            /// UniTask のフィールドにつれて足すフィールド（__ar・__ct）の修飾子。元のフィールドと同じアクセスにする（派生クラス・partial のほかの部分の
+            /// await からも使うため。#301）。public なら、Inspector に出ないよう [NonSerialized] を付ける
+            /// </summary>
+            private static string CompanionModifiers(FieldDeclarationSyntax f)
+            {
+                var access = f.Modifiers.Where(t => t.IsKind(SyntaxKind.PublicKeyword) || t.IsKind(SyntaxKind.ProtectedKeyword) || t.IsKind(SyntaxKind.InternalKeyword) || t.IsKind(SyntaxKind.PrivateKeyword))
+                    .Select(t => t.ValueText).ToList();
+                string text = access.Count == 0 ? "private" : string.Join(" ", access);
+                if (f.Modifiers.Any(SyntaxKind.StaticKeyword))
+                    text += " static";
+                return (access.Contains("public") ? "[global::System.NonSerialized] " : "") + text + " ";
             }
 
             /// <summary>UniTask t = Foo(); ・ UniTask t; ・ t = Foo(); ・ t.Forget();</summary>
@@ -1729,7 +1852,7 @@ namespace UdonSharpPlus
             /// </summary>
             private void TokenRewrite()
             {
-                if (!CoroutineLowering.MayContain(_cls, TokenWords))
+                if (!CoroutineLowering.MayContain(_cls, _tokenWords))
                     return;
                 var nodes = OwnNodes().Where(n => n is IdentifierNameSyntax id && (id.Identifier.ValueText == "CancellationToken" || id.Identifier.ValueText == "CancellationTokenSource" || id.Identifier.ValueText == "destroyCancellationToken")
                     || n is QualifiedNameSyntax || n is MemberAccessExpressionSyntax || n is InvocationExpressionSyntax || n is ObjectCreationExpressionSyntax

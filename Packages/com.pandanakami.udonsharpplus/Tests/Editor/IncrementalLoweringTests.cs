@@ -636,6 +636,78 @@ public enum XKind { One, Two }";
             Assert.That(again, Does.StartWith("incremental"));
         }
 
+        // ---- #290 の待ち（ToUniTask・LoadUrlAsync・RequestSerializationAsync・トークン）。完了のイベント・受け取り券のメソッドは組の基底に置くので、
+        //      派生・partial のほかの部分で初めて待つと、基底のファイルの出力も変わる（#301） ----
+
+        private const string XwHead = "using System.Threading;\nusing Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\nusing VRC.SDK3.Components;\nusing VRC.SDK3.Image;\nusing VRC.SDK3.Rendering;\nusing VRC.SDK3.StringLoading;\nusing VRC.SDKBase;\nusing VRC.Udon.Common;\n";
+        private const string XwNone = "n += 1;";
+
+        private static TestSource[] XwFiles(string baseBody, string derivedBody, string partA, string partB) => new[]
+        {
+            new TestSource("XwIncBase.cs", XwHead + "[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]\npublic class XwIncBase : UdonSharpBehaviour\n{\n" +
+                "    public GameObject target; public Texture tex; public VRCUrl url; public Material mat; public int n;\n" +
+                "    protected VRCImageDownloader _loader = new VRCImageDownloader();\n    protected CancellationTokenSource _cts = new CancellationTokenSource();\n" +
+                "    public async UniTask BaseRun()\n    {\n        await UniTask.Yield();\n" + baseBody + "\n    }\n}"),
+            new TestSource("XwIncDerived.cs", XwHead + "public class XwIncDerived : XwIncBase\n{\n    public async UniTask DerivedRun()\n    {\n        await UniTask.Yield();\n" + derivedBody + "\n    }\n}"),
+            new TestSource("XwIncPartA.cs", XwHead + "[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]\npublic partial class XwIncPart : UdonSharpBehaviour\n{\n" +
+                "    public GameObject target; public Texture tex; public VRCUrl url; public Material mat; public int n;\n" +
+                "    protected VRCImageDownloader _loader = new VRCImageDownloader();\n    protected CancellationTokenSource _cts = new CancellationTokenSource();\n" +
+                "    public async UniTask ARun()\n    {\n        await UniTask.Yield();\n" + partA + "\n    }\n}"),
+            new TestSource("XwIncPartB.cs", XwHead + "public partial class XwIncPart\n{\n    public async UniTask BRun()\n    {\n        await UniTask.Yield();\n" + partB + "\n    }\n}"),
+        }.Concat(Enumerable.Range(0, 8).Select(i => new TestSource($"XwPad{i}.cs",
+            $"using UdonSharp;\npublic class XwPad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
+
+        private const string XwString = "var s = await this.LoadUrlAsync(url); n = s.Result.Length;";
+        private const string XwSer = "var q = await this.RequestSerializationAsync(); n = q.byteCount;";
+        private const string XwImage = "var d = await _loader.DownloadImage(url, mat, this, null).ToUniTask(); n = d.Result != null ? 1 : 0;";
+        private const string XwGpu = "var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(); n = r.width;";
+        private const string XwTween = "await VRCTween.TweenPosition(target, Vector3.one, 0.5f, VRCTweenEase.Linear).ToUniTask();";
+        private const string XwToken = "var s = await this.LoadUrlAsync(url, _cts.Token); n = s.Result.Length;";
+        private const string XwLink = "var c = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token); c.CancelAfter(100); if (c.IsCancellationRequested) n = 0;";
+        private const string XwCancel = "_cts.Cancel(); if (_cts.IsCancellationRequested) n = 0;";
+
+        /// <summary>
+        /// 基底・派生・partial の一方で、初めて待つ・待つのをやめる。変更分だけでも、全部のときと同じ（#301）。
+        /// slot：0 基底・1 派生・2 partial の A・3 partial の B
+        /// </summary>
+        [TestCase(1, XwNone, XwString, TestName = "Xw_DerivedStartsLoadUrlAsync")]
+        [TestCase(1, XwString, XwNone, TestName = "Xw_DerivedStopsLoadUrlAsync")]
+        [TestCase(1, XwNone, XwSer, TestName = "Xw_DerivedStartsRequestSerializationAsync")]
+        [TestCase(1, XwNone, XwImage, TestName = "Xw_DerivedStartsImage")]
+        [TestCase(1, XwNone, XwGpu, TestName = "Xw_DerivedStartsGpuReadback")]
+        [TestCase(1, XwNone, XwTween, TestName = "Xw_DerivedStartsTween")]
+        [TestCase(1, XwNone, XwToken, TestName = "Xw_DerivedStartsAToken")]
+        [TestCase(1, XwNone, XwLink, TestName = "Xw_DerivedStartsLinking")]
+        [TestCase(1, XwNone, XwCancel, TestName = "Xw_DerivedCancelsTheBaseSource")]
+        [TestCase(0, XwNone, XwString, TestName = "Xw_BaseStartsLoadUrlAsync")]
+        [TestCase(0, XwString, XwNone, TestName = "Xw_BaseStopsLoadUrlAsync")]
+        [TestCase(3, XwNone, XwString, TestName = "Xw_OtherPartStartsLoadUrlAsync")]
+        [TestCase(3, XwString, XwNone, TestName = "Xw_OtherPartStopsLoadUrlAsync")]
+        [TestCase(3, XwNone, XwSer, TestName = "Xw_OtherPartStartsRequestSerializationAsync")]
+        [TestCase(3, XwNone, XwImage, TestName = "Xw_OtherPartStartsImage")]
+        [TestCase(3, XwNone, XwTween, TestName = "Xw_OtherPartStartsTween")]
+        [TestCase(3, XwNone, XwLink, TestName = "Xw_OtherPartStartsLinking")]
+        [TestCase(3, XwNone, XwCancel, TestName = "Xw_OtherPartCancelsTheSource")]
+        [TestCase(2, XwNone, XwLink, TestName = "Xw_FirstPartStartsLinking")]
+        public void ExternalWaitsMatchTheFullLowering(int slot, string from, string to)
+        {
+            TestSource[] Files(string body)
+            {
+                string[] b = { XwNone, XwNone, XwNone, XwNone };
+                b[slot] = body;
+                return XwFiles(b[0], b[1], b[2], b[3]);
+            }
+            Lower("base", Files(from));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = Files(to);
+            var (texts, summary) = Lower("inc", edited);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+
+            var (back, again) = Lower("back", Files(from));
+            Assert.That(back, Is.EqualTo(Full("full2", Files(from))), again);
+        }
+
         /// <summary>
         /// 同じ普通のクラス・インタフェースを使うビヘイビアが多くても、1 つの本文を直したときは、ほかの使う側を材料に入れない（#247）。
         /// 前は、使う型を宣言したファイルの、すべての使う側を入れていた（つながりの多いプロジェクトで、6 割を超えて全部になっていた）
