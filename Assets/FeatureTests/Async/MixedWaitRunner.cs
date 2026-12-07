@@ -71,6 +71,8 @@ namespace FeatureTests.Async
         // （VRCAsyncGPUReadback の作りによる。値の中身は #295 のパネルで見る）
         private bool IsTex(VRCAsyncGPUReadbackRequest r) => r != null && r.done;
         private string Desc(VRCAsyncGPUReadbackRequest r) => r == null ? "null" : r.done + "/" + r.hasError;
+        // 同期の結果：オーナーなら success。オーナーでなければ、同期は起きず、待たずに既定の結果（success = false・byteCount = 0）が返る（#302）
+        private bool Synced(SerializationResult q) => Networking.IsOwner(gameObject) ? q.success : !q.success && q.byteCount == 0;
         private bool IsImage(IVRCImageDownload d) => d.State == VRCImageDownloadState.Complete && d.Result != null && d.Result.width == 1280;
         private bool IsLicense(IVRCStringDownload s) => s.Url == license && s.Result != null && s.Result.StartsWith("MIT License");
 
@@ -143,14 +145,14 @@ namespace FeatureTests.Async
             value++;
             var (g, im, s, q) = await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(), _loader.DownloadImage(image, null, this, null).ToUniTask(),
                 this.LoadUrlAsync(license), this.RequestSerializationAsync());
-            _log += (IsTex(g) && IsImage(im) && IsLicense(s) && q.success ? "all" : "all failed " + Desc(g) + " " + IsImage(im) + IsLicense(s) + q.success) + ";";
+            _log += (IsTex(g) && IsImage(im) && IsLicense(s) && Synced(q) ? "all" : "all failed " + Desc(g) + " " + IsImage(im) + IsLicense(s) + Synced(q)) + ";";
 
             var g2 = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
             value++;
             var q2 = await this.RequestSerializationAsync();
             VRCTweenHandle h2 = Make(0.1f);
             await h2.ToUniTask();
-            _log += (IsTex(g2) && q2.success && !h2.IsActive ? "seq" : "seq failed " + Desc(g2) + q2.success + h2.IsActive) + ";";
+            _log += (IsTex(g2) && Synced(q2) && !h2.IsActive ? "seq" : "seq failed " + Desc(g2) + Synced(q2) + h2.IsActive) + ";";
 
             int i1 = await UniTask.WhenAny(Make(1f).ToUniTask(), VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask());
             value++;
@@ -166,7 +168,7 @@ namespace FeatureTests.Async
             value++;
             var ts = this.RequestSerializationAsync(keep.Token);
             var (g3, s3, q3) = await UniTask.WhenAll(tg, _fs, ts);
-            _log += (IsTex(g3) && IsLicense(s3) && q3.success ? "vf" : "vf failed " + Desc(g3) + IsLicense(s3) + q3.success) + ";";
+            _log += (IsTex(g3) && IsLicense(s3) && Synced(q3) ? "vf" : "vf failed " + Desc(g3) + IsLicense(s3) + Synced(q3)) + ";";
 
             // ---- タイムアウト ----
             var t1 = new CancellationTokenSource();
@@ -182,7 +184,7 @@ namespace FeatureTests.Async
             value++;
             var (g4, q4) = await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(t2.Token), this.RequestSerializationAsync(t2.Token));
             await Make(0.1f).ToUniTask(t2.Token);
-            _log += (IsTex(g4) && q4.success && !t2.IsCancellationRequested ? "to2" : "to2 failed " + Desc(g4) + q4.success + t2.IsCancellationRequested) + ";";
+            _log += (IsTex(g4) && Synced(q4) && !t2.IsCancellationRequested ? "to2" : "to2 failed " + Desc(g4) + Synced(q4) + t2.IsCancellationRequested) + ";";
 
             VRCTweenHandle f2 = Forever();
             AnyTimeout(f2).Forget();
@@ -223,7 +225,9 @@ namespace FeatureTests.Async
             _log += (_cg ? "cg resumed" : "cg") + ";";
             _log += (_ci ? "ci resumed" : "ci") + ";";
             _log += (_cs ? "cs resumed" : "cs") + ";";
-            _log += (_cr ? "cr resumed" : "cr") + ";";
+            // オーナーでなければ、同期の待ちは頼んだその場で終わる（既定の結果）ので、Cancel() より先に終わっていて、続く（UniTask と同じ。#302）
+            bool crDone = !Networking.IsOwner(gameObject);
+            _log += (_cr == crDone ? "cr" : _cr ? "cr resumed" : "cr not resumed") + ";";
             _log += (_ct ? "ct resumed" : "ct") + ";";
 
             // WhenAll の途中（2 フレームあと）で Cancel()
@@ -259,7 +263,7 @@ namespace FeatureTests.Async
             cn = new CancellationTokenSource();
             value++;
             var (g5, q5) = await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(cn.Token), this.RequestSerializationAsync(cn.Token));
-            _log += (IsTex(g5) && q5.success ? "cn" : "cn failed") + ";";
+            _log += (IsTex(g5) && Synced(q5) ? "cn" : "cn failed") + ";";
 
             // CancelAfter の期限（5 秒）の前に Cancel() すると、期限を待たずに止まる
             var cb = new CancellationTokenSource();

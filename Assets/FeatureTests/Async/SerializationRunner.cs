@@ -25,6 +25,9 @@ namespace FeatureTests.Async
         // wa1：WhenAll に 2 つ並べて、1 回の同期で両方が再開した。wy0：WhenAny（1 つは UniTask のフィールド）も 1 回の同期で、先のものが終わった。
         // seq2：続けて 2 回待つと、2 回の同期を待った。u5：自分の OnPostSerialization が、同期の数（5 回）だけ呼ばれた
         private const string Expected = "sok;f;pre1;wa1;wy0;seq2;u5;";
+        // オーナーでないクライアント（#302）：同期は起きないので、待たずに（同じフレームで）既定の結果（success = false・byteCount = 0）が返る。
+        // WhenAll・WhenAny もすぐ終わり、自分の OnPreSerialization・OnPostSerialization は呼ばれない
+        private const string ExpectedNotOwner = "ndef;nsame;nwa;nwy0;nu0;";
         private const string Name = "#294 RequestSerializationAsync";
 
         public Text display;
@@ -63,6 +66,11 @@ namespace FeatureTests.Async
             resultReady = false;
             // Start の中の RequestSerialization は、VRChat では遅れて参加した人に届かないことがあるので、1 フレーム待ってから
             await UniTask.Yield();
+            if (!Networking.IsOwner(gameObject))
+            {
+                await NotOwner();
+                return;
+            }
 
             int f0 = Time.frameCount;
             value++;
@@ -96,11 +104,30 @@ namespace FeatureTests.Async
             Report();
         }
 
-        private void Report()
+        private async UniTask NotOwner()
         {
-            bool ok = _log == Expected;
+            int f0 = Time.frameCount;
+            value++;
+            var r = await this.RequestSerializationAsync();
+            _log += (!r.success && r.byteCount == 0 ? "ndef" : "ndef failed " + r.success + r.byteCount) + ";";
+            _log += (Time.frameCount == f0 ? "nsame" : "nsame failed " + (Time.frameCount - f0)) + ";";
+            var (a, b) = await UniTask.WhenAll(this.RequestSerializationAsync(), this.RequestSerializationAsync());
+            _log += (!a.success && !b.success ? "nwa" : "nwa failed") + ";";
+            _t = this.RequestSerializationAsync();
+            var (i, c, d) = await UniTask.WhenAny(this.RequestSerializationAsync(), _t);
+            _log += "nwy" + i + ";";
+            await UniTask.DelayFrame(3);
+            _log += "nu" + (_pre + _post) + ";";
+            Report(ExpectedNotOwner);
+        }
+
+        private void Report() => Report(Expected);
+
+        private void Report(string expected)
+        {
+            bool ok = _log == expected;
             string text = Name + "\n" + (ok ? "RESULT: OK" : "RESULT: NG") + "\n\n";
-            string[] e = Expected.Split(';');
+            string[] e = expected.Split(';');
             string[] a = _log.Split(';');
             int n = Mathf.Max(e.Length, a.Length);
             for (int i = 0; i < n; i++)
