@@ -54,7 +54,7 @@ UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Pl
   | `await Foo();`（`Foo` も async） | 子の `Foo` が終わるまで。終わると、同じフレームのうちに再開します |
   | `await X.ToUniTask();`（`X` は Udon の非同期の機能。下の節） | `X` の完了のイベントが届くまで |
   | `await h.ToUniTask();`（`h` は `VRCTweenHandle`。下の節） | tween が終わる（完了・`Kill`）まで |
-  | `var r = await this.LoadUrlAsync(url);`（文字列の読み込み。下の節） | 読み込みが終わる（成功・失敗）まで |
+  | `var r = await this.LoadStringAsync(url);`（文字列の読み込み。下の節） | 読み込みが終わる（成功・失敗）まで |
   | `var r = await this.RequestSerializationAsync();`（同期。下の節） | 同期が終わる（`OnPostSerialization`）まで |
 
 - **待たずに呼ぶ**：`Foo();`・`Foo().Forget();`・`_ = Foo();`（警告を消す書き方。並行して動きます。最初の `await` までは、呼んだ場所で動きます）
@@ -78,7 +78,7 @@ UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Pl
 - `CancellationTokenSource.CreateLinkedTokenSource(token1, token2, …)`：つないだトークンのどれかが止まると（`Cancel()`・`CancelAfter` の時間切れ）、作ったものも止まります。作ったものの `Cancel()`・`CancelAfter` は、つないだトークンに伝わりません（本物と同じ）。親の親も見ます。引数で受け取ったトークンにタイムアウトを足す書き方（`var cts = CancellationTokenSource.CreateLinkedTokenSource(token); cts.CancelAfter(5000);`）も書けます。止まらないトークン（下の `destroyCancellationToken` など）は、つないでも何もしません
   - つないだトークンは、止まったかを見るたびに、つないだものの状態も見ます（つないだ数に比例して重くなります）。`Dispose()` は今までどおり何もしません（つないだものは、使わなくなると一緒に消えます）
 - `CancellationToken` の値：`private` のフィールド（`public`・`[SerializeField]`・`[UdonSynced]` はエラー）・ローカル変数・`async` メソッドの引数（`CancellationToken token = default` も）。`List`・配列・タプルに入れる書き方はエラーです。`token.IsCancellationRequested`・`token.ThrowIfCancellationRequested()`（`async` メソッドの中）
-- トークンを渡せる待ち：`UniTask.Delay`・`Yield`・`NextFrame`・`DelayFrame`・`WaitUntil`・`WaitWhile`（`cancellationToken: token`、または位置引数）と、`X.ToUniTask(token)`・`this.LoadUrlAsync(url, token)`・`this.RequestSerializationAsync(token)`（下の「Udon の非同期の機能を待つ」。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります。トークンがもう止まっていたら、読み込み・同期を頼みません）
+- トークンを渡せる待ち：`UniTask.Delay`・`Yield`・`NextFrame`・`DelayFrame`・`WaitUntil`・`WaitWhile`（`cancellationToken: token`、または位置引数）と、`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`（下の「Udon の非同期の機能を待つ」。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります。トークンがもう止まっていたら、読み込み・同期を頼みません）
 - `destroyCancellationToken`・`GetCancellationTokenOnDestroy()`：止まらないトークンとして扱います（`GameObject` を破棄すると、Udon がコルーチンを全部止めるため）。`default`・`CancellationToken.None` も同じです。そのまま渡してください（変数に入れて渡しても止まりませんが、毎フレーム見る待ちになります）
 
 ```csharp
@@ -114,7 +114,7 @@ private async UniTask LoadWithTimeout()
 {
     var cts = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
     cts.CancelAfter(TimeSpan.FromSeconds(10));
-    var d = await this.LoadUrlAsync(url, cts.Token);   // 10 秒で終わらなければ、ここで止まる
+    var d = await this.LoadStringAsync(url, cts.Token);   // 10 秒で終わらなければ、ここで止まる
     text = d.Result;
 }
 ```
@@ -151,7 +151,7 @@ private async UniTask<Color32> ReadFirstPixel()
 - 変数・フィールドにも入れられます：`var t = q.ToUniTask();`・`UniTask<VRCAsyncGPUReadbackRequest> _t;` に `_t = q.ToUniTask();`。あとで `await t`・`WhenAll(t, …)` で待ち、`t.Forget()` は何もしません。中身は要求そのもの（`X`）なので、同じ変数を何度 `await` してもかまいません（本物の UniTask は 2 回目が例外です）
   - 1 つの変数に入れられるのは、同じ種類の `ToUniTask()` だけです（`async` メソッドの呼び出しと混ぜるのはコンパイルエラー）
 - 引数に渡す・戻す・`X.ToUniTask().Forget()` は未対応です（コンパイルエラー）
-- `CancellationToken` を渡せます：`X.ToUniTask(token)`・`this.LoadUrlAsync(url, token)`・`this.RequestSerializationAsync(token)`（上の「CancellationToken」の節。タイムアウトは `CancelAfter`）。止まると、続きは動きません。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります（`WhenAll`・`WhenAny`・変数に入れた形も同じ。`WhenAll`・`WhenAny` は、まだ終わっていない子のトークンが止まったら、ほかを待たずに止まります）。`destroyCancellationToken`・`CancellationToken.None` などの止まらないトークンは、渡さないのと同じです。止まったかは、まだ終わっていないときだけ見ます。終わったのと止まったのが同じフレームなら、終わったほうが先で、続きが動きます。変数に入れて、もう終わったものは、あとでトークンが止まっても、`await` で続きます（UniTask と同じ）
+- `CancellationToken` を渡せます：`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`（上の「CancellationToken」の節。タイムアウトは `CancelAfter`）。止まると、続きは動きません。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります（`WhenAll`・`WhenAny`・変数に入れた形も同じ。`WhenAll`・`WhenAny` は、まだ終わっていない子のトークンが止まったら、ほかを待たずに止まります）。`destroyCancellationToken`・`CancellationToken.None` などの止まらないトークンは、渡さないのと同じです。止まったかは、まだ終わっていないときだけ見ます。終わったのと止まったのが同じフレームなら、終わったほうが先で、続きが動きます。変数に入れて、もう終わったものは、あとでトークンが止まっても、`await` で続きます（UniTask と同じ）
 - 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても、もう一度アクティブにしても再開しません（もう一度 `await` すれば、最後まで動きます）。ビヘイビアを無効にしただけなら止まらず、完了で続きます。待っているビヘイビアを破棄しても、ほかのビヘイビアの待ちは、そのまま続きます
 - `using Cysharp.Threading.Tasks;` だけで使えます（宣言は `UdonSharpPlus.Runtime` の `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions`）。Udon の外の普通の C# で呼ぶと、完了まで毎フレーム確かめて待ちます
 
@@ -177,27 +177,27 @@ private async UniTask OpenDoor()
 - **無限ループ（`SetLoops(-1)`）の tween は終わらないので、`await` も終わりません**（`Kill()` すれば続きます）
 - `WhenAll`・`WhenAny` の引数（`await UniTask.WhenAll(a.ToUniTask(), b.ToUniTask());`・`int i = await UniTask.WhenAny(...)`）、`UniTask` の変数・フィールド（`UniTask t = h.ToUniTask();`）にも、GPU の読み出しと同じく使えます。`WhenAny` に並べたものは、ほかの `WhenAny` と同じく 1 フレームごとに `IsActive` を見ます
 
-### 文字列を読み込む（LoadUrlAsync）
+### 文字列を読み込む（LoadStringAsync）
 
-文字列の読み込み（`VRCStringDownloader.LoadUrl`）は、戻り値がないので `ToUniTask()` は付けられません。代わりに `this.LoadUrlAsync(url)` を `await` します。読み込みが終わる（成功・失敗）と続きが動き、値は読み込みそのもの（`IVRCStringDownload`）です。
+文字列の読み込み（`VRCStringDownloader.LoadUrl`）は、戻り値がないので `ToUniTask()` は付けられません。代わりに `this.LoadStringAsync(url)` を `await` します。読み込みが終わる（成功・失敗）と続きが動き、値は読み込みそのもの（`IVRCStringDownload`）です。
 
 ```csharp
 public VRCUrl url;
 
 private async UniTask<string> LoadText()
 {
-    var d = await this.LoadUrlAsync(url);
+    var d = await this.LoadStringAsync(url);
     return d.Error == null ? d.Result : null;
 }
 ```
 
-- **`this.` を付けて書いてください**（`LoadUrlAsync` は `UdonSharpBehaviour` の拡張メソッドで、完了は `this` に届きます）。ほかのビヘイビアの `other.LoadUrlAsync(url)` はコンパイルエラーです
+- **`this.` を付けて書いてください**（`LoadStringAsync` は `UdonSharpBehaviour` の拡張メソッドで、完了は `this` に届きます）。ほかのビヘイビアの `other.LoadStringAsync(url)` はコンパイルエラーです
 - 失敗は、例外にならず、`Error`・`ErrorCode`（HTTP の状態。ないファイルは `404`）で分かります（成功のときは `Error` が `null`、失敗のときは `Result` が `null`）。成功と失敗のどちらのイベントでも再開します
 - **どの読み込みが終わったかは、`Url` で見分けます。** 読み込みは VRChat の決まりで順番待ちがあり（ClientSim では 5 秒ごとに 1 つ）、**頼んだ順に終わるとは限りません**。渡した `VRCUrl` そのものを先に探し、なければ同じ文字列の URL の読み込みを、頼んだ順に再開します。同じ URL をいくつか並べて待つと、どれがどの値を受け取るかは決まりません（中身は同じです）
 - 自分で `OnStringLoadSuccess`・`OnStringLoadError` を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します
-- `ToUniTask()` と同じく、`WhenAll`・`WhenAny` の引数（`var (a, b) = await UniTask.WhenAll(this.LoadUrlAsync(u1), this.LoadUrlAsync(u2));`）、`UniTask<IVRCStringDownload>` の変数・フィールドへの代入にも使えます。`LoadUrlAsync` を呼んだ時点で読み込みは始まります（`await` しなくても）
-- `this.LoadUrlAsync(url).Forget()`・引数に渡す・戻す書き方はコンパイルエラーです。待たずに読み込むときは、今までどおり `VRCStringDownloader.LoadUrl(url, this)` を使ってください
-- 自分のクラスに `LoadUrlAsync` という名前のメソッドがあれば、そちらを呼びます（書き換えません）
+- `ToUniTask()` と同じく、`WhenAll`・`WhenAny` の引数（`var (a, b) = await UniTask.WhenAll(this.LoadStringAsync(u1), this.LoadStringAsync(u2));`）、`UniTask<IVRCStringDownload>` の変数・フィールドへの代入にも使えます。`LoadStringAsync` を呼んだ時点で読み込みは始まります（`await` しなくても）
+- `this.LoadStringAsync(url).Forget()`・引数に渡す・戻す書き方はコンパイルエラーです。待たずに読み込むときは、今までどおり `VRCStringDownloader.LoadUrl(url, this)` を使ってください
+- 自分のクラスに `LoadStringAsync` という名前のメソッドがあれば、そちらを呼びます（書き換えません）
 
 ### 同期を待つ（RequestSerializationAsync）
 
@@ -242,7 +242,7 @@ public class Score : UdonSharpBehaviour
 
 エラーは、`await`・メソッドの宣言の行に出ます。
 
-- `ToUniTask()`・`this.LoadUrlAsync(url)`・`this.RequestSerializationAsync()` を、文の `await`・`WhenAll`・`WhenAny` の引数・`UniTask` の変数への代入以外で使う書き方（引数に渡す・戻す・`X.ToUniTask().Forget()`）
+- `ToUniTask()`・`this.LoadStringAsync(url)`・`this.RequestSerializationAsync()` を、文の `await`・`WhenAll`・`WhenAny` の引数・`UniTask` の変数への代入以外で使う書き方（引数に渡す・戻す・`X.ToUniTask().Forget()`）
 - 配列・List に入れた `UniTask` を渡す `WhenAll`・`WhenAny`、`Run`・`SwitchToThreadPool`・`WaitUntilValueChanged`・`UniTaskCompletionSource` など、上の表にない `await`
 - `UniTask` の値を、引数・戻り値・配列・List に入れる書き方（変数・フィールドに入れるのは使えます）、`UniTask.CompletedTask` を変数に入れる書き方
 - 式の途中の `await`（`n += await Foo();` のような複合代入も同じです。`+=` は、`await` の前に左の値を読むので、`var d = await Foo(); n += d;` と書いてください）
@@ -291,10 +291,10 @@ var r = __xw0;
 public override void OnAsyncGpuReadbackComplete(VRCAsyncGPUReadbackRequest request) { /* request を待っているものを再開 */ }
 ```
 
-`this.LoadUrlAsync(url)` は、受け取り券（`object[]`。URL と、届いた読み込み）を作って、まだ届いていない券の一覧に入れ、`LoadUrl(url, this)` を呼びます。完了のイベントの先頭で、届いた読み込みの `Url` と同じ券（同じ `VRCUrl` を先に、なければ同じ文字列のもの）を一覧から外して読み込みを入れ、その券を待っているものを再開します。
+`this.LoadStringAsync(url)` は、受け取り券（`object[]`。URL と、届いた読み込み）を作って、まだ届いていない券の一覧に入れ、`LoadUrl(url, this)` を呼びます。完了のイベントの先頭で、届いた読み込みの `Url` と同じ券（同じ `VRCUrl` を先に、なければ同じ文字列のもの）を一覧から外して読み込みを入れ、その券を待っているものを再開します。
 
 ```csharp
-var r = await this.LoadUrlAsync(url);
+var r = await this.LoadStringAsync(url);
 // →
 object[] __xw0 = __co_sl(url);   // 券を作って LoadUrl(url, this)
 if (__xw0[1] == null) /* 止めて、一覧に入れる */;

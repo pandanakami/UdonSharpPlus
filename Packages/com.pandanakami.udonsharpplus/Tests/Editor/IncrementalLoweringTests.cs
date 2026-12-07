@@ -636,7 +636,7 @@ public enum XKind { One, Two }";
             Assert.That(again, Does.StartWith("incremental"));
         }
 
-        // ---- #290 の待ち（ToUniTask・LoadUrlAsync・RequestSerializationAsync・トークン）。完了のイベント・受け取り券のメソッドは組の基底に置くので、
+        // ---- #290 の待ち（ToUniTask・LoadStringAsync・RequestSerializationAsync・トークン）。完了のイベント・受け取り券のメソッドは組の基底に置くので、
         //      派生・partial のほかの部分で初めて待つと、基底のファイルの出力も変わる（#301） ----
 
         private const string XwHead = "using System.Threading;\nusing Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\nusing VRC.SDK3.Components;\nusing VRC.SDK3.Image;\nusing VRC.SDK3.Rendering;\nusing VRC.SDK3.StringLoading;\nusing VRC.SDKBase;\nusing VRC.Udon.Common;\n";
@@ -657,12 +657,12 @@ public enum XKind { One, Two }";
         }.Concat(Enumerable.Range(0, 8).Select(i => new TestSource($"XwPad{i}.cs",
             $"using UdonSharp;\npublic class XwPad{i} : UdonSharpBehaviour {{ private int _n; private void Start() {{ _n = {i}; }} }}"))).ToArray();
 
-        private const string XwString = "var s = await this.LoadUrlAsync(url); n = s.Result.Length;";
+        private const string XwString = "var s = await this.LoadStringAsync(url); n = s.Result.Length;";
         private const string XwSer = "var q = await this.RequestSerializationAsync(); n = q.byteCount;";
         private const string XwImage = "var d = await _loader.DownloadImage(url, mat, this, null).ToUniTask(); n = d.Result != null ? 1 : 0;";
         private const string XwGpu = "var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(); n = r.width;";
         private const string XwTween = "await VRCTween.TweenPosition(target, Vector3.one, 0.5f, VRCTweenEase.Linear).ToUniTask();";
-        private const string XwToken = "var s = await this.LoadUrlAsync(url, _cts.Token); n = s.Result.Length;";
+        private const string XwToken = "var s = await this.LoadStringAsync(url, _cts.Token); n = s.Result.Length;";
         private const string XwLink = "var c = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token); c.CancelAfter(100); if (c.IsCancellationRequested) n = 0;";
         private const string XwCancel = "_cts.Cancel(); if (_cts.IsCancellationRequested) n = 0;";
 
@@ -670,8 +670,8 @@ public enum XKind { One, Two }";
         /// 基底・派生・partial の一方で、初めて待つ・待つのをやめる。変更分だけでも、全部のときと同じ（#301）。
         /// slot：0 基底・1 派生・2 partial の A・3 partial の B
         /// </summary>
-        [TestCase(1, XwNone, XwString, TestName = "Xw_DerivedStartsLoadUrlAsync")]
-        [TestCase(1, XwString, XwNone, TestName = "Xw_DerivedStopsLoadUrlAsync")]
+        [TestCase(1, XwNone, XwString, TestName = "Xw_DerivedStartsLoadStringAsync")]
+        [TestCase(1, XwString, XwNone, TestName = "Xw_DerivedStopsLoadStringAsync")]
         [TestCase(1, XwNone, XwSer, TestName = "Xw_DerivedStartsRequestSerializationAsync")]
         [TestCase(1, XwNone, XwImage, TestName = "Xw_DerivedStartsImage")]
         [TestCase(1, XwNone, XwGpu, TestName = "Xw_DerivedStartsGpuReadback")]
@@ -679,10 +679,10 @@ public enum XKind { One, Two }";
         [TestCase(1, XwNone, XwToken, TestName = "Xw_DerivedStartsAToken")]
         [TestCase(1, XwNone, XwLink, TestName = "Xw_DerivedStartsLinking")]
         [TestCase(1, XwNone, XwCancel, TestName = "Xw_DerivedCancelsTheBaseSource")]
-        [TestCase(0, XwNone, XwString, TestName = "Xw_BaseStartsLoadUrlAsync")]
-        [TestCase(0, XwString, XwNone, TestName = "Xw_BaseStopsLoadUrlAsync")]
-        [TestCase(3, XwNone, XwString, TestName = "Xw_OtherPartStartsLoadUrlAsync")]
-        [TestCase(3, XwString, XwNone, TestName = "Xw_OtherPartStopsLoadUrlAsync")]
+        [TestCase(0, XwNone, XwString, TestName = "Xw_BaseStartsLoadStringAsync")]
+        [TestCase(0, XwString, XwNone, TestName = "Xw_BaseStopsLoadStringAsync")]
+        [TestCase(3, XwNone, XwString, TestName = "Xw_OtherPartStartsLoadStringAsync")]
+        [TestCase(3, XwString, XwNone, TestName = "Xw_OtherPartStopsLoadStringAsync")]
         [TestCase(3, XwNone, XwSer, TestName = "Xw_OtherPartStartsRequestSerializationAsync")]
         [TestCase(3, XwNone, XwImage, TestName = "Xw_OtherPartStartsImage")]
         [TestCase(3, XwNone, XwTween, TestName = "Xw_OtherPartStartsTween")]

@@ -5,7 +5,7 @@ using NUnit.Framework;
 namespace UdonSharpPlus.Tests
 {
     /// <summary>
-    /// await this.LoadUrlAsync(url)（#293）：受け取り券を作って LoadUrl を呼び、文字列の読み込みの完了のイベントで、Url が同じ券を待っているものを再開する形への書き換え。
+    /// await this.LoadStringAsync(url)（#293）：受け取り券を作って LoadUrl を呼び、文字列の読み込みの完了のイベントで、Url が同じ券を待っているものを再開する形への書き換え。
     /// 動きは FeatureTests のパネルで見る
     /// </summary>
     public class StringLoadTests
@@ -48,7 +48,7 @@ namespace UdonSharpPlus.Tests
         public void AwaitMakesATicketAndResumesInBothEvents()
         {
             string code = Lowered(nameof(AwaitMakesATicketAndResumesInBothEvents), Fields +
-                "public async UniTask Load() { var r = await this.LoadUrlAsync(url); text = r.Result; }");
+                "public async UniTask Load() { var r = await this.LoadStringAsync(url); text = r.Result; }");
             StringAssert.Contains("object[] __xw0 = null;", code);
             StringAssert.Contains("__xw0 = __co_sl(url);", code);
             StringAssert.Contains("__co_wx(__s, __xw0);", code);
@@ -56,14 +56,14 @@ namespace UdonSharpPlus.Tests
             StringAssert.Contains("VRCStringDownloader.LoadUrl(u, (global::VRC.Udon.Common.Interfaces.IUdonEventReceiver)this)", code);
             StringAssert.Contains("public override void OnStringLoadSuccess(global::VRC.SDK3.StringLoading.IVRCStringDownload result) { __co_slres(result); }", code);
             StringAssert.Contains("public override void OnStringLoadError(global::VRC.SDK3.StringLoading.IVRCStringDownload result) { __co_slres(result); }", code);
-            StringAssert.DoesNotContain("LoadUrlAsync", code);
+            StringAssert.DoesNotContain("LoadStringAsync", code);
         }
 
         [Test]
         public void TheUsersEventResumesFirst()
         {
             string code = Lowered(nameof(TheUsersEventResumesFirst), Fields +
-                "public async UniTask Load() { var r = await this.LoadUrlAsync(url); text = r.Result; }\n" +
+                "public async UniTask Load() { var r = await this.LoadStringAsync(url); text = r.Result; }\n" +
                 "public override void OnStringLoadError(IVRCStringDownload d) { length = -1; }");
             StringAssert.Contains("OnStringLoadError(IVRCStringDownload d) { __co_slres(d); length = -1; }", code);
             Assert.That(code.Split(new[] { "void OnStringLoadError(" }, System.StringSplitOptions.None).Length - 1, Is.EqualTo(1), code);
@@ -74,17 +74,17 @@ namespace UdonSharpPlus.Tests
         {
             string code = Lowered(nameof(WhenAllWhenAnyVariablesAndFields), Fields +
                 "private UniTask<IVRCStringDownload> _t;\n" +
-                "public void Begin() { _t = this.LoadUrlAsync(url); }\n" +
+                "public void Begin() { _t = this.LoadStringAsync(url); }\n" +
                 "public async UniTask Load() {\n" +
-                "  var (a, b) = await UniTask.WhenAll(this.LoadUrlAsync(url), this.LoadUrlAsync(url2));\n" +
-                "  var (i, c, d) = await UniTask.WhenAny(this.LoadUrlAsync(url), _t);\n" +
-                "  var t = this.LoadUrlAsync(url: url2); var e = await t;\n" +
+                "  var (a, b) = await UniTask.WhenAll(this.LoadStringAsync(url), this.LoadStringAsync(url2));\n" +
+                "  var (i, c, d) = await UniTask.WhenAny(this.LoadStringAsync(url), _t);\n" +
+                "  var t = this.LoadStringAsync(url: url2); var e = await t;\n" +
                 "  length = a.Result.Length + b.Result.Length + i + e.Result.Length; }");
             StringAssert.Contains("private object[] _t", code);
             StringAssert.Contains("_t = __co_sl(url);", code);
             StringAssert.Contains("object[] t = null;", code);
             StringAssert.Contains("t = __co_sl(url2);", code);
-            StringAssert.DoesNotContain("LoadUrlAsync", code);
+            StringAssert.DoesNotContain("LoadStringAsync", code);
         }
 
         /// <summary>WhenAny だけで待つ（__co_wx がない）組にも、券の仕組みと完了のイベントを置く</summary>
@@ -92,29 +92,29 @@ namespace UdonSharpPlus.Tests
         public void OnlyInWhenAnyStillGetsTheTicketsAndEvents()
         {
             string code = Lowered(nameof(OnlyInWhenAnyStillGetsTheTicketsAndEvents), Fields +
-                "public async UniTask Load() { var (i, c, d) = await UniTask.WhenAny(this.LoadUrlAsync(url), this.LoadUrlAsync(url2)); length = i; }");
+                "public async UniTask Load() { var (i, c, d) = await UniTask.WhenAny(this.LoadStringAsync(url), this.LoadStringAsync(url2)); length = i; }");
             StringAssert.Contains("protected object[] __co_sl(", code);
             StringAssert.Contains("void OnStringLoadSuccess(", code);
         }
 
         [Test]
         public void AnotherBehaviourIsAnError() =>
-            AssertError(Fields + "public SlUse other;\npublic async UniTask Load() { var r = await other.LoadUrlAsync(url); text = r.Result; }",
-                "this.LoadUrlAsync(...) の形で書いてください", BodyLine + 2);
+            AssertError(Fields + "public SlUse other;\npublic async UniTask Load() { var r = await other.LoadStringAsync(url); text = r.Result; }",
+                "this.LoadStringAsync(...) の形で書いてください", BodyLine + 2);
 
         [Test]
         public void ForgetIsAnError() =>
-            AssertError(Fields + "public void Load() { this.LoadUrlAsync(url).Forget(); }",
-                "LoadUrlAsync() は、async メソッドの中の文の await", BodyLine + 1);
+            AssertError(Fields + "public void Load() { this.LoadStringAsync(url).Forget(); }",
+                "LoadStringAsync() は、async メソッドの中の文の await", BodyLine + 1);
 
-        /// <summary>LoadUrlAsync という自分のメソッドは、そのまま（書き換えない・エラーにしない）</summary>
+        /// <summary>LoadStringAsync という自分のメソッドは、そのまま（書き換えない・エラーにしない）</summary>
         [Test]
-        public void AnOwnMethodNamedLoadUrlAsyncIsLeftAlone()
+        public void AnOwnMethodNamedLoadStringAsyncIsLeftAlone()
         {
-            string code = Lowered(nameof(AnOwnMethodNamedLoadUrlAsyncIsLeftAlone), Fields +
-                "public async UniTask Load() { await UniTask.Yield(); length = LoadUrlAsync(2); }\n" +
-                "public int LoadUrlAsync(int n) { return n + 1; }");
-            StringAssert.Contains("public int LoadUrlAsync(int n)", code);
+            string code = Lowered(nameof(AnOwnMethodNamedLoadStringAsyncIsLeftAlone), Fields +
+                "public async UniTask Load() { await UniTask.Yield(); length = LoadStringAsync(2); }\n" +
+                "public int LoadStringAsync(int n) { return n + 1; }");
+            StringAssert.Contains("public int LoadStringAsync(int n)", code);
             StringAssert.DoesNotContain("__co_sl(", code);
             StringAssert.DoesNotContain("void OnStringLoadSuccess(", code);
         }

@@ -104,7 +104,7 @@ namespace FeatureTests.Async
         // ---- Cancel() ----
         private async UniTask WaitGpu(CancellationToken token) { await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(token); _cg = true; }
         private async UniTask WaitImage(CancellationToken token) { await _loader.DownloadImage(image, null, this, null).ToUniTask(token); _ci = true; }
-        private async UniTask WaitString(CancellationToken token) { await this.LoadUrlAsync(license, token); _cs = true; }
+        private async UniTask WaitString(CancellationToken token) { await this.LoadStringAsync(license, token); _cs = true; }
         private async UniTask WaitSync(CancellationToken token) { value++; await this.RequestSerializationAsync(token); _cr = true; }
         private async UniTask WaitTween(CancellationToken token) { await Make(0.2f).ToUniTask(token); _ct = true; }
 
@@ -144,7 +144,7 @@ namespace FeatureTests.Async
             // ---- 組み合わせ ----
             value++;
             var (g, im, s, q) = await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(), _loader.DownloadImage(image, null, this, null).ToUniTask(),
-                this.LoadUrlAsync(license), this.RequestSerializationAsync());
+                this.LoadStringAsync(license), this.RequestSerializationAsync());
             _log += (IsTex(g) && IsImage(im) && IsLicense(s) && Synced(q) ? "all" : "all failed " + Desc(g) + " " + IsImage(im) + IsLicense(s) + Synced(q)) + ";";
 
             var g2 = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
@@ -164,7 +164,7 @@ namespace FeatureTests.Async
 
             var keep = new CancellationTokenSource();
             var tg = VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
-            _fs = this.LoadUrlAsync(license);
+            _fs = this.LoadStringAsync(license);
             value++;
             var ts = this.RequestSerializationAsync(keep.Token);
             var (g3, s3, q3) = await UniTask.WhenAll(tg, _fs, ts);

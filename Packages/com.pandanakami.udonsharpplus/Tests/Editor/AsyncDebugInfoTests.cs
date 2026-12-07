@@ -87,7 +87,7 @@ namespace UdonSharpPlusTests.AsyDebug
 
         private static int[] Lines(DebugMethodInfo m) => m.Positions.Select(p => p.Line + 1).ToArray();
 
-        // #290 の待ち（LoadUrlAsync・RequestSerializationAsync・ToUniTask・WhenAll）の引数と、そのあとの文（#301）。行番号は 1 始まり
+        // #290 の待ち（LoadStringAsync・RequestSerializationAsync・ToUniTask・WhenAll）の引数と、そのあとの文（#301）。行番号は 1 始まり
         private const string ExternalSource = @"
 using Cysharp.Threading.Tasks;
 using UdonSharp;
@@ -107,13 +107,13 @@ public class AsyXw : UdonSharpBehaviour
 
     async UniTask Foo(int n)
     {
-        var s = await this.LoadUrlAsync(urls[n]);
+        var s = await this.LoadStringAsync(urls[n]);
         int x = a[n] + s.Result.Length;
         var q = await this.RequestSerializationAsync(_cts.Token);
         int y = a[n] + q.byteCount;
         var r = await VRCAsyncGPUReadback.Request(tex, a[n], this).ToUniTask();
         int z = a[n] + r.width;
-        var (b, c) = await UniTask.WhenAll(this.LoadUrlAsync(urls[n]), this.LoadUrlAsync(
+        var (b, c) = await UniTask.WhenAll(this.LoadStringAsync(urls[n]), this.LoadStringAsync(
             urls[n + 1]));
         Debug.Log(x + y + z + b.Result.Length);
     }
@@ -128,8 +128,8 @@ public class AsyXw : UdonSharpBehaviour
             DebugMethodInfo foo = program.DebugMethods.FirstOrDefault(m => m.MethodName.StartsWith("__co_Foo"));
             Assert.That(foo, Is.Not.Null, string.Join(" / ", program.DebugMethods));
             Assert.That(Lines(foo), Is.All.InRange(18, 30), foo.ToString());
-            Assert.That(Lines(foo), Does.Contain(20), "LoadUrlAsync の引数：" + foo);
-            Assert.That(Lines(foo), Does.Contain(21), "LoadUrlAsync のあとの文：" + foo);
+            Assert.That(Lines(foo), Does.Contain(20), "LoadStringAsync の引数：" + foo);
+            Assert.That(Lines(foo), Does.Contain(21), "LoadStringAsync のあとの文：" + foo);
             Assert.That(Lines(foo), Does.Contain(23), "RequestSerializationAsync のあとの文：" + foo);
             Assert.That(Lines(foo), Does.Contain(24), "ToUniTask の待つものの式：" + foo);
             Assert.That(Lines(foo), Does.Contain(25), "ToUniTask のあとの文：" + foo);

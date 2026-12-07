@@ -50,7 +50,7 @@ namespace UdonSharpPlus
 
         private static readonly string[] Words = { "async", "UniTask" };
 
-        // ExternalWaits の拡張メソッド（LoadUrlAsync など）の名前も。async・UniTask の語がなくても、その使い方を案内つきのエラーにする
+        // ExternalWaits の拡張メソッド（LoadStringAsync など）の名前も。async・UniTask の語がなくても、その使い方を案内つきのエラーにする
         private static readonly string[] WordsAndMethods = Words.Concat(ExternalWaits.Methods).Distinct().ToArray();
 
         /// <summary>Udon がイベント名で呼ぶ、override ではないもの（Unity のメッセージ）。override のものは、名前によらずイベントとして扱う</summary>
@@ -175,7 +175,7 @@ namespace UdonSharpPlus
             }
 
             // 2) ファイルごとに書き換える。async・UniTask の文字か、async メソッドの名前（呼ぶだけのクラス）を含むクラスだけを見る
-            // ExternalWaits の名前（LoadUrlAsync など）は、基底の UniTask のフィールドに代入するだけの派生クラスのため（#301）
+            // ExternalWaits の名前（LoadStringAsync など）は、基底の UniTask のフィールドに代入するだけの派生クラスのため（#301）
             string[] tokenWords = TokenWords.Concat(tokenMembers).Distinct().ToArray();
             string[] words = WordsAndMethods.Concat(tokenWords).Concat(methods.Values.Select(m => m.Symbol.Name)).Distinct().ToArray();
             // UniTask のフィールドに入れるもの（#298）は、組の全部のクラス（partial のほかの部分・派生クラス）の代入から決める（#301）。
@@ -326,7 +326,7 @@ namespace UdonSharpPlus
                 {
                     if (!token.IsKind(SyntaxKind.IdentifierToken) || token.ValueText != "UniTask" && token.ValueText != "UniTaskVoid" && !ExternalWaits.Methods.Contains(token.ValueText))
                         continue;
-                    // this.LoadUrlAsync(url) など（#293）：呼び出しの名前のときだけ（同じ名前の自分のメソッド・変数は見ない）
+                    // this.LoadStringAsync(url) など（#293）：呼び出しの名前のときだけ（同じ名前の自分のメソッド・変数は見ない）
                     if (token.ValueText != "UniTask" && token.ValueText != "UniTaskVoid" && token.ValueText != "ToUniTask"
                         && !(token.Parent is IdentifierNameSyntax tn && tn.Parent is MemberAccessExpressionSyntax tm && tm.Name == tn && tm.Parent is InvocationExpressionSyntax
                              && !cls.Members.OfType<MethodDeclarationSyntax>().Any(m => m.Identifier.ValueText == token.ValueText)))
@@ -971,7 +971,7 @@ namespace UdonSharpPlus
                 value = kind.HasValue ? kind.ValueOf(x) : null;
                 if (token == null)
                     return $"{kind.HandleTypeText} {x} = {handle}; if ({string.Format(kind.Pending, x)}) yield return __co_wx({x}, \"{kind.Key}\");";
-                // トークンつき（#296）：止まっていたら始めない（LoadUrlAsync などは頼まない）。待つあいだは、終わったか・止まったかを毎フレーム見る
+                // トークンつき（#296）：止まっていたら始めない（LoadStringAsync などは頼まない）。待つあいだは、終わったか・止まったかを毎フレーム見る
                 string ct = $"__ct{temp++}";
                 string check = $"{TokenTypeText} {ct} = {token}; {Stop(ct)}";
                 string made = $"{kind.HandleTypeText} {x} = {handle}; ";
@@ -982,7 +982,7 @@ namespace UdonSharpPlus
             private string PollWait(string pending, string ct) => $"while ({pending}) {{ yield return null; if ({pending}) {Stop(ct)}}}";
 
             /// <summary>
-            /// ToUniTask・LoadUrlAsync・RequestSerializationAsync の CancellationToken の引数（#296）を書き換えた式。
+            /// ToUniTask・LoadStringAsync・RequestSerializationAsync の CancellationToken の引数（#296）を書き換えた式。
             /// ない・止まらないトークン（destroyCancellationToken など）なら null（トークンなしと同じ、完了のイベントで再開する待ち）
             /// </summary>
             private string TokenOf(InvocationExpressionSyntax call)
@@ -1015,7 +1015,7 @@ namespace UdonSharpPlus
             }
 
             /// <summary>
-            /// X.ToUniTask()・this.LoadUrlAsync(url) の、待つもの（ハンドル）を作る式（X そのもの、または __co_sl(url) など）。書けなければエラーにして null
+            /// X.ToUniTask()・this.LoadStringAsync(url) の、待つもの（ハンドル）を作る式（X そのもの、または __co_sl(url) など）。書けなければエラーにして null
             /// </summary>
             private string HandleOf(InvocationExpressionSyntax call, ExternalWaits.Kind kind)
             {
@@ -1024,7 +1024,7 @@ namespace UdonSharpPlus
                     return null;
                 if (kind.CreateFormat == null)
                     return NotifiesThis(receiver, kind) ? Arg(receiver) : null;
-                // this.LoadUrlAsync(url)（#293）：完了の知らせは this に届くので、this（base）に付けた形だけ
+                // this.LoadStringAsync(url)（#293）：完了の知らせは this に届くので、this（base）に付けた形だけ
                 ExpressionSyntax self = receiver;
                 while (self is ParenthesizedExpressionSyntax || self is CastExpressionSyntax)
                     self = self is ParenthesizedExpressionSyntax sp ? sp.Expression : ((CastExpressionSyntax)self).Expression;
@@ -1812,8 +1812,8 @@ namespace UdonSharpPlus
             }
 
             private void TokenError(SyntaxNode at, string what) => Error(at, Loc.T(
-                $"{what} は未対応です。CancellationToken は、new CancellationTokenSource()・new CancellationTokenSource(時間)・CreateLinkedTokenSource(token, …)・Token・Cancel()・CancelAfter(時間)・IsCancellationRequested・ThrowIfCancellationRequested()・Dispose()・CancellationToken.None・default・destroyCancellationToken・GetCancellationTokenOnDestroy() と、UniTask.Delay・Yield・NextFrame・DelayFrame・WaitUntil・WaitWhile・ToUniTask・LoadUrlAsync・RequestSerializationAsync の引数だけ使えます",
-                $"{what} is not supported. CancellationToken supports only new CancellationTokenSource(), new CancellationTokenSource(delay), CreateLinkedTokenSource(token, ...), Token, Cancel(), CancelAfter(delay), IsCancellationRequested, ThrowIfCancellationRequested(), Dispose(), CancellationToken.None, default, destroyCancellationToken, GetCancellationTokenOnDestroy(), and as an argument of UniTask.Delay, Yield, NextFrame, DelayFrame, WaitUntil, WaitWhile, ToUniTask, LoadUrlAsync and RequestSerializationAsync"));
+                $"{what} は未対応です。CancellationToken は、new CancellationTokenSource()・new CancellationTokenSource(時間)・CreateLinkedTokenSource(token, …)・Token・Cancel()・CancelAfter(時間)・IsCancellationRequested・ThrowIfCancellationRequested()・Dispose()・CancellationToken.None・default・destroyCancellationToken・GetCancellationTokenOnDestroy() と、UniTask.Delay・Yield・NextFrame・DelayFrame・WaitUntil・WaitWhile・ToUniTask・LoadStringAsync・RequestSerializationAsync の引数だけ使えます",
+                $"{what} is not supported. CancellationToken supports only new CancellationTokenSource(), new CancellationTokenSource(delay), CreateLinkedTokenSource(token, ...), Token, Cancel(), CancelAfter(delay), IsCancellationRequested, ThrowIfCancellationRequested(), Dispose(), CancellationToken.None, default, destroyCancellationToken, GetCancellationTokenOnDestroy(), and as an argument of UniTask.Delay, Yield, NextFrame, DelayFrame, WaitUntil, WaitWhile, ToUniTask, LoadStringAsync and RequestSerializationAsync"));
 
             /// <summary>node を、text に置き換える（中にある書き換えは捨てる）</summary>
             private void Replace(SyntaxNode node, string text)

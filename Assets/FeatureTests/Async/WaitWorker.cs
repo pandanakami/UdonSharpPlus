@@ -51,7 +51,7 @@ namespace FeatureTests.Async
             started++;
             if (kind == 0)
             {
-                await this.LoadUrlAsync(license);
+                await this.LoadStringAsync(license);
             }
             else if (kind == 1)
             {
@@ -85,7 +85,7 @@ namespace FeatureTests.Async
             }
             else if (kind == 7)
             {
-                await this.LoadUrlAsync(license, destroyCancellationToken);
+                await this.LoadStringAsync(license, destroyCancellationToken);
             }
             else
             {

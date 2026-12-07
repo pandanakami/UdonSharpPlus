@@ -6,7 +6,7 @@ namespace UdonSharpPlus.Tests
 {
     /// <summary>
     /// CancellationToken のタイムアウト（#296）：CancelAfter・new CancellationTokenSource(時間)・止まらないトークンにつなぐ CreateLinkedTokenSource と、
-    /// ToUniTask・LoadUrlAsync・RequestSerializationAsync にトークンを渡す形の書き換え。動きは FeatureTests のパネルで見る
+    /// ToUniTask・LoadStringAsync・RequestSerializationAsync にトークンを渡す形の書き換え。動きは FeatureTests のパネルで見る
     /// </summary>
     public class TokenTimeoutTests
     {
@@ -165,10 +165,10 @@ namespace UdonSharpPlus.Tests
         }
 
         [Test]
-        public void LoadUrlAsyncAndRequestSerializationAsyncCheckTheTokenBeforeStarting()
+        public void LoadStringAsyncAndRequestSerializationAsyncCheckTheTokenBeforeStarting()
         {
-            string code = Lowered(nameof(LoadUrlAsyncAndRequestSerializationAsyncCheckTheTokenBeforeStarting), Fields +
-                "public async UniTask Load() { var d = await this.LoadUrlAsync(url, _cts.Token); n = d.ErrorCode; }\n" +
+            string code = Lowered(nameof(LoadStringAsyncAndRequestSerializationAsyncCheckTheTokenBeforeStarting), Fields +
+                "public async UniTask Load() { var d = await this.LoadStringAsync(url, _cts.Token); n = d.ErrorCode; }\n" +
                 "public async UniTask Save(CancellationToken token) { var r = await this.RequestSerializationAsync(token); flag = r.success; }");
             int check = code.IndexOf("int[][] __ct", System.StringComparison.Ordinal);
             int load = code.IndexOf("= __co_sl(url);", System.StringComparison.Ordinal);
@@ -186,9 +186,9 @@ namespace UdonSharpPlus.Tests
             string code = Lowered(nameof(WhenAllAndWhenAnyStopWhenAChildIsCancelled), Fields +
                 "async UniTask<int> Add() { await UniTask.Yield(); return 1; }\n" +
                 "public async UniTask Run() {\n" +
-                "  var (a, b) = await UniTask.WhenAll(this.LoadUrlAsync(url, _cts.Token), this.LoadUrlAsync(url));\n" +
+                "  var (a, b) = await UniTask.WhenAll(this.LoadStringAsync(url, _cts.Token), this.LoadStringAsync(url));\n" +
                 "  await UniTask.WhenAll(VRCTween.TweenPosition(target, Vector3.one, 0.5f, VRCTweenEase.Linear).ToUniTask(_cts.Token), Dummy());\n" +
-                "  var (i, x, y) = await UniTask.WhenAny(this.LoadUrlAsync(url, _cts.Token), this.LoadUrlAsync(url));\n" +
+                "  var (i, x, y) = await UniTask.WhenAny(this.LoadStringAsync(url, _cts.Token), this.LoadStringAsync(url));\n" +
                 "  n = a.ErrorCode + b.ErrorCode + i;\n" +
                 "}");
             StringAssert.Contains("__co_alive(", code);
@@ -201,8 +201,8 @@ namespace UdonSharpPlus.Tests
         {
             string code = Lowered(nameof(VariablesAndFieldsKeepTheToken), Fields +
                 "private UniTask<IVRCStringDownload> _t;\n" +
-                "public void Begin() { _t = this.LoadUrlAsync(url, _cts.Token); }\n" +
-                "public void Plain() { _t = this.LoadUrlAsync(url); }\n" +
+                "public void Begin() { _t = this.LoadStringAsync(url, _cts.Token); }\n" +
+                "public void Plain() { _t = this.LoadStringAsync(url); }\n" +
                 "public async UniTask Run() {\n" +
                 "  var t = VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(_cts.Token);\n" +
                 "  var r = await t;\n" +
@@ -225,7 +225,7 @@ namespace UdonSharpPlus.Tests
                 "public async UniTask Run() {\n" +
                 "  var c = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);\n" +
                 "  c.CancelAfter(TimeSpan.FromSeconds(10));\n" +
-                "  var d = await this.LoadUrlAsync(url, c.Token);\n" +
+                "  var d = await this.LoadStringAsync(url, c.Token);\n" +
                 "  if (c.IsCancellationRequested) return;\n" +
                 "  var r = await this.RequestSerializationAsync(c.Token);\n" +
                 "  await UniTask.Delay(100, cancellationToken: c.Token);\n" +
@@ -236,15 +236,15 @@ namespace UdonSharpPlus.Tests
         /// <summary>
         /// 止まったかと終わったかが同じフレームに分かったときは、終わったほうを先に見る（#301）。止まったかを見るのは、まだ終わっていないときだけ：
         /// 文の await（毎フレームの見る前に終わったかを見直す）・UniTask の変数・フィールド（もう終わったものは、あとで止まっても続く。UniTask と同じ）・WhenAll の子。
-        /// 待ち始める前に止まっていたら、頼まない（LoadUrlAsync・RequestSerializationAsync）
+        /// 待ち始める前に止まっていたら、頼まない（LoadStringAsync・RequestSerializationAsync）
         /// </summary>
         [Test]
         public void CompletionIsCheckedBeforeCancellation()
         {
             string code = Lowered(nameof(CompletionIsCheckedBeforeCancellation), Fields +
                 "private UniTask<IVRCStringDownload> _f;\n" +
-                "public async UniTask A() { var s = await this.LoadUrlAsync(url, _cts.Token); n = s.ErrorCode; }\n" +
-                "public async UniTask C() { _f = this.LoadUrlAsync(url, _cts.Token); var s = await _f; n = s.ErrorCode; }\n" +
+                "public async UniTask A() { var s = await this.LoadStringAsync(url, _cts.Token); n = s.ErrorCode; }\n" +
+                "public async UniTask C() { _f = this.LoadStringAsync(url, _cts.Token); var s = await _f; n = s.ErrorCode; }\n" +
                 "public async UniTask D() { var t = VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(_cts.Token); var r = await t; n = r.width; }\n" +
                 "public async UniTask E() { await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(_cts.Token), this.RequestSerializationAsync(_cts.Token)); }");
             // コルーチンの段のあとの形（状態の番号 __pc で進む）で見る。止める形は if (!(止まっていない)) { __co_tk(__s); { __co_done(__s); return; } }

@@ -44,7 +44,7 @@ namespace Cysharp.Threading.Tasks
         /// 失敗は Error・ErrorCode で分かる（例外にはならない）。self は await を書いたビヘイビア（this）。
         /// Udon では、完了のイベント（OnStringLoadSuccess・OnStringLoadError）で続きを動かすコードに書き換わる。普通の C# では完了のイベントが届かないので、終わらない
         /// </summary>
-        public static async UniTask<IVRCStringDownload> LoadUrlAsync(this UdonSharpBehaviour self, VRCUrl url, CancellationToken cancellationToken = default)
+        public static async UniTask<IVRCStringDownload> LoadStringAsync(this UdonSharpBehaviour self, VRCUrl url, CancellationToken cancellationToken = default)
         {
             await UniTask.Never(cancellationToken);
             return null;

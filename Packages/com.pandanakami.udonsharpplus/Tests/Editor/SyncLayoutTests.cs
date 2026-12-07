@@ -60,7 +60,7 @@ namespace UdonSharpPlus.Tests
         }
 
         /// <summary>
-        /// #290 の待ち（RequestSerializationAsync・LoadUrlAsync の受け取り券の一覧、ToUniTask の UniTask のフィールドとトークンのフィールド（名前__ct）、
+        /// #290 の待ち（RequestSerializationAsync・LoadStringAsync の受け取り券の一覧、ToUniTask の UniTask のフィールドとトークンのフィールド（名前__ct）、
         /// CancellationTokenSource の int[][]）が足すフィールドも、同期する変数の並びを変えない（#301）
         /// </summary>
         [Test]
@@ -71,7 +71,7 @@ namespace UdonSharpPlus.Tests
                 "    private System.Threading.CancellationTokenSource _cts = new System.Threading.CancellationTokenSource();\n" +
                 "    private UniTask<VRC.SDK3.StringLoading.IVRCStringDownload> _load;\n" +
                 "    private UniTask<VRC.Udon.Common.SerializationResult> _save;\n" +
-                "    public void Begin() { _load = this.LoadUrlAsync(url, _cts.Token); _save = this.RequestSerializationAsync(); }\n" +
+                "    public void Begin() { _load = this.LoadStringAsync(url, _cts.Token); _save = this.RequestSerializationAsync(); }\n" +
                 "    private async UniTask Run() { var s = await _load; var q = await _save; await this.RequestSerializationAsync(_cts.Token); _n = s.Result.Length + q.byteCount; }\n";
             string[] only = SyncLines(Source("Manual", Synced));
             string[] mixed = SyncLines(Source("Manual", Synced + Lowered + waits));

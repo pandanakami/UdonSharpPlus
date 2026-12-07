@@ -48,11 +48,11 @@ namespace UdonSharpPlus
             /// </summary>
             public bool Timed;
 
-            /// <summary>書き換えるメソッドの名前（ToUniTask のほか、this.LoadUrlAsync(url) など。#293）と、引数の数（this を含む）</summary>
+            /// <summary>書き換えるメソッドの名前（ToUniTask のほか、this.LoadStringAsync(url) など。#293）と、引数の数（this を含む）</summary>
             public string Method = "ToUniTask";
             public int ParameterCount = 1;
             /// <summary>
-            /// 待つもの（ハンドル）の作り方。null なら X.ToUniTask() の X そのもの。ほかは、{0} に引数 CreateArgument を入れた式（this.LoadUrlAsync(url) → __co_sl(url)。
+            /// 待つもの（ハンドル）の作り方。null なら X.ToUniTask() の X そのもの。ほかは、{0} に引数 CreateArgument を入れた式（this.LoadStringAsync(url) → __co_sl(url)。
             /// 呼び出しの戻り値が void で、待つものがない機能のため。#293）。そのときは、this（base）に付けた形だけ書ける
             /// </summary>
             public string CreateFormat;
@@ -102,13 +102,13 @@ namespace UdonSharpPlus
                 FactoryMethod = "DownloadImage",
                 ReceiverParameter = "udonBehaviour",
             },
-            // 文字列の読み込み（#293）：await this.LoadUrlAsync(url)。LoadUrl は void で、完了のイベントで分かるのは Url（渡した VRCUrl と同じオブジェクト）だけ。
+            // 文字列の読み込み（#293）：await this.LoadStringAsync(url)。LoadUrl は void で、完了のイベントで分かるのは Url（渡した VRCUrl と同じオブジェクト）だけ。
             // 完了の順は頼んだ順と限らない。ハンドルは受け取り券 object[] { url, 結果 }（__co_sl が作って LoadUrl を呼ぶ）。イベントの __co_slres が、
             // Url が同じ券（同じオブジェクトを先に、なければ Equals）に結果を入れてから、その券を待っているものを再開する
             new Kind
             {
                 Key = "string",
-                Method = "LoadUrlAsync",
+                Method = "LoadStringAsync",
                 ParameterCount = 2,
                 Receiver = "UdonSharp.UdonSharpBehaviour",
                 Events = new[] { "OnStringLoadSuccess", "OnStringLoadError" },
@@ -156,10 +156,10 @@ namespace UdonSharpPlus
 
         public static Kind ByKey(string key) => Kinds.FirstOrDefault(k => k.Key == key);
 
-        /// <summary>書き換えるメソッドの名前（ToUniTask・LoadUrlAsync など）</summary>
+        /// <summary>書き換えるメソッドの名前（ToUniTask・LoadStringAsync など）</summary>
         public static readonly string[] Methods = Kinds.Select(k => k.Method).Distinct().ToArray();
 
-        /// <summary>method が UdonSharp Plus の ToUniTask・LoadUrlAsync などなら、その種類（ほかは null）</summary>
+        /// <summary>method が UdonSharp Plus の ToUniTask・LoadStringAsync などなら、その種類（ほかは null）</summary>
         public static Kind Of(IMethodSymbol method)
         {
             if (method == null || !Methods.Contains(method.Name))
@@ -177,7 +177,7 @@ namespace UdonSharpPlus
 
         public const string CancellationTokenName = "System.Threading.CancellationToken";
 
-        /// <summary>ToUniTask・LoadUrlAsync などの、CancellationToken の引数の名前（#296）</summary>
+        /// <summary>ToUniTask・LoadStringAsync などの、CancellationToken の引数の名前（#296）</summary>
         public const string TokenParameter = "cancellationToken";
     }
 }

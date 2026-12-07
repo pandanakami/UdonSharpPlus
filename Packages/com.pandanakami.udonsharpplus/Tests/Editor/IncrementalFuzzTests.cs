@@ -137,10 +137,10 @@ namespace UdonSharpPlus.Tests
             ("FzW1.cs", WaitHead + "public class FzW1 : FzWBase\n{\n    /*MEMBERSW*/\n    private void Start() { Run().Forget(); }\n" +
                 "    public async UniTask Run()\n    {\n        await UniTask.Yield();\n        /*EDITW*/\n    }\n}\n"),
             ("FzW2.cs", WaitHead + "public class FzW2 : FzWBase\n{\n    public override void OnStringLoadSuccess(IVRCStringDownload result) { n++; }\n    /*MEMBERSW*/\n" +
-                "    public async UniTask Run()\n    {\n        var s = await this.LoadUrlAsync(url); n = s.Result.Length;\n        /*EDITW*/\n    }\n}\n"),
+                "    public async UniTask Run()\n    {\n        var s = await this.LoadStringAsync(url); n = s.Result.Length;\n        /*EDITW*/\n    }\n}\n"),
             ("FzW3a.cs", WaitHead + "[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]\npublic partial class FzW3 : UdonSharpBehaviour\n{\n" + WaitFields +
                 "    private UniTask<IVRCStringDownload> _fl;\n    /*MEMBERSW*/\n}\n"),
-            ("FzW3b.cs", WaitHead + "public partial class FzW3\n{\n    public async UniTask Run()\n    {\n        _fl = this.LoadUrlAsync(url, _cts.Token);\n" +
+            ("FzW3b.cs", WaitHead + "public partial class FzW3\n{\n    public async UniTask Run()\n    {\n        _fl = this.LoadStringAsync(url, _cts.Token);\n" +
                 "        var f = await _fl; n = f.Result.Length;\n        /*EDITW*/\n    }\n}\n"),
             ("FzMaker.cs","public static class FzMaker\n{\n    public static FzCounter Make() { return new FzCounter(); }\n    public static FzBox<string> Boxed() { return new FzBox<string>(\"m\", 5); }\n}\n"),
         };
@@ -220,16 +220,16 @@ namespace UdonSharpPlus.Tests
         /// <summary>#290 の待ちを使う async メソッドの中（FzWBase・FzW1・FzW2・FzW3）で書ける文（#301）</summary>
         private static string[] WaitStatements(int n, int k) => new[]
         {
-            $"var s{n} = await this.LoadUrlAsync(url); n = s{n}.Result.Length;",
+            $"var s{n} = await this.LoadStringAsync(url); n = s{n}.Result.Length;",
             $"var q{n} = await this.RequestSerializationAsync(); n = q{n}.byteCount;",
             $"var d{n} = await _loader.DownloadImage(url, mat, this, null).ToUniTask(); n = d{n}.Result != null ? 1 : 0;",
             $"var r{n} = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(); n = r{n}.width;",
             $"await {FzTween}.ToUniTask();",
-            $"var t{n} = await this.LoadUrlAsync(url, _cts.Token); n = t{n}.Result.Length;",
+            $"var t{n} = await this.LoadStringAsync(url, _cts.Token); n = t{n}.Result.Length;",
             $"var u{n} = await this.RequestSerializationAsync(_cts.Token); n = u{n}.byteCount;",
             $"var c{n} = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token); c{n}.CancelAfter({k}); if (c{n}.IsCancellationRequested) n = 0;",
             $"_cts.Cancel(); if (_cts.IsCancellationRequested) n = {k};",
-            $"var (a{n}, b{n}) = await UniTask.WhenAll(this.LoadUrlAsync(url), this.RequestSerializationAsync()); n = a{n}.Result.Length + b{n}.byteCount;",
+            $"var (a{n}, b{n}) = await UniTask.WhenAll(this.LoadStringAsync(url), this.RequestSerializationAsync()); n = a{n}.Result.Length + b{n}.byteCount;",
             $"int i{n} = await UniTask.WhenAny({FzTween}.ToUniTask(), this.RequestSerializationAsync(_cts.Token)); n = i{n};",
             $"var (g{n}, h{n}) = await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(), _loader.DownloadImage(url, mat, this, null).ToUniTask()); n = g{n}.width;",
         };

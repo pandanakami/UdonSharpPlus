@@ -5,7 +5,7 @@ using NUnit.Framework;
 namespace UdonSharpPlus.Tests
 {
     /// <summary>
-    /// #290 の待ち（ToUniTask・LoadUrlAsync・RequestSerializationAsync・CancellationToken）と、ほかの書き方・partial・継承・名前空間・名前の書き方の
+    /// #290 の待ち（ToUniTask・LoadStringAsync・RequestSerializationAsync・CancellationToken）と、ほかの書き方・partial・継承・名前空間・名前の書き方の
     /// 組み合わせ（#301）。それぞれの書き換えの中身は ToUniTaskTests などで見るので、ここでは U# までコンパイルできることを見る
     /// </summary>
     public class ExternalWaitCombinationTests
@@ -59,12 +59,12 @@ public class XwAll : UdonSharpBehaviour
         await " + Tween + @".ToUniTask();
         var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
         var d = await _loader.DownloadImage(url, mat, this, null).ToUniTask();
-        var s = await this.LoadUrlAsync(url);
+        var s = await this.LoadStringAsync(url);
         var q = await this.RequestSerializationAsync();
         n = r.width + (d.Result != null ? 1 : 0) + s.Result.Length + q.byteCount;
         var (a, b, c, e) = await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(), _loader.DownloadImage(url, mat, this, null).ToUniTask(),
-            this.LoadUrlAsync(url), this.RequestSerializationAsync());
-        int i = await UniTask.WhenAny(" + Tween + @".ToUniTask(), this.LoadUrlAsync(url, _cts.Token), this.RequestSerializationAsync(_cts.Token));
+            this.LoadStringAsync(url), this.RequestSerializationAsync());
+        int i = await UniTask.WhenAny(" + Tween + @".ToUniTask(), this.LoadStringAsync(url, _cts.Token), this.RequestSerializationAsync(_cts.Token));
         n += a.width + i + c.Result.Length + e.byteCount;
     }
 }";
@@ -94,7 +94,7 @@ public partial class XwErr
     async UniTask Run()
     {
         await UniTask.Yield();
-        this.LoadUrlAsync(url).Forget();
+        this.LoadStringAsync(url).Forget();
     }
 }",
 @"
@@ -103,7 +103,7 @@ public class XwErrDerived : XwErr
     async UniTask Go()
     {
         await UniTask.Yield();
-        await other.LoadUrlAsync(url);
+        await other.LoadStringAsync(url);
     }
 }",
 @"
@@ -118,8 +118,8 @@ public class XwErrAuto : UdonSharpBehaviour
 }");
             string all = string.Join("\n", r.Diagnostics);
             // 1〜11 行目は using、12 行目は空、クラスは 13 行目から
-            Assert.That(r.Diagnostics.Any(d => d.StartsWith("Error") && d.Contains("XwCombo1.cs(18,") && d.Contains("LoadUrlAsync")), all);
-            Assert.That(r.Diagnostics.Any(d => d.StartsWith("Error") && d.Contains("XwCombo2.cs(18,") && d.Contains("LoadUrlAsync")), all);
+            Assert.That(r.Diagnostics.Any(d => d.StartsWith("Error") && d.Contains("XwCombo1.cs(18,") && d.Contains("LoadStringAsync")), all);
+            Assert.That(r.Diagnostics.Any(d => d.StartsWith("Error") && d.Contains("XwCombo2.cs(18,") && d.Contains("LoadStringAsync")), all);
             Assert.That(r.Diagnostics.Any(d => d.StartsWith("Error") && d.Contains("XwCombo3.cs(19,") && d.Contains("Manual")), all);
         }
 
@@ -136,13 +136,13 @@ public class XwFlow : UdonSharpBehaviour
     {
         for (int i = 0; i < urls.Length; i++)
         {
-            var s = await this.LoadUrlAsync(urls[i], _cts.Token);
+            var s = await this.LoadStringAsync(urls[i], _cts.Token);
             if (s.Error != null) continue;
             n += s.Result.Length;
             if (_cts.IsCancellationRequested) break;
         }
         foreach (VRCUrl u in urls)
-            await this.LoadUrlAsync(u);
+            await this.LoadStringAsync(u);
         while (n < 10)
         {
             switch (n % 4)
@@ -157,7 +157,7 @@ public class XwFlow : UdonSharpBehaviour
         do { await this.RequestSerializationAsync(destroyCancellationToken); } while (n++ < 20);
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, destroyCancellationToken);
         cts.CancelAfter(1000);
-        var last = await this.LoadUrlAsync(url, cts.Token);
+        var last = await this.LoadStringAsync(url, cts.Token);
         n += last.Result.Length;
     }
 }"));
@@ -183,7 +183,7 @@ public class XwChain : UdonSharpBehaviour
     {
         var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         cts.CancelAfter(TimeSpan.FromSeconds(5));
-        var d = await this.LoadUrlAsync(u, cts.Token);
+        var d = await this.LoadStringAsync(u, cts.Token);
         return d.Result;
     }
     async UniTask<int> Width(CancellationToken token)
@@ -205,7 +205,7 @@ public class XwEvents : UdonSharpBehaviour
 " + Fields + @"
     public override async void Interact()
     {
-        var s = await this.LoadUrlAsync(url);
+        var s = await this.LoadStringAsync(url);
         n = s.Result.Length;
         await this.RequestSerializationAsync();
     }
@@ -231,7 +231,7 @@ public partial class XwPart
 {
     async UniTask Run()
     {
-        var t = await this.LoadUrlAsync(url, _cts.Token);
+        var t = await this.LoadStringAsync(url, _cts.Token);
         var d = await _loader.DownloadImage(url, mat, this, null).ToUniTask();
         var q = await this.RequestSerializationAsync();
         var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
@@ -252,7 +252,7 @@ public partial class XwPart2 : UdonSharpBehaviour
     void Start() { A().Forget(); B().Forget(); }
     async UniTask A()
     {
-        var s = await this.LoadUrlAsync(url, _cts.Token);
+        var s = await this.LoadStringAsync(url, _cts.Token);
         await this.RequestSerializationAsync(_cts.Token);
         await " + Tween + @".ToUniTask();
         var c = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
@@ -264,7 +264,7 @@ public partial class XwPart2
 {
     async UniTask B()
     {
-        var s = await this.LoadUrlAsync(url, _cts.Token);
+        var s = await this.LoadStringAsync(url, _cts.Token);
         await this.RequestSerializationAsync(_cts.Token);
         await " + Tween + @".ToUniTask();
         await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(_cts.Token);
@@ -289,7 +289,7 @@ public partial class XwPart3 : UdonSharpBehaviour
 " + Fields + @"
     private UniTask<IVRCStringDownload> _t;
     private UniTask<int> _u;
-    void Start() { _t = this.LoadUrlAsync(url); _u = Add(1); Run().Forget(); }
+    void Start() { _t = this.LoadStringAsync(url); _u = Add(1); Run().Forget(); }
 }",
 @"
 public partial class XwPart3
@@ -320,7 +320,7 @@ public class XwMiddle : XwBase
 {
     protected async UniTask Load()
     {
-        var s = await this.LoadUrlAsync(url);
+        var s = await this.LoadStringAsync(url);
         await Save();
         n = s.Result.Length;
     }
@@ -355,7 +355,7 @@ namespace Xw.Inner
         async global::Cysharp.Threading.Tasks.UniTask Run()
         {
             var r = await global::VRC.SDK3.Rendering.VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
-            var s = await this.LoadUrlAsync(url, global::System.Threading.CancellationToken.None);
+            var s = await this.LoadStringAsync(url, global::System.Threading.CancellationToken.None);
             var q = await this.RequestSerializationAsync();
             await global::VRC.SDK3.Components.VRCTween.TweenPosition(target, Vector3.one, 0.5f, VRCTweenEase.Linear).ToUniTask();
             n = r.width + s.Result.Length + q.byteCount;
@@ -376,7 +376,7 @@ public class XwStatic : UdonSharpBehaviour
     async UniTask Run()
     {
         var r = await UdonSharpPlusUniTaskExtensions.ToUniTask(VRCAsyncGPUReadback.Request(tex, 0, this));
-        var s = await UdonSharpPlusUniTaskExtensions.LoadUrlAsync(this, url);
+        var s = await UdonSharpPlusUniTaskExtensions.LoadStringAsync(this, url);
         var q = await UdonSharpPlusUniTaskExtensions.RequestSerializationAsync(this);
         n = r.width + s.Result.Length + q.byteCount;
     }
@@ -416,7 +416,7 @@ public class XwFieldBase : UdonSharpBehaviour
     protected UniTask<IVRCStringDownload> _t;
     protected UniTask<int> _u;
     protected async UniTask<int> Add(int a) { await UniTask.Yield(); return a + 1; }
-    public void Begin() { _t = this.LoadUrlAsync(url); _u = Add(1); }
+    public void Begin() { _t = this.LoadStringAsync(url); _u = Add(1); }
 }",
 @"
 public class XwFieldDerived : XwFieldBase
@@ -446,11 +446,11 @@ public class XwMix : UdonSharpBehaviour
     async UniTask Run()
     {
         var (g, d, s, q) = await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(), _loader.DownloadImage(url, mat, this, null).ToUniTask(),
-            this.LoadUrlAsync(url), this.RequestSerializationAsync());
+            this.LoadStringAsync(url), this.RequestSerializationAsync());
         n = g.width + s.Result.Length + q.byteCount;
         var (g2, q2) = await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(_cts.Token), this.RequestSerializationAsync(_t2.Token));
-        int i = await UniTask.WhenAny(" + Tween + @".ToUniTask(_cts.Token), _loader.DownloadImage(url, mat, this, null).ToUniTask(), this.LoadUrlAsync(url, _t2.Token));
-        _fs = this.LoadUrlAsync(url, _cts.Token);
+        int i = await UniTask.WhenAny(" + Tween + @".ToUniTask(_cts.Token), _loader.DownloadImage(url, mat, this, null).ToUniTask(), this.LoadStringAsync(url, _t2.Token));
+        _fs = this.LoadStringAsync(url, _cts.Token);
         var tg = VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
         var (g3, s3) = await UniTask.WhenAll(tg, _fs);
         n += g2.width + q2.byteCount + i + g3.width + s3.Result.Length;

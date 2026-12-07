@@ -7,7 +7,7 @@ using VRC.SDKBase;
 
 namespace FeatureTests.Async
 {
-    // #293 のパネル：await this.LoadUrlAsync(url) で、文字列の読み込みの完了を待つ。
+    // #293 のパネル：await this.LoadStringAsync(url) で、文字列の読み込みの完了を待つ。
     // 成功・失敗のイベントで続きが動くこと、別の URL を並べても値が取り違えられないこと、同じ URL を 2 つ待てること、
     // UniTask のフィールドに入れて WhenAll に並べられること、自分で書いた OnStringLoadSuccess も動くことを見る。
     // 読み込むのは、このリポジトリの LICENSE・source.json（raw.githubusercontent.com）。読み込みにはネットが要る。
@@ -25,7 +25,7 @@ namespace FeatureTests.Async
         // wa：WhenAll に別の URL を 2 つ（1 つは UniTask のフィールド）並べて、それぞれに自分の URL の値が返った。
         // same2：同じ URL を 2 つ並べて、両方読み込めた。u5：自分で書いた OnStringLoadSuccess が、成功の数（5 回）だけ呼ばれた
         private const string Expected = "sMIT;f;e404;wa;same2;u5;";
-        private const string Name = "#293 LoadUrlAsync (string loading)";
+        private const string Name = "#293 LoadStringAsync (string loading)";
 
         public Text display;
         public VRCUrl license;
@@ -60,18 +60,18 @@ namespace FeatureTests.Async
             resultReady = false;
 
             int f0 = Time.frameCount;
-            var r = await this.LoadUrlAsync(license);
+            var r = await this.LoadStringAsync(license);
             _log += "s" + (r.Url == license && r.Result != null && r.Result.StartsWith("MIT License") ? "MIT" : r.Error) + ";";
             _log += (Time.frameCount > f0 ? "f" : "same frame") + ";";
-            var e = await this.LoadUrlAsync(missing);            _log += "e" + e.ErrorCode + ";";
+            var e = await this.LoadStringAsync(missing);            _log += "e" + e.ErrorCode + ";";
 
-            _t = this.LoadUrlAsync(source);
-            var (a, b) = await UniTask.WhenAll(this.LoadUrlAsync(license), _t);
+            _t = this.LoadStringAsync(source);
+            var (a, b) = await UniTask.WhenAll(this.LoadStringAsync(license), _t);
             bool aOk = a.Url == license && a.Result != null && a.Result.StartsWith("MIT License");
             bool bOk = b.Url == source && b.Result != null && b.Result.Contains("com.pandanakami.listing");
             _log += (aOk && bOk ? "wa" : "wa a=" + aOk + " b=" + bOk) + ";";
 
-            var (x, y) = await UniTask.WhenAll(this.LoadUrlAsync(license), this.LoadUrlAsync(license));
+            var (x, y) = await UniTask.WhenAll(this.LoadStringAsync(license), this.LoadStringAsync(license));
             _log += "same" + ((x.Result != null ? 1 : 0) + (y.Result != null ? 1 : 0)) + ";";
 
             await UniTask.Yield();

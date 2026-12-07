@@ -13,12 +13,12 @@ New
   - GPU readback: `var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();`
   - Image download: `await loader.DownloadImage(url, material, this, textureInfo).ToUniTask();`
   - `VRCTween`: `await VRCTween.TweenLocalPosition(door, to, 1f, VRCTweenEase.OutQuad).ToUniTask();`
-  - String download: `var d = await this.LoadUrlAsync(url);`
+  - String download: `var d = await this.LoadStringAsync(url);`
   - Serialization (Manual sync only): `var r = await this.RequestSerializationAsync();`
 
   The value is the request, download or result itself. Your own completion events (`OnAsyncGpuReadbackComplete`, `OnPostSerialization`, ...) still run. They work in `await` statements, `UniTask.WhenAll` / `WhenAny` and `UniTask` variables and fields. `ToUniTask()` is in the new runtime assembly `UdonSharpPlus.Runtime`.
 - Timeouts: `cts.CancelAfter(ms)`, `new CancellationTokenSource(ms)` (also with `TimeSpan`) and `CancellationTokenSource.CreateLinkedTokenSource(...)`.
-- The waits above take a `CancellationToken` (`await this.LoadUrlAsync(url, cts.Token);`), so a wait whose completion never comes can be stopped.
+- The waits above take a `CancellationToken` (`await this.LoadStringAsync(url, cts.Token);`), so a wait whose completion never comes can be stopped.
 - `UniTask.WhenAll` / `WhenAny` can mix async methods that return a value with ones that do not.
 
 Fixes
@@ -34,12 +34,12 @@ Fixes
   - GPU の読み出し：`var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();`
   - 画像の読み込み：`await loader.DownloadImage(url, material, this, textureInfo).ToUniTask();`
   - `VRCTween`：`await VRCTween.TweenLocalPosition(door, to, 1f, VRCTweenEase.OutQuad).ToUniTask();`
-  - 文字列の読み込み：`var d = await this.LoadUrlAsync(url);`
+  - 文字列の読み込み：`var d = await this.LoadStringAsync(url);`
   - 同期（Manual のクラスだけ）：`var r = await this.RequestSerializationAsync();`
 
   値は要求・読み込み・同期の結果そのものです。自分で書いた完了のイベント（`OnAsyncGpuReadbackComplete`・`OnPostSerialization` など）も動きます。文の `await`・`UniTask.WhenAll`・`WhenAny`・`UniTask` の変数・フィールドで使えます。`ToUniTask()` は新しい Runtime のアセンブリ `UdonSharpPlus.Runtime` にあります。
 - タイムアウト：`cts.CancelAfter(ミリ秒)`・`new CancellationTokenSource(ミリ秒)`（`TimeSpan` も）・`CancellationTokenSource.CreateLinkedTokenSource(...)`。
-- 上の待ちに `CancellationToken` を渡せます（`await this.LoadUrlAsync(url, cts.Token);`）。完了が来ない待ちを止められます。
+- 上の待ちに `CancellationToken` を渡せます（`await this.LoadStringAsync(url, cts.Token);`）。完了が来ない待ちを止められます。
 - `UniTask.WhenAll`・`WhenAny` に、値を返す async メソッドと返さないものを混ぜられるようにしました。
 
 直したもの

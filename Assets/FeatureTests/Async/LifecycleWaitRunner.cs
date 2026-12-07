@@ -171,7 +171,7 @@ namespace FeatureTests.Async
             _log += (rg.events > 0 && rg.resumed == 0 ? "rg" : "rg failed " + State(rg)) + ";";
 
             // 破棄したものの読み込みのあとでも、このビヘイビアの待ちは続く
-            var s = await this.LoadUrlAsync(license);
+            var s = await this.LoadStringAsync(license);
             var g = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
             bool destroyed = true;
             for (int i = 0; i < doomed.Length; i++)

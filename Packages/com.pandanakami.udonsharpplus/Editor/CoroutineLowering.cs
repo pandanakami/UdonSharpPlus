@@ -146,7 +146,7 @@ namespace UdonSharpPlus
         /// <summary>AsyncLowering が、await X.ToUniTask() の待ちに書く yield return __co_wx(x, "種類")（#295）</summary>
         private static readonly string[] ExternalMarker = { "__co_wx" };
 
-        /// <summary>AsyncLowering が、this.LoadUrlAsync(url) などの受け取り券を作るのに書く __co_sl(url)・__co_ser()（#293・#294）と、その種類</summary>
+        /// <summary>AsyncLowering が、this.LoadStringAsync(url) などの受け取り券を作るのに書く __co_sl(url)・__co_ser()（#293・#294）と、その種類</summary>
         private static readonly ExternalWaits.Kind[] TicketKinds = ExternalWaits.Kinds.Where(k => k.CreateMethod != null).ToArray();
         private static readonly string[] TicketMarker = TicketKinds.Select(k => k.CreateMethod).ToArray();
 
@@ -230,7 +230,7 @@ namespace UdonSharpPlus
                     foreach (InvocationExpressionSyntax wx in OwnNodes(c.Class).OfType<InvocationExpressionSyntax>())
                         if (ExternalKey(wx) is string key)
                             c.Work.Externals.Add(key);
-                // this.LoadUrlAsync(url) などの受け取り券（#293・#294）。WhenAny だけで待つと __co_wx がないので、券を作る呼び出しでも見る
+                // this.LoadStringAsync(url) などの受け取り券（#293・#294）。WhenAny だけで待つと __co_wx がないので、券を作る呼び出しでも見る
                 if (MayContain(c.Class, TicketMarker))
                     foreach (InvocationExpressionSyntax made in OwnNodes(c.Class).OfType<InvocationExpressionSyntax>())
                         if (made.Expression is IdentifierNameSyntax n && TicketKinds.FirstOrDefault(k => k.CreateMethod == n.Identifier.ValueText) is ExternalWaits.Kind tk)
@@ -889,7 +889,7 @@ namespace UdonSharpPlus
                         yield return member;
                 if (_work.Externals.Contains("string"))
                 {
-                    // this.LoadUrlAsync(url)（#293）：受け取り券 object[] { url, 結果 } を作って LoadUrl を呼び、まだ結果の来ていない券の一覧に入れる
+                    // this.LoadStringAsync(url)（#293）：受け取り券 object[] { url, 結果 } を作って LoadUrl を呼び、まだ結果の来ていない券の一覧に入れる
                     yield return "private object[] __co_slq = new object[4]; private int __co_sln;";
                     yield return "protected object[] __co_sl(global::VRC.SDKBase.VRCUrl u) { object[] t = new object[2]; t[0] = u; "
                                  + "if (__co_sln == __co_slq.Length) { object[] g = new object[__co_sln * 2]; for (int i = 0; i < __co_sln; i++) g[i] = __co_slq[i]; __co_slq = g; } "
