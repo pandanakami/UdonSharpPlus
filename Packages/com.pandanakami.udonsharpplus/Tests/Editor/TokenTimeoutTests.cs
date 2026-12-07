@@ -57,10 +57,10 @@ namespace UdonSharpPlus.Tests
                 "public void B() { _cts.CancelAfter(TimeSpan.FromSeconds(sec)); }\n" +
                 "public void C() { _cts.CancelAfter(-1); }\n" +
                 "public void D() { _cts.CancelAfter(Timeout.Infinite); }");
-            StringAssert.Contains($"_cts[1] = {Now} + (500);", code);
-            StringAssert.Contains($"_cts[1] = {Now} + (int)(((float)(sec)) * 1000f);", code);
-            Assert.That(System.Text.RegularExpressions.Regex.Matches(code, @"_cts\[1\] = 0;").Count, Is.EqualTo(2), "-1（Timeout.Infinite）は期限なし\n" + code);
-            StringAssert.Contains($"if ((_cts == null || _cts[0] == 0 && (_cts[1] == 0 || {Now} < _cts[1]))) _cts[1] =", code);
+            StringAssert.Contains($"_cts[0][1] = {Now} + (500);", code);
+            StringAssert.Contains($"_cts[0][1] = {Now} + (int)(((float)(sec)) * 1000f);", code);
+            Assert.That(System.Text.RegularExpressions.Regex.Matches(code, @"_cts\[0\]\[1\] = 0;").Count, Is.EqualTo(2), "-1（Timeout.Infinite）は期限なし\n" + code);
+            StringAssert.Contains($"if ((_cts == null || _cts[0][0] == 0 && (_cts[0][1] == 0 || {Now} < _cts[0][1]) && (_cts.Length == 1 || __co_tkl_TtUse(_cts)))) _cts[0][1] =", code);
             StringAssert.DoesNotContain("CancelAfter", code);
         }
 
@@ -71,9 +71,9 @@ namespace UdonSharpPlus.Tests
                 "private CancellationTokenSource _a = new CancellationTokenSource(1000);\n" +
                 "private CancellationTokenSource _b = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));\n" +
                 "private CancellationTokenSource _c = new CancellationTokenSource(-1);");
-            StringAssert.Contains($"int[] _a = new int[] {{ 0, {Now} + (1000) }};", code);
-            StringAssert.Contains($"int[] _b = new int[] {{ 0, {Now} + (int)(((250) / 1000f) * 1000f) }};", code);
-            StringAssert.Contains("int[] _c = new int[2];", code);
+            StringAssert.Contains($"int[][] _a = new int[][] {{ new int[] {{ 0, {Now} + (1000) }} }};", code);
+            StringAssert.Contains($"int[][] _b = new int[][] {{ new int[] {{ 0, {Now} + (int)(((250) / 1000f) * 1000f) }} }};", code);
+            StringAssert.Contains("int[][] _c = new int[][] { new int[2] };", code);
         }
 
         [Test]
@@ -82,8 +82,8 @@ namespace UdonSharpPlus.Tests
             string code = Lowered(nameof(IsCancellationRequestedAndWaitsSeeTheDeadline), Fields +
                 "public bool Stopped() { return _cts.IsCancellationRequested; }\n" +
                 "public async UniTask Run() { _cts.Token.ThrowIfCancellationRequested(); await UniTask.Yield(_cts.Token); n = 1; }");
-            StringAssert.Contains($"return !(_cts == null || _cts[0] == 0 && (_cts[1] == 0 || {Now} < _cts[1]));", code);
-            StringAssert.Contains($"if (!((_cts) == null || (_cts)[0] == 0 && ((_cts)[1] == 0 || {Now} < (_cts)[1]))) {{ __co_tk(__s);", code);
+            StringAssert.Contains($"return !(_cts == null || _cts[0][0] == 0 && (_cts[0][1] == 0 || {Now} < _cts[0][1]) && (_cts.Length == 1 || __co_tkl_TtUse(_cts)));", code);
+            StringAssert.Contains($"if (!((_cts) == null || (_cts)[0][0] == 0 && ((_cts)[0][1] == 0 || {Now} < (_cts)[0][1]) && ((_cts).Length == 1 || __co_tkl_TtUse((_cts))))) {{ __co_tk(__s);", code);
         }
 
         [Test]
@@ -93,17 +93,45 @@ namespace UdonSharpPlus.Tests
                 "public void A() { var c = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken); c.CancelAfter(100); _cts = c; }\n" +
                 "public void B() { _cts = CancellationTokenSource.CreateLinkedTokenSource(this.GetCancellationTokenOnDestroy(), CancellationToken.None); }\n" +
                 "public void C() { _cts = CancellationTokenSource.CreateLinkedTokenSource(default, destroyCancellationToken); }");
-            StringAssert.Contains("var c = new int[2];", code);
-            Assert.That(System.Text.RegularExpressions.Regex.Matches(code, @"_cts = new int\[2\];").Count, Is.EqualTo(3), "フィールドの初期化子と B・C\n" + code);
+            StringAssert.Contains("var c = new int[][] { new int[2] };", code);
+            Assert.That(System.Text.RegularExpressions.Regex.Matches(code, @"_cts = new int\[\]\[\] \{ new int\[2\] \};").Count, Is.EqualTo(3), "フィールドの初期化子と B・C\n" + code);
             StringAssert.DoesNotContain("CreateLinkedTokenSource", code);
         }
 
         [Test]
-        public void LinkingYourOwnTokensIsAnError()
+        public void LinkingYourOwnTokensAddsTheParentsStates()
         {
-            // 自分で作ったトークン同士をつなぐ形は #300
-            AssertError(Fields + "public void A() { var c = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, destroyCancellationToken); }", "CreateLinkedTokenSource でつなげるのは", BodyLine + 4);
-            AssertError(Fields + "public void A(CancellationToken t) { var c = CancellationTokenSource.CreateLinkedTokenSource(t); }", "CreateLinkedTokenSource でつなげるのは", BodyLine + 4);
+            // 自分で作ったトークン・引数のトークンをつなぐ（#300）：自分の状態に、親の状態（親の親も）を足す。止まらないトークンは飛ばす
+            string code = Lowered(nameof(LinkingYourOwnTokensAddsTheParentsStates), Fields +
+                "public void A() { var c = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, destroyCancellationToken); c.Cancel(); }\n" +
+                "public async UniTask B(CancellationToken t, CancellationToken u) { var c = CancellationTokenSource.CreateLinkedTokenSource(t, u); c.CancelAfter(100); await UniTask.Yield(c.Token); }");
+            StringAssert.Contains("var c = __co_tka_TtUse(new int[][] { new int[2] }, (_cts)); c[0][0] = 1;", code);
+            StringAssert.Contains("__co_tka_TtUse(__co_tka_TtUse(new int[][] { new int[2] }, t), u)", code);
+            StringAssert.Contains("private int[][] __co_tka_TtUse(int[][] a, int[][] b) { if (b == null) return a;", code);
+            StringAssert.Contains("private bool __co_tkl_TtUse(int[][] c) {", code);
+            StringAssert.DoesNotContain("CreateLinkedTokenSource", code);
+        }
+
+        [Test]
+        public void BaseAndDerivedClassesEachGetTheirOwnHelpers()
+        {
+            // 補助メソッドはクラスごとの名前なので、継承の組の両方がトークンを使っても重ならない（U# のコンパイルまで通す）
+            CompileResult r = UdonSharpTestCompiler.Compile(
+                new TestSource("TtBase.cs", Head + "public class TtBase : UdonSharpBehaviour\n{\n"
+                    + "protected async UniTask Wait(CancellationToken t) { await UniTask.Delay(1000, cancellationToken: t); }\n"
+                    + "public bool Stopped(CancellationToken t) { return t.IsCancellationRequested; }\n}"),
+                new TestSource("TtDerived.cs", Head + "public class TtDerived : TtBase\n{\n"
+                    + "private CancellationTokenSource _cts = new CancellationTokenSource();\n"
+                    + "public async UniTask Run() { var c = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, destroyCancellationToken); c.CancelAfter(500); await Wait(c.Token); await UniTask.Yield(c.Token); }\n}"));
+            Assert.That(r.Diagnostics.Where(d => d.StartsWith("Error")), Is.Empty, string.Join("\n", r.Diagnostics));
+        }
+
+        [Test]
+        public void TokensThatAreNeverLinkedNeedNoLinkHelper()
+        {
+            string code = Lowered(nameof(TokensThatAreNeverLinkedNeedNoLinkHelper), Fields + "public async UniTask B() { await UniTask.Yield(_cts.Token); }");
+            StringAssert.Contains("private bool __co_tkl_TtUse(int[][] c) {", code);
+            StringAssert.DoesNotContain("__co_tka_", code);
         }
 
         [Test]
@@ -142,7 +170,7 @@ namespace UdonSharpPlus.Tests
             string code = Lowered(nameof(LoadUrlAsyncAndRequestSerializationAsyncCheckTheTokenBeforeStarting), Fields +
                 "public async UniTask Load() { var d = await this.LoadUrlAsync(url, _cts.Token); n = d.ErrorCode; }\n" +
                 "public async UniTask Save(CancellationToken token) { var r = await this.RequestSerializationAsync(token); flag = r.success; }");
-            int check = code.IndexOf("int[] __ct", System.StringComparison.Ordinal);
+            int check = code.IndexOf("int[][] __ct", System.StringComparison.Ordinal);
             int load = code.IndexOf("= __co_sl(url);", System.StringComparison.Ordinal);
             Assert.That(check, Is.GreaterThanOrEqualTo(0).And.LessThan(load), "止まっていたら、読み込みを頼まない\n" + code);
             StringAssert.DoesNotContain("__co_wx(__s,", code);
@@ -182,7 +210,7 @@ namespace UdonSharpPlus.Tests
                 "  await UniTask.WhenAll(_t, Dummy());\n" +
                 "  n = r.width + d.ErrorCode;\n" +
                 "}");
-            StringAssert.Contains("private int[] _t__ct;", code);
+            StringAssert.Contains("private int[][] _t__ct;", code);
             StringAssert.Contains("_t = __co_sl(url); _t__ct = (_cts);", code);
             StringAssert.Contains("_t = __co_sl(url); _t__ct = null;", code);
             StringAssert.Contains("t__ct = (_cts);", code);

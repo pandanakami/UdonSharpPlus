@@ -9,7 +9,7 @@ using VRC.SDKBase;
 
 namespace FeatureTests.Async
 {
-    // #296 のパネル：CancellationToken のタイムアウト（CancelAfter・new CancellationTokenSource(時間)・止まらないトークンにつなぐ CreateLinkedTokenSource）と、
+    // #296・#300 のパネル：CancellationToken のタイムアウト（CancelAfter・new CancellationTokenSource(時間)・止まらないトークンにつなぐ CreateLinkedTokenSource）と、
     // ToUniTask・RequestSerializationAsync にトークンを渡して、完了が来ない待ちを止める形を見る。
     // 完了が来ない待ちは、終わらない tween（SetLoops(-1)）と、エディタの同期（ClientSim は OnPostSerialization を呼ばない。#294）を使う。
     // RequestSerializationAsync は Manual のクラスだけで使えるので、このクラスも Manual
@@ -27,8 +27,10 @@ namespace FeatureTests.Async
         // inf：CancelAfter(-1) で期限なしに戻る（Cancel() は効く）。lnk：CreateLinkedTokenSource(destroyCancellationToken) に CancelAfter。
         // 止める待ち（どれも続きが動かない）：tw（終わらない tween の ToUniTask(token)）・ser（RequestSerializationAsync(token)）・
         // pre（もう止まったトークン。終わった tween でも続かない）・wa（WhenAll）・wy（WhenAny）・var（UniTask の変数）・fd（UniTask のフィールド）。
-        // 止まらずに続く：tw2（時間内に終わる tween）・wa2（WhenAll に時間内に終わる 2 つ）・dct（destroyCancellationToken を渡した tween）
-        private const string Expected = "ca;src;ow;inf;lnk;tw;ser;pre;wa;wy;var;fd;tw2;wa2;dct;";
+        // 止まらずに続く：tw2（時間内に終わる tween）・wa2（WhenAll に時間内に終わる 2 つ）・dct（destroyCancellationToken を渡した tween）。
+        // 自分で作ったトークンをつなぐ（#300）：lp（親の Cancel() で子も止まり、子の Cancel() は親に伝わらない）・la（つないだあとの親の CancelAfter で、子のトークンつきの Delay も止まる）・
+        // lg（親の親の Cancel() で、孫も止まる）・larg（引数のトークンにタイムアウトを足す。止まらないトークンを渡しても、自分のタイムアウトで止まる）
+        private const string Expected = "ca;src;ow;inf;lnk;tw;ser;pre;wa;wy;var;fd;tw2;wa2;dct;lp;la;lg;larg;";
         private const string Name = "#296 CancelAfter / ToUniTask(token)";
 
         public Text display;
@@ -36,7 +38,7 @@ namespace FeatureTests.Async
         [UdonSynced] public int value;
 
         private string _log = "";
-        private bool _delayed, _tw, _ser, _pre, _wa, _wy, _var, _fd;
+        private bool _delayed, _tw, _ser, _pre, _wa, _wy, _var, _fd, _la, _arg1, _arg2;
         private UniTask _ft;
 
         // エディタの Play では、C# の側（プロキシ）の Start も動く。紛らわしいので、Udon のときだけ動かす
@@ -69,11 +71,21 @@ namespace FeatureTests.Async
         private async UniTask WaitVar(VRCTweenHandle h, CancellationToken token) { var t = h.ToUniTask(token); await t; _var = true; }
         private async UniTask WaitField() { await _ft; _fd = true; }
         private async UniTask Short() { await UniTask.Yield(); }
+        private async UniTask DelayLinked(CancellationToken token) { await UniTask.Delay(5000, cancellationToken: token); _la = true; }
+
+        // 引数のトークンに、自分のタイムアウト（200 ms）を足して、終わらない tween を待つ（UniTask でよく見る書き方。#300）
+        private async UniTask WithTimeout(VRCTweenHandle h, CancellationToken token, bool first)
+        {
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            cts.CancelAfter(200);
+            await h.ToUniTask(cts.Token);
+            if (first) _arg1 = true; else _arg2 = true;
+        }
 
         private async UniTask Main()
         {
             _log = "";
-            _delayed = _tw = _ser = _pre = _wa = _wy = _var = _fd = false;
+            _delayed = _tw = _ser = _pre = _wa = _wy = _var = _fd = _la = _arg1 = _arg2 = false;
             resultReady = false;
             await UniTask.Yield();
 
@@ -148,6 +160,38 @@ namespace FeatureTests.Async
             VRCTweenHandle s4 = Make(0.1f);
             await s4.ToUniTask(destroyCancellationToken);
             _log += (s4.IsActive ? "dct active" : "dct") + ";";
+
+            // 自分で作ったトークンをつなぐ（#300）
+            var p1 = new CancellationTokenSource();
+            var k1 = CancellationTokenSource.CreateLinkedTokenSource(p1.Token);
+            var p2 = new CancellationTokenSource();
+            var k2 = CancellationTokenSource.CreateLinkedTokenSource(p2.Token, destroyCancellationToken);
+            bool fresh = !k1.IsCancellationRequested && !k2.IsCancellationRequested;
+            p1.Cancel();
+            k2.Cancel();
+            _log += (fresh && k1.IsCancellationRequested && k2.IsCancellationRequested && !p2.IsCancellationRequested ? "lp" : "lp failed") + ";";
+
+            var p3 = new CancellationTokenSource();
+            var k3 = CancellationTokenSource.CreateLinkedTokenSource(p3.Token);
+            DelayLinked(k3.Token).Forget();
+            p3.CancelAfter(150);
+            await UniTask.Delay(400);
+            _log += (k3.IsCancellationRequested && !_la ? "la" : "la failed") + ";";
+
+            var g = new CancellationTokenSource();
+            var gp = CancellationTokenSource.CreateLinkedTokenSource(g.Token);
+            var gc = CancellationTokenSource.CreateLinkedTokenSource(new CancellationTokenSource().Token, gp.Token);
+            before = gc.IsCancellationRequested;
+            g.Cancel();
+            _log += (!before && gc.IsCancellationRequested && gp.IsCancellationRequested ? "lg" : "lg failed") + ";";
+
+            var outer = new CancellationTokenSource();
+            VRCTweenHandle a1 = Forever(), a2 = Forever();
+            WithTimeout(a1, outer.Token, true).Forget();
+            WithTimeout(a2, destroyCancellationToken, false).Forget();
+            await UniTask.Delay(600);
+            _log += (!_arg1 && !_arg2 && a1.IsActive && a2.IsActive && !outer.IsCancellationRequested ? "larg" : "larg failed " + _arg1 + _arg2) + ";";
+            a1.Kill(); a2.Kill();
 
             Report();
         }

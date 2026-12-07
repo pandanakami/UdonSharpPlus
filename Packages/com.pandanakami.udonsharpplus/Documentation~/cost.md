@@ -187,7 +187,8 @@ UdonSharp Plus の機能は、書き換えたあと、UdonSharp で書けるコ�
 | `await UniTask.WhenAll(A(), B());`（子が `Yield` を 1 回待つ） | 全体で 3 回・約 65 B（子の開始・再開を含む） |
 | **待っている間の毎フレーム**：`UniTask.DelayFrame(n)`・`UniTask.Delay(...)` | 待っているものごとに 1 回・約 20 B（数え直す変数のボックス化） |
 | **待っている間の毎フレーム**：`UniTask.WhenAny(A(), B())` | 待っている `WhenAny` ごとに 2 回・約 40 B（子を見張る番号のボックス化。上の `DelayFrame` などの子の分は別） |
-| **`CancellationToken`**：`new CancellationTokenSource()`・`new CancellationTokenSource(時間)`・`CreateLinkedTokenSource(destroyCancellationToken)` | 1 回（`int[2]`。キャンセルの印と、`CancelAfter` の期限）。`int[1]` だったときは約 32 B。`Cancel()`・`CancelAfter()` は確保なし |
+| **`CancellationToken`**：`new CancellationTokenSource()`・`new CancellationTokenSource(時間)` | 2 回（自分の状態の `int[2]`（キャンセルの印と、`CancelAfter` の期限）と、それを入れる `int[][]`（つないだときに親の状態を並べる））。`int[1]` 1 つだったときは約 32 B。`Cancel()`・`CancelAfter()` は確保なし |
+| **`CancellationToken`**：`CreateLinkedTokenSource(…)` | 上の 2 回に、自分で作ったトークンを 1 つつなぐごとに 1 回（並べ直す `int[][]`）。止まらないトークン（`destroyCancellationToken` など）は確保なし。止まったかを見るたびに、つないだものの状態も見る（補助メソッドの呼び出し 1 回と、つないだ数のループ） |
 | **待っている間の毎フレーム**：トークンつきの `Delay`・`Yield`・`DelayFrame`・`WaitUntil`・`WaitWhile` | 待っているものごとに 約 1 回・約 26 B（毎フレーム、キャンセルを見るため。1000 個で、1 フレームに 約 1100 回・約 26 KB。トークンなしの `Delay` は、毎フレームの確保なし） |
 | **待っている間の毎フレーム**：トークンつきの `X.ToUniTask(token)`・`LoadUrlAsync(url, token)`・`RequestSerializationAsync(token)` | トークンつきの `Yield` と同じ形（毎フレーム、終わったかとキャンセルを見るため）。トークンなし・止まらないトークンは、完了のイベントで再開するので、毎フレームの確保なし |
 

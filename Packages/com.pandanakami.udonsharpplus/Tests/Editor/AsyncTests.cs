@@ -345,11 +345,11 @@ async UniTask<int> Add(int x, int y) { await UniTask.Yield(); return x + y; }");
         public void CancellationTokensBecomeIntArrays()
         {
             string code = Lowered("Token", TokenUse);
-            Assert.That(code, Does.Not.Contain("CancellationToken"), "トークンの型は、すべて int[] になる");
-            Assert.That(code, Does.Contain("new int[2]"), "new CancellationTokenSource() は、キャンセル済みかと期限（#296）を持つ int[2]");
-            Assert.That(code, Does.Contain("_cts[0] = 1"), "Cancel() はフラグを立てる");
+            Assert.That(code, Does.Not.Contain("CancellationToken"), "トークンの型は、すべて int[][] になる");
+            Assert.That(code, Does.Contain("new int[][] { new int[2] }"), "new CancellationTokenSource() は、キャンセル済みかと期限（#296）を持つ int[2] を、親を並べる int[][]（#300）に入れたもの");
+            Assert.That(code, Does.Contain("_cts[0][0] = 1"), "Cancel() はフラグを立てる");
             Assert.That(code, Does.Contain("__co_tk(__s)"), "キャンセルで終わるとき、待っている親も終わらせる印を付ける");
-            Assert.That(code, Does.Contain("int[] token = null").Or.Contain("int[] token"), "async メソッドの引数");
+            Assert.That(code, Does.Contain("int[][] token = null").Or.Contain("int[][] token"), "async メソッドの引数");
             Assert.That(code, Does.Not.Contain("Dispose"), "Dispose() は何もしない");
         }
 
@@ -396,7 +396,6 @@ async UniTask<int> Add(int x, int y) { await UniTask.Yield(); return x + y; }");
             // async のメソッドが 1 つもないと、この段は何もしないので、足しておく
             string head = "async UniTask Dummy() { await UniTask.Yield(); }\nprivate CancellationTokenSource _cts = new CancellationTokenSource();\n";
             AssertError(head + "void Start() { _cts.Token.Register(() => { }); }", "Register は未対応", BodyLine + 2);
-            AssertError(head + "void Start() { var l = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token); }", "CreateLinkedTokenSource でつなげるのは", BodyLine + 2);
             AssertError("async UniTask Dummy() { await UniTask.Yield(); }\nvoid Start() { var c = new CancellationToken(true); }", "new CancellationToken(...)", BodyLine + 1);
             AssertError(head + "void Start() { _cts.Cancel(true); }", "Cancel(bool) は未対応", BodyLine + 2);
             AssertError(head + "void Start() { _cts?.Cancel(); }", "?. （null 条件演算子） は未対応", BodyLine + 2);
