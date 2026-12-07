@@ -23,12 +23,18 @@ namespace FeatureTests.Async
 
         // i0〜i6：種類 0〜6 を待っている途中で非アクティブにすると、完了が来ても続かない。もう一度アクティブにしても続かず、待ち直すと最後まで動く。
         // d0〜d6：種類 0〜6 を待っている途中でビヘイビアを無効にしても、完了で続く。
-        // rs・rg：文字列・GPU を待っている途中で非アクティブにしてすぐアクティブに戻し、完了が来ない同期を待ち始める。古い待ちの完了が来ても、
+        // rs・rg：文字列・GPU を待っている途中で非アクティブにしてすぐアクティブに戻し、長い tween（300 秒）を待ち始める。古い待ちの完了が来ても、
         //         新しい待ち（同じコルーチンの枠を使い回しうる）は続かない。
         // x：文字列・画像・GPU・tween・destroyCancellationToken を渡した文字列を待っている途中で破棄しても、このビヘイビアの読み込み・GPU の待ちは続く
+        // 同期の種類（4〜6）は、エディタ（SerializationSim）だけで見る。Instantiate したものは、VRChat では同期しない（#302）
+#if UNITY_EDITOR
         private const string Expected = "i0;i1;i2;i3;i4;i5;i6;d0;d1;d2;d3;d4;d5;d6;rs;rg;x;";
-        private const string Name = "#301 inactive / disabled / destroy";
         private const int Kinds = 7;
+#else
+        private const string Expected = "i0;i1;i2;i3;d0;d1;d2;d3;rs;rg;x;";
+        private const int Kinds = 4;
+#endif
+        private const string Name = "#301 inactive / disabled / destroy";
 
         public Text display;
         public WaitWorker worker;

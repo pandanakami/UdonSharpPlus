@@ -16,9 +16,6 @@ namespace FeatureTests.Async
     [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
     public class WaitWorker : UdonSharpBehaviour
     {
-        // SerializationSim が読む：true の間に頼んだ同期は、完了が来ない
-        [HideInInspector] public bool holdSync;
-
         public Texture tex;
         public VRCUrl image;
         public VRCUrl license;
@@ -43,7 +40,7 @@ namespace FeatureTests.Async
         public override void OnPostSerialization(SerializationResult result) { events++; }
 
         // 種類：0 文字列・1 画像・2 GPU・3 tween（0.5 秒）・4 同期・5 トークンつきの同期（毎フレーム見る待ち）・6 WhenAll（GPU と同期）・
-        // 7 destroyCancellationToken を渡した文字列・8 完了が来ない同期（holdSync）
+        // 7 destroyCancellationToken を渡した文字列・8 長い tween（300 秒。古い待ちの完了が来ても、これは続かないことを見る）
         public void Begin(int kind)
         {
             Run(kind).Forget();
@@ -92,9 +89,7 @@ namespace FeatureTests.Async
             }
             else
             {
-                holdSync = true;
-                value++;
-                await this.RequestSerializationAsync();
+                await VRCTween.TweenPosition(target, target.transform.position, 300f, VRCTweenEase.Linear).ToUniTask();
             }
             resumed++;
         }

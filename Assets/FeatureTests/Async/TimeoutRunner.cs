@@ -11,7 +11,7 @@ namespace FeatureTests.Async
 {
     // #296・#300 のパネル：CancellationToken のタイムアウト（CancelAfter・new CancellationTokenSource(時間)・止まらないトークンにつなぐ CreateLinkedTokenSource）と、
     // ToUniTask・RequestSerializationAsync にトークンを渡して、完了が来ない待ちを止める形を見る。
-    // 完了が来ない待ちは、終わらない tween（SetLoops(-1)）と、エディタの同期（ClientSim は OnPostSerialization を呼ばない。#294）を使う。
+    // 完了が来ない待ちは、終わらない tween（SetLoops(-1)）を使う。同期は VRChat ではすぐ終わるので、終わらない tween と WhenAll に並べて止める（#302）。
     // RequestSerializationAsync は Manual のクラスだけで使えるので、このクラスも Manual
     [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
     public class TimeoutRunner : UdonSharpBehaviour
@@ -64,7 +64,7 @@ namespace FeatureTests.Async
 
         private async UniTask DelayLong(CancellationToken token) { await UniTask.Delay(5000, cancellationToken: token); _delayed = true; }
         private async UniTask WaitTween(VRCTweenHandle h, CancellationToken token) { await h.ToUniTask(token); _tw = true; }
-        private async UniTask WaitSync(CancellationToken token) { value++; await this.RequestSerializationAsync(token); _ser = true; }
+        private async UniTask WaitSync(VRCTweenHandle h, CancellationToken token) { value++; await UniTask.WhenAll(this.RequestSerializationAsync(token), h.ToUniTask(token)); _ser = true; }
         private async UniTask WaitDone(VRCTweenHandle h, CancellationToken token) { await h.ToUniTask(token); _pre = true; }
         private async UniTask WaitAll(VRCTweenHandle h, CancellationToken token) { await UniTask.WhenAll(h.ToUniTask(token), Short()); _wa = true; }
         private async UniTask WaitAny(VRCTweenHandle a, VRCTweenHandle b, CancellationToken token) { await UniTask.WhenAny(a.ToUniTask(token), b.ToUniTask()); _wy = true; }
@@ -128,9 +128,9 @@ namespace FeatureTests.Async
             stop.CancelAfter(200);
             var done = new CancellationTokenSource();
             done.Cancel();
-            VRCTweenHandle f1 = Forever(), f2 = Forever(), f3 = Forever(), f4 = Forever(), f5 = Forever(), f6 = Forever();
+            VRCTweenHandle f1 = Forever(), f2 = Forever(), f3 = Forever(), f4 = Forever(), f5 = Forever(), f6 = Forever(), f7 = Forever();
             WaitTween(f1, stop.Token).Forget();
-            WaitSync(stop.Token).Forget();
+            WaitSync(f7, stop.Token).Forget();
             WaitDone(Make(0.05f), done.Token).Forget();
             WaitAll(f2, stop.Token).Forget();
             WaitAny(f3, f4, stop.Token).Forget();
@@ -146,7 +146,7 @@ namespace FeatureTests.Async
             _log += (_wy ? "wy resumed" : "wy") + ";";
             _log += (_var ? "var resumed" : "var") + ";";
             _log += (_fd ? "fd resumed" : "fd") + ";";
-            f1.Kill(); f2.Kill(); f3.Kill(); f4.Kill(); f5.Kill(); f6.Kill();
+            f1.Kill(); f2.Kill(); f3.Kill(); f4.Kill(); f5.Kill(); f6.Kill(); f7.Kill();
 
             // 時間内に終わるものは、ふつうに続く
             var later = new CancellationTokenSource();

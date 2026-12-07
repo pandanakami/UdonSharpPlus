@@ -14,7 +14,7 @@ namespace FeatureTests.Async
 {
     // #301 のパネル：#290 の待ち（GPU の読み出し・画像・文字列・同期・tween）の組み合わせと、タイムアウト（CancelAfter）・Cancel() で止める形を見る。
     // 同期は、エディタの Play のときだけ SerializationSim が次のフレームに OnPostSerialization を呼ぶ（ClientSim は呼ばない。#294）。
-    // holdSync が true の間に頼んだ同期は、SerializationSim が捨てるので、完了が来ない（止める形の確かめに使う）。
+    // 完了が来ない待ちは、終わらない tween（SetLoops(-1)）を使う。同期は VRChat ではすぐ終わるので、止める形では終わらない tween と並べる（#302。エディタと実機で同じ期待）。
     // 画像・文字列は、#292・#293 と同じく、このリポジトリのファイルを読む（ネットが要る。読み込みは 5 秒に 1 回なので、ネットを使う行は少なめ）
     [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
     public class MixedWaitRunner : UdonSharpBehaviour
@@ -24,12 +24,9 @@ namespace FeatureTests.Async
         [HideInInspector] public bool resultOk;
         [HideInInspector] public string resultName = "";
         [HideInInspector] public string resultText = "";
-        // SerializationSim が読む：true の間に頼んだ同期は、完了が来ない
-        [HideInInspector] public bool holdSync;
-
         // 組み合わせ：all（4 種類を 1 つの WhenAll。値の取り違えなし）・seq（順に待つ）・any（WhenAny の番号）・vf（変数・フィールドに入れて WhenAll）。
-        // タイムアウト：to（WhenAll 全体に 1 つのタイムアウト。完了が来ない同期を含むので止まる）・to2（時間内に終わる）・
-        // tay（WhenAny のトークンつきの子が時間切れで止まると、ほかを待たずに止まる）・tay2（ほかの子が先に終わる）・targ（引数のトークンにタイムアウトを足す）。
+        // タイムアウト：to（WhenAll 全体に 1 つのタイムアウト。終わらない tween を含むので止まる）・to2（時間内に終わる）・
+        // tay（WhenAny のトークンつきの子が時間切れで止まると、ほかを待たずに止まる）・tay2（トークンつきの同期の子が、時間内に tween より先に終わる）・targ（引数のトークンにタイムアウトを足す）。
         // Cancel()：cg・ci・cs・cr・ct（GPU・画像・文字列・同期・tween を待ち始めてすぐ Cancel() すると、完了が来ても続かない）・
         // cw（WhenAll の途中で Cancel()）・cy（WhenAny の 1 つの子のトークンだけ Cancel()）・cp（親の Cancel() で、つないだ子のトークンの待ちも止まる）・
         // cn（Cancel() のあと、作り直したトークンで待つと最後まで動く）・cb（CancelAfter の期限の前の Cancel() で、すぐ止まる）
@@ -67,6 +64,9 @@ namespace FeatureTests.Async
         private VRCTweenHandle Make(float seconds) =>
             VRCTween.TweenPosition(gameObject, transform.position, seconds, VRCTweenEase.Linear);
 
+        // 終わらない tween（完了が来ない待ち）。行の終わりに Kill する
+        private VRCTweenHandle Forever() => Make(0.3f).SetLoops(-1, VRCTweenLoopType.Restart);
+
         // GPU の読み出しは、終わった（done）ことだけを見る。エディタが前面にないと Game ビューが描かれず、読み出しが hasError で終わることがあるため
         // （VRCAsyncGPUReadback の作りによる。値の中身は #295 のパネルで見る）
         private bool IsTex(VRCAsyncGPUReadbackRequest r) => r != null && r.done;
@@ -75,28 +75,27 @@ namespace FeatureTests.Async
         private bool IsLicense(IVRCStringDownload s) => s.Url == license && s.Result != null && s.Result.StartsWith("MIT License");
 
         // ---- タイムアウト ----
-        private async UniTask AllTimeout(CancellationToken token)
+        private async UniTask AllTimeout(VRCTweenHandle f, CancellationToken token)
         {
             value++;
-            await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(token), Make(0.1f).ToUniTask(token), this.RequestSerializationAsync(token));
+            await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(token), Make(0.1f).ToUniTask(token), this.RequestSerializationAsync(token), f.ToUniTask(token));
             _to = true;
         }
 
-        private async UniTask AnyTimeout()
+        private async UniTask AnyTimeout(VRCTweenHandle f)
         {
             var c = new CancellationTokenSource(200);
-            value++;
-            await UniTask.WhenAny(Make(0.6f).ToUniTask(), this.RequestSerializationAsync(c.Token));
+            await UniTask.WhenAny(Make(0.6f).ToUniTask(), f.ToUniTask(c.Token));
             _tay = true;
         }
 
         // 引数のトークンに、自分のタイムアウト（200 ms）を足して、混ぜた待ちを止める（#300）
-        private async UniTask LinkedWait(CancellationToken token, bool first)
+        private async UniTask LinkedWait(VRCTweenHandle f, CancellationToken token, bool first)
         {
             var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
             cts.CancelAfter(200);
             value++;
-            await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(cts.Token), this.RequestSerializationAsync(cts.Token));
+            await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(cts.Token), this.RequestSerializationAsync(cts.Token), f.ToUniTask(cts.Token));
             if (first) _arg1 = true; else _arg2 = true;
         }
 
@@ -120,10 +119,10 @@ namespace FeatureTests.Async
             _cy = true;
         }
 
-        private async UniTask WaitLinked(CancellationToken token)
+        private async UniTask WaitLinked(VRCTweenHandle f, CancellationToken token)
         {
             value++;
-            await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(token), this.RequestSerializationAsync(token));
+            await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(token), this.RequestSerializationAsync(token), f.ToUniTask(token));
             _cp = true;
         }
 
@@ -133,7 +132,6 @@ namespace FeatureTests.Async
         {
             _log = "";
             _to = _tay = _arg1 = _arg2 = _cg = _ci = _cs = _cr = _ct = _cw = _cy = _cp = _cb = false;
-            holdSync = false;
             resultReady = false;
             if (_loader != null)
                 _loader.Dispose();
@@ -155,11 +153,12 @@ namespace FeatureTests.Async
             _log += (IsTex(g2) && q2.success && !h2.IsActive ? "seq" : "seq failed " + Desc(g2) + q2.success + h2.IsActive) + ";";
 
             int i1 = await UniTask.WhenAny(Make(1f).ToUniTask(), VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask());
-            holdSync = true;
             value++;
-            int i2 = await UniTask.WhenAny(Make(0.2f).ToUniTask(), this.RequestSerializationAsync());
-            holdSync = false;
-            _log += (i1 == 1 && i2 == 0 ? "any" : "any failed " + i1 + i2) + ";";
+            int i2 = await UniTask.WhenAny(Make(1f).ToUniTask(), this.RequestSerializationAsync());
+            VRCTweenHandle fa = Forever();
+            int i3 = await UniTask.WhenAny(Make(0.2f).ToUniTask(), fa.ToUniTask());
+            fa.Kill();
+            _log += (i1 == 1 && i2 == 1 && i3 == 0 ? "any" : "any failed " + i1 + i2 + i3) + ";";
 
             var keep = new CancellationTokenSource();
             var tg = VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
@@ -170,13 +169,13 @@ namespace FeatureTests.Async
             _log += (IsTex(g3) && IsLicense(s3) && q3.success ? "vf" : "vf failed " + Desc(g3) + IsLicense(s3) + q3.success) + ";";
 
             // ---- タイムアウト ----
-            holdSync = true;
             var t1 = new CancellationTokenSource();
             t1.CancelAfter(300);
-            AllTimeout(t1.Token).Forget();
+            VRCTweenHandle f1 = Forever();
+            AllTimeout(f1, t1.Token).Forget();
             await UniTask.Delay(700);
+            f1.Kill();
             _log += (!_to && t1.IsCancellationRequested ? "to" : "to failed") + ";";
-            holdSync = false;
 
             var t2 = new CancellationTokenSource();
             t2.CancelAfter(3000);
@@ -185,21 +184,24 @@ namespace FeatureTests.Async
             await Make(0.1f).ToUniTask(t2.Token);
             _log += (IsTex(g4) && q4.success && !t2.IsCancellationRequested ? "to2" : "to2 failed " + Desc(g4) + q4.success + t2.IsCancellationRequested) + ";";
 
-            holdSync = true;
-            AnyTimeout().Forget();
+            VRCTweenHandle f2 = Forever();
+            AnyTimeout(f2).Forget();
             await UniTask.Delay(900);
+            f2.Kill();
             _log += (_tay ? "tay resumed" : "tay") + ";";
-            var c2 = new CancellationTokenSource(1000);
+            // トークンつきの同期の子が、時間内に（tween より先に）終わる
+            var c2 = new CancellationTokenSource(3000);
             value++;
-            int k = await UniTask.WhenAny(Make(0.2f).ToUniTask(), this.RequestSerializationAsync(c2.Token));
-            _log += (k == 0 && !c2.IsCancellationRequested ? "tay2" : "tay2 failed " + k) + ";";
+            int k = await UniTask.WhenAny(Make(1f).ToUniTask(), this.RequestSerializationAsync(c2.Token));
+            _log += (k == 1 && !c2.IsCancellationRequested ? "tay2" : "tay2 failed " + k) + ";";
 
             var outer = new CancellationTokenSource();
-            LinkedWait(outer.Token, true).Forget();
-            LinkedWait(destroyCancellationToken, false).Forget();
+            VRCTweenHandle f3 = Forever(), f4 = Forever();
+            LinkedWait(f3, outer.Token, true).Forget();
+            LinkedWait(f4, destroyCancellationToken, false).Forget();
             await UniTask.Delay(600);
+            f3.Kill(); f4.Kill();
             _log += (!_arg1 && !_arg2 && !outer.IsCancellationRequested ? "targ" : "targ failed " + _arg1 + _arg2) + ";";
-            holdSync = false;
 
             // ---- Cancel()：待ち始めてすぐ止める。完了（GPU・同期は次のフレーム）が来ても、続きは動かない ----
             var cg = new CancellationTokenSource();
@@ -240,16 +242,16 @@ namespace FeatureTests.Async
             await UniTask.Delay(800);
             _log += (_cy ? "cy resumed" : "cy") + ";";
 
-            // 親の Cancel() で、つないだ子のトークンの待ち（完了が来ない同期を含む）も止まる
-            holdSync = true;
+            // 親の Cancel() で、つないだ子のトークンの待ち（同期と終わらない tween の WhenAll）も止まる
             var parent = new CancellationTokenSource();
             var child = CancellationTokenSource.CreateLinkedTokenSource(parent.Token);
-            WaitLinked(child.Token).Forget();
+            VRCTweenHandle f5 = Forever();
+            WaitLinked(f5, child.Token).Forget();
             await UniTask.Delay(100);
             parent.Cancel();
             await UniTask.Delay(300);
+            f5.Kill();
             _log += (!_cp && child.IsCancellationRequested ? "cp" : "cp failed") + ";";
-            holdSync = false;
 
             // Cancel() のあと、作り直したトークンで待つと、最後まで動く
             var cn = new CancellationTokenSource();
