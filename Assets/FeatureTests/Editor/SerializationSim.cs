@@ -13,12 +13,12 @@ namespace FeatureTests.EditorTools
     /// （UdonBehaviour.RequestSerializationHook）、VRChat と同じく、次のフレームに 1 回の同期（OnPreSerialization のあとに OnPostSerialization）にまとめて呼ぶ。
     /// 呼ぶのは UdonBehaviour の public のメソッドで、VRChat が同期のあとに呼ぶものと同じ（引数は Udon の変数 result に入る）。
     /// シーンには何も置かない（EditorOnly のタグの GameObject は、Play に入るときに消える）。
-    /// #301 のパネル（MixedWaitRunner）も同じ。MixedWaitRunner の holdSync が true の間に頼んだ同期は捨てる（完了が来ない同期として、止める形を確かめる）
+    /// #301 のパネル（MixedWaitRunner・LifecycleWaitRunner の WaitWorker）も同じ。holdSync が true の間に頼んだ同期は捨てる（完了が来ない同期として、止める形を確かめる）
     /// </summary>
     [InitializeOnLoad]
     internal static class SerializationSim
     {
-        private static readonly HashSet<string> Programs = new HashSet<string> { "SerializationRunner", "MixedWaitRunner" };
+        private static readonly HashSet<string> Programs = new HashSet<string> { "SerializationRunner", "MixedWaitRunner", "WaitWorker" };
 
         private static readonly List<UdonBehaviour> Pending = new List<UdonBehaviour>();
         private static int _requestedFrame = -1;

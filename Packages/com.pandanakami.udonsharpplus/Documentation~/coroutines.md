@@ -57,7 +57,7 @@ public class Door : UdonSharpBehaviour
 - **ローカル関数のコルーチン**（`void Start() { IEnumerator Blink() { ... yield return null; ... } StartCoroutine(Blink()); }`）。外の変数は、C# と同じく外と共有します（`yield return` をまたいでも）。`static` のローカル関数・`static` メソッドの中のローカル関数は未対応です。文字列の `StartCoroutine("Blink")` では開始できません（Unity と同じ）
 - **ビヘイビアと GameObject の状態**（Unity と同じ）：
   - ビヘイビアを無効にしても（`enabled = false`）、止まりません
-  - GameObject を非アクティブにすると（親を非アクティブにしたときも）、すべて止まります。アクティブに戻しても再開しません
+  - GameObject を非アクティブにすると（親を非アクティブにしたときも）、すべて止まります。アクティブに戻しても再開しません。ただし、Udon の `Start` が済む前（`Instantiate`・アクティブにしてから 2 フレームほど）に非アクティブにしたときは、Udon が `OnDisable` を送らない（`Start` の前のイベントを捨てる）ので、止まりません
   - 非アクティブの GameObject では開始せず、`null` を返して、Unity と同じエラーのログを出します（`OnDisable` の中の `StartCoroutine` も同じです）
   - `Destroy` すると止まります
 - **タイミング**（Unity と同じ）：最初の `yield return` までは `StartCoroutine` の中で動きます。同じビヘイビアの中で、同じフレームに再開するものは、待ち始めた順に再開します（ビヘイビアをまたいだ順は、下の「注意」）。どの待ち方も、最低 1 フレーム待ちます
