@@ -784,9 +784,10 @@ namespace UdonSharpPlus
                     // ToUniTask の変数（#298）：中身は待つもの X。文の await X.ToUniTask() と同じ待ち
                     Use(operand);
                     string pending = string.Format(held.External.Pending, held.Handle);
-                    // トークンつきのもの（#296）を入れることがある変数は、トークン（名前 + __ct。なければ null）を見ながら毎フレーム待つ
+                    // トークンつきのもの（#296）を入れることがある変数は、トークン（名前 + __ct。なければ null）を見ながら毎フレーム待つ。
+                    // もう終わったものは、あとでトークンが止まっても続く（UniTask と同じく、完了が先。止まったかは、終わっていないときだけ見る。#301）
                     code = held.Token != null
-                        ? $"{Stop(held.Token)}{PollWait(pending, held.Token)}"
+                        ? $"if ({pending}) {Stop(held.Token)}{PollWait(pending, held.Token)}"
                         : $"if ({pending}) yield return __co_wx({held.Handle}, \"{held.External.Key}\");";
                     value = held.Result == null ? null : held.External.ValueOf(held.Handle);
                     block = true;

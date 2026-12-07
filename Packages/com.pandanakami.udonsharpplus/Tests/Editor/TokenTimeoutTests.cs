@@ -232,5 +232,34 @@ namespace UdonSharpPlus.Tests
                 "  n = d.ErrorCode + r.byteCount;\n" +
                 "}");
         }
+
+        /// <summary>
+        /// 止まったかと終わったかが同じフレームに分かったときは、終わったほうを先に見る（#301）。止まったかを見るのは、まだ終わっていないときだけ：
+        /// 文の await（毎フレームの見る前に終わったかを見直す）・UniTask の変数・フィールド（もう終わったものは、あとで止まっても続く。UniTask と同じ）・WhenAll の子。
+        /// 待ち始める前に止まっていたら、頼まない（LoadUrlAsync・RequestSerializationAsync）
+        /// </summary>
+        [Test]
+        public void CompletionIsCheckedBeforeCancellation()
+        {
+            string code = Lowered(nameof(CompletionIsCheckedBeforeCancellation), Fields +
+                "private UniTask<IVRCStringDownload> _f;\n" +
+                "public async UniTask A() { var s = await this.LoadUrlAsync(url, _cts.Token); n = s.ErrorCode; }\n" +
+                "public async UniTask C() { _f = this.LoadUrlAsync(url, _cts.Token); var s = await _f; n = s.ErrorCode; }\n" +
+                "public async UniTask D() { var t = VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(_cts.Token); var r = await t; n = r.width; }\n" +
+                "public async UniTask E() { await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(_cts.Token), this.RequestSerializationAsync(_cts.Token)); }");
+            // コルーチンの段のあとの形（状態の番号 __pc で進む）で見る。止める形は if (!(止まっていない)) { __co_tk(__s); { __co_done(__s); return; } }
+            const string Stop = @"[^;]*\) \{ __co_tk\(__s\); \{ __co_done\(__s\); return; \} \}";
+            // 文の await：頼む前に止まっていたら頼まない。1 フレーム待って戻ったら、まだ終わっていないときだけ止まったかを見る（そのあと、終わったかを見る段へ）
+            Assert.That(code, Does.Match(@"if \(!\(__ct\d+ == null" + Stop + @"\s*__xw\d+ = __co_sl\(url\);"), "頼む前\n" + code);
+            Assert.That(code, Does.Match(@"(__xw\d+) = \(object\[\]\)__s\[\d\]; if \(\1\[1\] == null\) if \(!\(__ct\d+ == null" + Stop + @"\s*__pc = \d+; continue;"), "文の await\n" + code);
+            // フィールド・変数：まだ終わっていないときだけ、止まったかを見る（もう終わったものは、トークンがあとで止まっても続く）
+            Assert.That(code, Does.Match(@"_f__ct = \(_cts\); if \(_f\[1\] == null\) if \(!\(_f__ct == null"), "フィールドの await の前\n" + code);
+            Assert.That(code, Does.Match(@"case \d+: if \(_f\[1\] == null\) if \(!\(_f__ct == null"), "フィールドの毎フレーム\n" + code);
+            Assert.That(code, Does.Match(@"t__ct = \(_cts\);\s*if \(t != null && !t\.done\) if \(!\(t__ct == null"), "変数の await の前\n" + code);
+            Assert.That(code, Does.Match(@"t__ct = \(int\[\]\[\]\)__s\[\d\]; if \(t != null && !t\.done\) if \(!\(t__ct == null"), "変数の毎フレーム\n" + code);
+            // WhenAll：全部終わったかを先に見て、まだ終わっていない子のトークンだけを見る
+            Assert.That(code, Does.Match(@"if \(!\(\((__xw\d+) != null && !\1\.done\) \|\| \((__xw\d+)\[1\] == null\)\)\) \{ __pc = \d+; continue; \}\s*"
+                + @"if \(\1 != null && !\1\.done\) if \(!\(__ct\d+ == null" + Stop + @"\s*if \(\2\[1\] == null\) if \(!\(__ct\d+ == null"), "WhenAll\n" + code);
+        }
     }
 }
