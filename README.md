@@ -13,7 +13,7 @@ It patches the UdonSharp compiler with Harmony and rewrites your source into a f
 | Feature | Examples |
 |---|---|
 | Interfaces | `class Enemy : UdonSharpBehaviour, IDamageable`, `((IDamageable)target).Damage(10)`, `is` / `as`, implementing `[NetworkCallable]` methods |
-| Plain classes<br>(not UdonSharpBehaviour)<br>*Inheritance is not supported | `new Bullet(pos)`, `b.Move(d)`, properties, static methods, arrays of classes |
+| Plain classes<br>(not UdonSharpBehaviour)<br>*Can implement interfaces;<br>class inheritance is not supported | `new Bullet(pos)`, `b.Move(d)`, properties, static methods, arrays of classes |
 | Generics | `class Pool<T>`, `static T Max<T>(List<T> list) where T : IComparable<T>` |
 | List / Dictionary | `List<int>`, `Dictionary<string, Bullet>`, `foreach`, `TryGetValue` |
 | Lambdas and LINQ | `list.Find(b => b.damage > 0)`, `list.Where(...).Select(...).ToList()`, `OrderBy`, `GroupBy`, `Sum` |
@@ -130,8 +130,7 @@ That's all. Nothing else is required. Optional settings (message language, compi
 These are planned but not supported yet. There is no fixed schedule, and the scope may change.
 
 - Coroutines and UniTask (`async` / `await`) inside plain classes and static methods (for now they work only inside an `UdonSharpBehaviour`)
-- Shorter U# compile times
-- `async` / `await` support for tweens (waiting for a tween to finish with `await`; whether this targets VRCTween or a DOTween-style API is still undecided)
+- Inheritance between plain classes (`class Boss : Enemy`, `virtual` / `override`)
 
 ## Disclaimer
 

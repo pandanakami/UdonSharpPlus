@@ -13,7 +13,7 @@ UdonSharp のコンパイラに Harmony でパッチを当て、UdonSharp がコ
 | 機能 | 例 |
 |---|---|
 | インタフェース | `class Enemy : UdonSharpBehaviour, IDamageable`、`((IDamageable)target).Damage(10)`、`is`／`as`、`[NetworkCallable]` の実装 |
-| 普通のクラス<br>（UdonSharpBehaviour 以外）<br>※継承は未対応 | `new Bullet(pos)`、`b.Move(d)`、プロパティ、static メソッド、クラスの配列 |
+| 普通のクラス<br>（UdonSharpBehaviour 以外）<br>※インタフェースは実装できます。<br>クラスの継承は未対応 | `new Bullet(pos)`、`b.Move(d)`、プロパティ、static メソッド、クラスの配列 |
 | ジェネリクス | `class Pool<T>`、`static T Max<T>(List<T> list) where T : IComparable<T>` |
 | List / Dictionary | `List<int>`、`Dictionary<string, Bullet>`、`foreach`、`TryGetValue` |
 | ラムダ・LINQ | `list.Find(b => b.damage > 0)`、`list.Where(...).Select(...).ToList()`、`OrderBy`、`GroupBy`、`Sum` |
@@ -130,8 +130,7 @@ UdonSharp（U#）のコンパイラは、C# のソースを構文解析して、
 次のものに対応する予定です（まだ使えません）。時期は決まっておらず、内容も変わることがあります。
 
 - コルーチン・UniTask（`async` / `await`）を、普通のクラスや static メソッドの中に書けるようにすること（今は `UdonSharpBehaviour` の中だけです）
-- U# のコンパイル時間の短縮
-- Tween の `async` / `await` 対応（Tween の完了を `await` で待てるようにします。対象を VRCTween にするか、DOTween の書き方にするかは、検討中です）
+- 普通のクラスの継承（`class Boss : Enemy`、`virtual` / `override`）
 
 ## 免責事項
 
