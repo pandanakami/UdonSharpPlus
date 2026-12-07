@@ -23,7 +23,7 @@ namespace UdonSharpPlus.Tests
             Assert.That(r.Diagnostics.Where(d => d.StartsWith("Error")), Is.Empty, what + "\n" + string.Join("\n", r.Diagnostics));
         }
 
-        /// <summary>リポジトリの README（日本語・英語）の ```csharp のブロック（Attacker の例。foreach を UniTask で 1 フレームずつに分ける）が、そのままコンパイルできる</summary>
+        /// <summary>リポジトリの README（日本語・英語）の ```csharp のブロック（Attacker の例。敵ごとに、VRCTween の動きを ToUniTask() で待つ）が、そのままコンパイルできる</summary>
         [TestCase("README.md")]
         [TestCase("README.ja.md")]
         public void TheExampleInTheReadmeCompiles(string readme)
@@ -35,7 +35,7 @@ namespace UdonSharpPlus.Tests
             start += "```csharp\n".Length;
             int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
             string example = doc.Substring(start, end - start);
-            Assert.That(example, Does.Contain("await UniTask.Yield()").And.Contain("await Hit(e, total)").And.Contain("async UniTask Hit("));
+            Assert.That(example, Does.Contain(").ToUniTask();").And.Contain("await Hit(e, total)").And.Contain("async UniTask Hit("));
             AssertCompiles(example, readme + " の例");
         }
 
