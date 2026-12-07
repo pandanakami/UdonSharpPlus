@@ -152,7 +152,7 @@ private async UniTask<Color32> ReadFirstPixel()
   - 1 つの変数に入れられるのは、同じ種類の `ToUniTask()` だけです（`async` メソッドの呼び出しと混ぜるのはコンパイルエラー）
 - 引数に渡す・戻す・`X.ToUniTask().Forget()` は未対応です（コンパイルエラー）
 - `CancellationToken` を渡せます：`X.ToUniTask(token)`・`this.LoadUrlAsync(url, token)`・`this.RequestSerializationAsync(token)`（上の「CancellationToken」の節。タイムアウトは `CancelAfter`）。止まると、続きは動きません。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります（`WhenAll`・`WhenAny`・変数に入れた形も同じ。`WhenAll`・`WhenAny` は、まだ終わっていない子のトークンが止まったら、ほかを待たずに止まります）。`destroyCancellationToken`・`CancellationToken.None` などの止まらないトークンは、渡さないのと同じです。止まったかは、まだ終わっていないときだけ見ます。終わったのと止まったのが同じフレームなら、終わったほうが先で、続きが動きます。変数に入れて、もう終わったものは、あとでトークンが止まっても、`await` で続きます（UniTask と同じ）
-- 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても再開しません
+- 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても、もう一度アクティブにしても再開しません（もう一度 `await` すれば、最後まで動きます）。ビヘイビアを無効にしただけなら止まらず、完了で続きます。待っているビヘイビアを破棄しても、ほかのビヘイビアの待ちは、そのまま続きます
 - `using Cysharp.Threading.Tasks;` だけで使えます（宣言は `UdonSharpPlus.Runtime` の `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions`）。Udon の外の普通の C# で呼ぶと、完了まで毎フレーム確かめて待ちます
 
 ### VRCTween を待つ
@@ -220,7 +220,7 @@ public class Score : UdonSharpBehaviour
 ```
 
 - **`[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]` のクラス（または基底クラスが Manual）だけで使えます**（Continuous は勝手に同期し、None は同期しないので、コンパイルエラーにします）。`this.` を付けて書いてください
-- **オーナーでないときは、同期は起きないので、待たずに続き、`success` が `false`（`byteCount` は `0`）の結果を返します**（`RequestSerialization()` は呼びません）。先に `Networking.SetOwner` してください
+- **オーナーでないときは、同期は起きないので、待たずに続き、`success` が `false`（`byteCount` は `0`）の結果を返します**（`RequestSerialization()` は呼びません）。`WhenAll`・`WhenAny` に並べても、同じフレームのうちに終わります。自分で書いた `OnPreSerialization`・`OnPostSerialization` も呼ばれません。先に `Networking.SetOwner` してください
 - **同じフレームに何回か頼んだものは、1 回の同期にまとまり、一緒に再開します**（VRChat の `RequestSerialization` と同じです。`OnPostSerialization` には、どの頼みの結果かが分からないので、そのとき待っているものを全部再開します）。再開した続きの中でもう一度 `await this.RequestSerializationAsync()` すると、次の同期を待ちます
 - **ClientSim（エディタの Play）では、再開しません。** ClientSim は、プレイヤーオブジェクトでない UdonBehaviour の `OnPreSerialization`・`OnPostSerialization` を呼ばないためです（[ClientSim の説明](https://creators.vrchat.com/worlds/clientsim/)。`RequestSerialization` しても同期のイベントが来ません）。エディタで確かめるときは、Play の間だけ、`RequestSerialization` が呼ばれたら（`UdonBehaviour.RequestSerializationHook`）次のフレームに `UdonBehaviour.OnPreSerialization()`・`OnPostSerialization(new SerializationResult(true, n))` を呼ぶエディタのスクリプトを書いてください（このリポジトリの `Assets/FeatureTests/Editor/SerializationSim.cs` が例です。`EditorOnly` のタグの GameObject は、Play に入るときに消えるので、シーンには置けません）
 - 自分で `OnPostSerialization` を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します。`OnPreSerialization` には触りません
