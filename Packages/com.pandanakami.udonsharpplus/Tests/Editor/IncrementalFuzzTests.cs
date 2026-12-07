@@ -130,8 +130,27 @@ namespace UdonSharpPlus.Tests
             ("FzB14.cs", Behaviour("FzB14", "        int Sq(int x) => x * x;\n        v += Sq(v);\n        v = D()(v);\n        v = D7()(v);\n        v += Hp2;\n",
                 "    public override int V(int x) { return x * 100 + hp; }\n    public System.Func<int, int> D7() { int k = 9; return x => V(x) + k; }\n")
                 .Replace(": UdonSharpBehaviour", ": FzBaseC")),
+            // #290 の待ち（#301）。組の基底に置くもの（完了のイベント・受け取り券・トークンの表など）は組全体の使い方で決まるので、
+            // 派生クラス・partial のほかの部分で待ちを足す・消すと、基底のファイルの書き換えも変わる
+            ("FzWBase.cs", WaitHead + "[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]\npublic abstract class FzWBase : UdonSharpBehaviour\n{\n" + WaitFields +
+                "    public async UniTask BaseRun()\n    {\n        await UniTask.Yield();\n        /*EDITW*/\n    }\n}\n"),
+            ("FzW1.cs", WaitHead + "public class FzW1 : FzWBase\n{\n    /*MEMBERSW*/\n    private void Start() { Run().Forget(); }\n" +
+                "    public async UniTask Run()\n    {\n        await UniTask.Yield();\n        /*EDITW*/\n    }\n}\n"),
+            ("FzW2.cs", WaitHead + "public class FzW2 : FzWBase\n{\n    public override void OnStringLoadSuccess(IVRCStringDownload result) { n++; }\n    /*MEMBERSW*/\n" +
+                "    public async UniTask Run()\n    {\n        var s = await this.LoadUrlAsync(url); n = s.Result.Length;\n        /*EDITW*/\n    }\n}\n"),
+            ("FzW3a.cs", WaitHead + "[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]\npublic partial class FzW3 : UdonSharpBehaviour\n{\n" + WaitFields +
+                "    private UniTask<IVRCStringDownload> _fl;\n    /*MEMBERSW*/\n}\n"),
+            ("FzW3b.cs", WaitHead + "public partial class FzW3\n{\n    public async UniTask Run()\n    {\n        _fl = this.LoadUrlAsync(url, _cts.Token);\n" +
+                "        var f = await _fl; n = f.Result.Length;\n        /*EDITW*/\n    }\n}\n"),
             ("FzMaker.cs","public static class FzMaker\n{\n    public static FzCounter Make() { return new FzCounter(); }\n    public static FzBox<string> Boxed() { return new FzBox<string>(\"m\", 5); }\n}\n"),
         };
+
+        private const string WaitHead = "using System.Threading;\nusing Cysharp.Threading.Tasks;\nusing UdonSharp;\nusing UnityEngine;\nusing VRC.SDK3.Components;\n" +
+            "using VRC.SDK3.Image;\nusing VRC.SDK3.Rendering;\nusing VRC.SDK3.StringLoading;\nusing VRC.SDKBase;\nusing VRC.Udon.Common;\n";
+
+        private const string WaitFields =
+            "    public GameObject target; public Texture tex; public VRCUrl url; public Material mat; public int n;\n" +
+            "    protected VRCImageDownloader _loader = new VRCImageDownloader();\n    protected CancellationTokenSource _cts = new CancellationTokenSource();\n";
 
         // ---- 編集 ----------------------------------------------------------------------------------
 
@@ -141,6 +160,8 @@ namespace UdonSharpPlus.Tests
             public List<(string File, string Text)> Files;
             public readonly List<(string File, string Inserted)> Applied = new List<(string, string)>();
             public int Counter;
+            /// <summary>#290 の待ちを足す・消す編集だけにする（#301）</summary>
+            public bool OnlyWaits;
         }
 
         private static readonly string[] Types = { "int", "string", "float" };
@@ -194,6 +215,34 @@ namespace UdonSharpPlus.Tests
             };
         }
 
+        private const string FzTween = "VRCTween.TweenPosition(target, Vector3.one, 0.5f, VRCTweenEase.Linear)";
+
+        /// <summary>#290 の待ちを使う async メソッドの中（FzWBase・FzW1・FzW2・FzW3）で書ける文（#301）</summary>
+        private static string[] WaitStatements(int n, int k) => new[]
+        {
+            $"var s{n} = await this.LoadUrlAsync(url); n = s{n}.Result.Length;",
+            $"var q{n} = await this.RequestSerializationAsync(); n = q{n}.byteCount;",
+            $"var d{n} = await _loader.DownloadImage(url, mat, this, null).ToUniTask(); n = d{n}.Result != null ? 1 : 0;",
+            $"var r{n} = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(); n = r{n}.width;",
+            $"await {FzTween}.ToUniTask();",
+            $"var t{n} = await this.LoadUrlAsync(url, _cts.Token); n = t{n}.Result.Length;",
+            $"var u{n} = await this.RequestSerializationAsync(_cts.Token); n = u{n}.byteCount;",
+            $"var c{n} = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token); c{n}.CancelAfter({k}); if (c{n}.IsCancellationRequested) n = 0;",
+            $"_cts.Cancel(); if (_cts.IsCancellationRequested) n = {k};",
+            $"var (a{n}, b{n}) = await UniTask.WhenAll(this.LoadUrlAsync(url), this.RequestSerializationAsync()); n = a{n}.Result.Length + b{n}.byteCount;",
+            $"int i{n} = await UniTask.WhenAny({FzTween}.ToUniTask(), this.RequestSerializationAsync(_cts.Token)); n = i{n};",
+            $"var (g{n}, h{n}) = await UniTask.WhenAll(VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(), _loader.DownloadImage(url, mat, this, null).ToUniTask()); n = g{n}.width;",
+        };
+
+        /// <summary>#290 の待ちのクラスに足すメンバー（自分で書く完了のイベント。2 回足すと C# のエラーになり、その段は取り消す）</summary>
+        private static string[] WaitMembers(int n, int k) => new[]
+        {
+            $"public override void OnPostSerialization(SerializationResult result) {{ n += {k}; }}",
+            $"public override void OnImageLoadError(IVRCImageDownload result) {{ n += {k}; }}",
+            $"public override void OnAsyncGpuReadbackComplete(VRCAsyncGPUReadbackRequest request) {{ n += {k}; }}",
+            $"private CancellationTokenSource _z{n} = new CancellationTokenSource({k});",
+        };
+
         /// <summary>using static・using の別名があるファイル（FzB13）だけで書ける文</summary>
         private static string[] AliasStatements(int n, int k) => new[]
         {
@@ -241,6 +290,8 @@ namespace UdonSharpPlus.Tests
         {
             System.Random r = z.Rng;
             int n = ++z.Counter, k = r.Next(1, 50), roll = r.Next(100);
+            if (z.OnlyWaits)
+                roll = roll < 30 && z.Applied.Count > 0 ? 0 : 50;   // 3 割は前に足したものを消す。ほかは待ちを足す（数字は変えない）
 
             // 前に足したものを消す
             if (roll < 25 && z.Applied.Count > 0)
@@ -269,7 +320,9 @@ namespace UdonSharpPlus.Tests
             }
             string slot, ins;
             var candidates = new List<int>();
-            int sub = r.Next(8);
+            int sub = z.OnlyWaits ? 8 : r.Next(10);
+            if (z.OnlyWaits)
+                roll = 0;
             if (roll < 80 && sub == 1)
             {
                 // 拡張メソッドの宣言と、ほかのファイルで呼ぶ文を一緒に足す。消すときは片方ずつなので、呼ぶ側の最初と最後も起きる
@@ -286,7 +339,15 @@ namespace UdonSharpPlus.Tests
                 z.Applied.Add((z.Files[user].File, call));
                 return $"ext {z.Files[ext].File}: {decl.Trim()} + {z.Files[user].File}: {call.Trim()}";
             }
-            if (roll < 80 && sub == 3)
+            if (roll < 80 && sub >= 8)
+            {
+                // #290 の待ちを足す（#301）。6 回に 1 回は、自分で書く完了のイベントなどのメンバー
+                bool member = r.Next(6) == 0;
+                string[] waits = member ? WaitMembers(n, k) : WaitStatements(n, k);
+                slot = member ? "/*MEMBERSW*/" : "/*EDITW*/";
+                ins = waits[r.Next(waits.Length)] + " ";
+            }
+            else if (roll < 80 && sub == 3)
             {
                 // ジェネリックのクラスの新しい型引数・初めて使う・最後の使い（#252）
                 string[] generic = GenericStatements(r, n, k);
@@ -398,9 +459,20 @@ namespace UdonSharpPlus.Tests
         [TestCase(1, 25)]
         [TestCase(2, 25)]
         [TestCase(3, 25)]
-        public void RandomEditsMatchTheFullLowering(int seed, int steps)
+        public void RandomEditsMatchTheFullLowering(int seed, int steps) => Run(seed, steps, false);
+
+        /// <summary>
+        /// #290 の待ち（文・WhenAll・WhenAny・トークン・自分で書く完了のイベント）を、基底・派生・partial のほかの部分に足す・消す編集だけを重ねる（#301）。
+        /// 普通の編集に混ぜると 1 割に満たず、25 段で 1 回も起きないことがある
+        /// </summary>
+        [Category("RandomEdits")]
+        [TestCase(11, 20)]
+        [TestCase(12, 20)]
+        public void RandomWaitEditsMatchTheFullLowering(int seed, int steps) => Run(seed, steps, true);
+
+        private void Run(int seed, int steps, bool onlyWaits)
         {
-            var z = new Fuzz { Rng = new System.Random(seed), Files = Corpus() };
+            var z = new Fuzz { Rng = new System.Random(seed), Files = Corpus(), OnlyWaits = onlyWaits };
             var base0 = Lower("base", z.Files);
             Assert.That(base0.Errors, Is.False, "材料がコンパイルできない\n" + base0.Diagnostics);
             IncrementalLowering.LaunchDoneOverride = true;
