@@ -23,7 +23,7 @@ It patches the UdonSharp compiler with Harmony and rewrites your source into a f
 | Tuples | `(int, string)`, `(1, "a")`, `var (lo, hi) = Range(list);`, `(a, b) = (b, a);`, `==`, `ToString` |
 | Operator overloading | `public static Vec operator +(Vec a, Vec b)`, `a + b`, `a += b`, `==`, `implicit operator Vec(int v)` |
 | Coroutines<br>*Cannot be written inside a plain class | `IEnumerator Open() { yield return new WaitForSeconds(1f); }`, `StartCoroutine(Open())`, `StopCoroutine(c)`, `WaitUntil`, `yield return StartCoroutine(Child())` |
-| UniTask (`async` / `await`)<br>*Cannot be written inside a plain class | `async UniTask Open() { await UniTask.Delay(1000); }`, `await UniTask.WaitUntil(() => ready);`, `await Child();`, `Foo().Forget();` (rewritten to coroutines) |
+| UniTask (`async` / `await`)<br>*Cannot be written inside a plain class | `async UniTask Open() { await UniTask.Delay(1000); }`, `await UniTask.WaitUntil(() => ready);`, `await Child();`, `Foo().Forget();` (rewritten to coroutines)<br>Wait for Udon features: `await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();`, `await VRCTween.TweenLocalPosition(door, to, 1f, VRCTweenEase.OutQuad).ToUniTask();`, `await loader.DownloadImage(url, material, this, textureInfo).ToUniTask();`<br>`VRCStringDownloader` and `RequestSerialization` have their own async forms: `var d = await this.LoadUrlAsync(url);`, `var r = await this.RequestSerializationAsync();` |
 | `switch` patterns | `case > 5:`, `case 1 or 2:`, `case var x when x > 100:`, `var s = n switch { < 0 => "neg", _ => "pos" };` |
 
 ```csharp
@@ -32,6 +32,7 @@ using System.Linq;
 using Cysharp.Threading.Tasks;
 using UdonSharp;
 using UnityEngine;
+using VRC.SDK3.Components;
 
 public interface IDamageable
 {
@@ -75,8 +76,15 @@ public class Attacker : UdonSharpBehaviour
 
     private async UniTask Hit(IDamageable e, int amount)
     {
+        await VRCTween.TweenLocalPosition(
+            gameObject, Vector3.forward * 0.3f, 0.2f, VRCTweenEase.OutQuad
+        ).ToUniTask();
+
         e.Damage(amount);
-        await UniTask.Yield();
+        
+        await VRCTween.TweenLocalPosition(
+            gameObject, Vector3.zero, 0.2f, VRCTweenEase.OutQuad
+        ).ToUniTask();
     }
 }
 ```

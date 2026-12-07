@@ -23,7 +23,7 @@ UdonSharp のコンパイラに Harmony でパッチを当て、UdonSharp がコ
 | タプル | `(int, string)`、`(1, "a")`、`var (lo, hi) = Range(list);`・`(a, b) = (b, a);`、`==`・`ToString` |
 | 演算子のオーバーロード | `public static Vec operator +(Vec a, Vec b)`、`a + b`・`a += b`・`==`、`implicit operator Vec(int v)` |
 | コルーチン<br>※普通のクラスの中には書けません | `IEnumerator Open() { yield return new WaitForSeconds(1f); }`、`StartCoroutine(Open())`、`StopCoroutine(c)`、`WaitUntil`、`yield return StartCoroutine(Child())` |
-| UniTask（`async` / `await`）<br>※普通のクラスの中には書けません | `async UniTask Open() { await UniTask.Delay(1000); }`、`await UniTask.WaitUntil(() => ready);`、`await Child();`、`Foo().Forget();`（コルーチンに書き換えて動かします） |
+| UniTask（`async` / `await`）<br>※普通のクラスの中には書けません | `async UniTask Open() { await UniTask.Delay(1000); }`、`await UniTask.WaitUntil(() => ready);`、`await Child();`、`Foo().Forget();`（コルーチンに書き換えて動かします）<br>Udon の機能を待つ：`await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();`、`await VRCTween.TweenLocalPosition(door, to, 1f, VRCTweenEase.OutQuad).ToUniTask();`、`await loader.DownloadImage(url, material, this, textureInfo).ToUniTask();`<br>`VRCStringDownloader`・`RequestSerialization` には、独自の async の書き方を用意しました：`var d = await this.LoadUrlAsync(url);`、`var r = await this.RequestSerializationAsync();` |
 | `switch` のパターン | `case > 5:`、`case 1 or 2:`、`case var x when x > 100:`、`var s = n switch { < 0 => "neg", _ => "pos" };` |
 
 ```csharp
@@ -32,6 +32,7 @@ using System.Linq;
 using Cysharp.Threading.Tasks;
 using UdonSharp;
 using UnityEngine;
+using VRC.SDK3.Components;
 
 public interface IDamageable
 {
@@ -75,8 +76,15 @@ public class Attacker : UdonSharpBehaviour
 
     private async UniTask Hit(IDamageable e, int amount)
     {
+        await VRCTween.TweenLocalPosition(
+            gameObject, Vector3.forward * 0.3f, 0.2f, VRCTweenEase.OutQuad
+        ).ToUniTask();
+
         e.Damage(amount);
-        await UniTask.Yield();
+        
+        await VRCTween.TweenLocalPosition(
+            gameObject, Vector3.zero, 0.2f, VRCTweenEase.OutQuad
+        ).ToUniTask();
     }
 }
 ```
