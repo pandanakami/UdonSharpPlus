@@ -3,6 +3,20 @@
 Changes in each version of UdonSharp Plus. Each section is used as the body of the GitHub release.
 UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリリースの本文になります。
 
+## [0.1.10]
+
+### English
+
+New
+
+- `await X.SuppressCancellationThrow()` tells whether a wait finished or was cancelled, as in UniTask: when cancelled, the method goes on instead of stopping. The value is `bool` (`true` when cancelled) for waits without a value, and `(bool IsCanceled, T Result)` for waits with a value (`Result` is the default value when cancelled): `var (canceled, d) = await this.LoadStringAsync(url, cts.Token).SuppressCancellationThrow();`. It works on waits that take a `CancellationToken` and on calls to async methods (a cancellation anywhere inside, even in a grandchild, is caught). `UniTask` variables and fields, `WhenAll` and `WhenAny` are not supported yet. See "キャンセルされたかを受け取る（SuppressCancellationThrow）" in Documentation~/unitask.md.
+
+### 日本語
+
+新しく使えるもの
+
+- UniTask と同じく、`await X.SuppressCancellationThrow()` で、待ちが終わったのか、キャンセルされたのかを受け取れるようにしました。キャンセルされても、止まらずに続きが動きます。値は、値を返さない待ちは `bool`（キャンセルされたら `true`）、値を返す待ちは `(bool IsCanceled, T Result)`（キャンセルされたら `Result` は既定の値）です：`var (canceled, d) = await this.LoadStringAsync(url, cts.Token).SuppressCancellationThrow();`。`CancellationToken` を渡せる待ちと、async メソッドの呼び出しに付けられます（中のどこで、孫の中でキャンセルされても受け止めます）。`UniTask` の変数・フィールドと、`WhenAll`・`WhenAny` は、まだ未対応です。Documentation~/unitask.md の「キャンセルされたかを受け取る（SuppressCancellationThrow）」を見てください。
+
 ## [0.1.9]
 
 ### English

@@ -101,7 +101,7 @@ private async UniTask Run(CancellationToken token)
 private async UniTask Step(CancellationToken token) { await UniTask.Yield(token); }
 ```
 
-キャンセルされた待ちは、そこで止まり、続きは動きません（例外は出ません）。その待ちを `await` している `async` メソッドも止まります。止まるのは、`Cancel()` の次のフレームです（`CancelAfter` は、時間が過ぎた次のフレーム）。
+キャンセルされた待ちは、そこで止まり、続きは動きません（例外は出ません）。その待ちを `await` している `async` メソッドも止まります（止まったかを受け取るには、下の `SuppressCancellationThrow()`）。止まるのは、`Cancel()` の次のフレームです（`CancelAfter` は、時間が過ぎた次のフレーム）。
 上の一覧にないもの（`Register`・`CancelAsync` など）は、コンパイルエラーです。
 
 破棄とタイムアウトを組み合わせる例（完了が届かないかもしれない読み込みを、10 秒であきらめる）：
@@ -118,6 +118,28 @@ private async UniTask LoadWithTimeout()
     text = d.Result;
 }
 ```
+
+### キャンセルされたかを受け取る（SuppressCancellationThrow）
+
+止まった待ちは、続きが動かないので、呼んだ側は、終わったのか止まったのかを見分けられません。`await` する待ちに `.SuppressCancellationThrow()` を付けると、止まっても続きが動き、止まったかを値で受け取れます（UniTask と同じ書き方です。本物の UniTask では `OperationCanceledException` を投げないようにするものです）。
+
+```csharp
+private async UniTask LoadWithTimeout()
+{
+    var cts = new CancellationTokenSource();
+    cts.CancelAfter(10000);
+    var (canceled, d) = await this.LoadStringAsync(url, cts.Token).SuppressCancellationThrow();
+    if (canceled)
+        Debug.Log("timeout");
+    else
+        text = d.Result;
+}
+```
+
+- **値**：値を返さない待ち（`UniTask.Delay` など・VRCTween の `ToUniTask()`・値を返さない async メソッド）は `bool`（止まったら `true`）。値を返すもの（`LoadStringAsync`・GPU の読み出しの `ToUniTask()`・`UniTask<T>` の async メソッドなど）は `(bool IsCanceled, T Result)` で、止まったときの `Result` は既定の値（`null`・`0` など）です。`var (canceled, d) = ...`・`var r = ...; r.IsCanceled; r.Result` のどちらでも受け取れます
+- **付けられるもの**：トークンを渡せる待ち（`UniTask.Delay`・`Yield`・`NextFrame`・`DelayFrame`・`WaitUntil`・`WaitWhile`・`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`）と、async メソッドの呼び出し（`await Foo(token).SuppressCancellationThrow()`）。async メソッドの中のどこで止まっても（孫の中でも）、その子は止まり、受け止めた親は `true` を受け取って続きます
+- 文の `await` の形（`bool c = await ...;`・`c = await ...;`・`var (c, r) = await ...;`・`await ...;`）だけで書けます。`UniTask` の変数・フィールドと、`WhenAll`・`WhenAny` に付ける書き方は、まだ未対応です（コンパイルエラー）
+- 受け止めるのは、その `await` 1 回だけです。そのあとの、付けていない待ちが止まると、今までどおり続きは動きません
 
 ## Udon の非同期の機能を待つ（ToUniTask）
 

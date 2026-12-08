@@ -131,7 +131,6 @@ UdonSharp（U#）のコンパイラは、C# のソースを構文解析して、
 
 - コルーチン・UniTask（`async` / `await`）を、普通のクラスや static メソッドの中に書けるようにすること（今は `UdonSharpBehaviour` の中だけです）
 - 普通のクラスの継承（`class Boss : Enemy`、`virtual` / `override`）
-- UniTask の `SuppressCancellationThrow()` 対応（待ちが終わったのか、Cancel されたのかを見分けられるようにします。`var (canceled, d) = await this.LoadStringAsync(url, token).SuppressCancellationThrow();`）
 
 ## 免責事項
 

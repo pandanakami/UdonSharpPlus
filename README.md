@@ -131,7 +131,6 @@ These are planned but not supported yet. There is no fixed schedule, and the sco
 
 - Coroutines and UniTask (`async` / `await`) inside plain classes and static methods (for now they work only inside an `UdonSharpBehaviour`)
 - Inheritance between plain classes (`class Boss : Enemy`, `virtual` / `override`)
-- `SuppressCancellationThrow()` for UniTask, to tell whether a wait finished or was cancelled (`var (canceled, d) = await this.LoadStringAsync(url, token).SuppressCancellationThrow();`)
 
 ## Disclaimer
 

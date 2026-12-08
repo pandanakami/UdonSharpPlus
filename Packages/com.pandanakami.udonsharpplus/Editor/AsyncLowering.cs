@@ -661,6 +661,8 @@ namespace UdonSharpPlus
                         {
                             if (outer.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "Forget" && access.Expression == call)
                                 return true;
+                            if (SuppressedOf(outer) == call)
+                                return true;
                             if (call.Parent is ArgumentSyntax arg && arg.Parent?.Parent == outer && (IsUniTaskMethod(outer, "WhenAll") || IsUniTaskMethod(outer, "WhenAny")))
                                 return true;
                         }
@@ -778,8 +780,11 @@ namespace UdonSharpPlus
                     operand = p.Expression;
                 string code = null, value = null;
                 bool block = false;
-                TaskVar held = VarAt(operand);
-                if (held != null && held.External != null)
+                ExpressionSyntax suppressed = operand is InvocationExpressionSyntax outerCall ? SuppressedOf(outerCall) : null;
+                TaskVar held = suppressed == null ? VarAt(operand) : null;
+                if (suppressed != null)
+                    code = SuppressCode(suppressed, ref temp, out value, out block);
+                else if (held != null && held.External != null)
                 {
                     // ToUniTask の変数（#298）：中身は待つもの X。文の await X.ToUniTask() と同じ待ち
                     Use(operand);
@@ -803,7 +808,7 @@ namespace UdonSharpPlus
                 if (code == null)
                 {
                     // ToUniTask() を入れた変数（var t = req.ToUniTask();）は、ToUniTask の残りのエラーで案内するので、ここでは出さない（#298）
-                    if (!(operand is InvocationExpressionSyntax) && !HoldsToUniTask(operand))
+                    if (suppressed == null && !(operand is InvocationExpressionSyntax) && !HoldsToUniTask(operand))
                         Error(operand, Loc.T("この await は未対応です。UniTask.Yield()・NextFrame()・Delay(...)・DelayFrame(n)・WaitUntil(...)・WaitWhile(...)・WhenAll(...)・WhenAny(...)、async メソッドの呼び出し、または UniTask の変数を await してください",
                             "This await is not supported. Await UniTask.Yield(), NextFrame(), Delay(...), DelayFrame(n), WaitUntil(...), WaitWhile(...), WhenAll(...), WhenAny(...), a call to an async method or a UniTask variable"));
                     return;
@@ -857,6 +862,75 @@ namespace UdonSharpPlus
                         break;
                     }
                 }
+            }
+
+            /// <summary>X.SuppressCancellationThrow()（UniTask・UniTask&lt;T&gt; のもの。#304）なら X（括弧は外す）。ほかは null</summary>
+            private ExpressionSyntax SuppressedOf(InvocationExpressionSyntax inv)
+            {
+                if (!(inv.Expression is MemberAccessExpressionSyntax access) || access.Name.Identifier.ValueText != "SuppressCancellationThrow" || inv.ArgumentList.Arguments.Count != 0)
+                    return null;
+                if (!(_model.GetSymbolInfo(inv).Symbol is IMethodSymbol m) || m.ContainingNamespace?.ToDisplayString() != "Cysharp.Threading.Tasks")
+                    return null;
+                ExpressionSyntax x = access.Expression;
+                while (x is ParenthesizedExpressionSyntax p)
+                    x = p.Expression;
+                return x;
+            }
+
+            /// <summary>
+            /// await X.SuppressCancellationThrow()（#304）：キャンセルされても止まらず、値は、X が値を返さないものなら bool（キャンセルされたか）、
+            /// 値を返すものなら (IsCanceled, Result)（キャンセルされたら Result は既定の値）。
+            /// X が async メソッドの呼び出しなら、待つ前に __co_sx で印を付け、子がキャンセルで終わっても親を終わらせずに再開させ、__co_cx で読む。
+            /// ほかの待ち（UniTask.Delay など・ToUniTask・LoadStringAsync・RequestSerializationAsync）は、待ちを do { } while (false) で囲み、
+            /// キャンセルの確かめ（Stop）で、終えるかわりに印を立てて抜ける
+            /// </summary>
+            private string SuppressCode(ExpressionSyntax x, ref int temp, out string value, out bool block)
+            {
+                value = null;
+                block = true;
+                if (!(x is InvocationExpressionSyntax inv) || VarAt(x) != null
+                    || _model.GetSymbolInfo(inv).Symbol is IMethodSymbol whenMethod && whenMethod.IsStatic && whenMethod.ContainingType.ToDisplayString() == UniTaskName
+                       && (whenMethod.Name == "WhenAll" || whenMethod.Name == "WhenAny"))
+                {
+                    Error(x, Loc.T("SuppressCancellationThrow() は、async メソッドの呼び出しと、UniTask.Delay などの待ち・ToUniTask()・LoadStringAsync()・RequestSerializationAsync() にだけ付けられます（UniTask の変数・WhenAll・WhenAny は未対応です）",
+                        "SuppressCancellationThrow() can only be used on a call to an async method, a wait such as UniTask.Delay, ToUniTask(), LoadStringAsync() or RequestSerializationAsync() (a UniTask variable, WhenAll and WhenAny are not supported)"));
+                    return null;
+                }
+                string flag = $"__cx{temp++}";
+                ITypeSymbol result = (_model.GetTypeInfo(inv).Type as INamedTypeSymbol)?.TypeArguments.FirstOrDefault();
+                AsyncMethod target = AsyncOf(inv);
+                string inner, innerValue;
+                bool innerBlock;
+                if (target != null)
+                {
+                    inner = AwaitCode(inv, ref temp, out innerValue, out innerBlock);
+                    if (inner == null)
+                        return null;
+                    if (innerValue != null)
+                        innerValue = $"({flag} ? default({TypeText(result)}) : {innerValue})";
+                    value = innerValue == null ? flag : $"(IsCanceled: {flag}, Result: {innerValue})";
+                    return $"__co_sx(__s); {inner} bool {flag} = __co_cx(__s);";
+                }
+                _suppress = flag;
+                try
+                {
+                    inner = AwaitCode(inv, ref temp, out innerValue, out innerBlock);
+                }
+                finally
+                {
+                    _suppress = null;
+                }
+                if (inner == null)
+                    return null;
+                if (innerValue == null)
+                {
+                    value = flag;
+                    return $"bool {flag} = false; do {{ {inner} }} while (false);";
+                }
+                string r = $"__cr{temp++}";
+                string type = TypeText(result);
+                value = $"(IsCanceled: {flag}, Result: {r})";
+                return $"bool {flag} = false; {type} {r} = default({type}); do {{ {inner} if (!{flag}) {r} = {innerValue}; }} while (false);";
             }
 
             /// <summary>
@@ -1721,8 +1795,16 @@ namespace UdonSharpPlus
                 return $"{NowMs} + ({_edits.Take(delay)})";
             }
 
-            /// <summary>トークン c がキャンセルされていたら、そのコルーチンを終える（待っている親も終わる。__co_tk）</summary>
-            private string Stop(string c) => $"if (!{Live(c)}) {{ __co_tk(__s); yield break; }} ";
+            /// <summary>
+            /// トークン c がキャンセルされていたら、そのコルーチンを終える（待っている親も終わる。__co_tk）。
+            /// SuppressCancellationThrow（#304）の待ちの中では、終えずに印（_suppress）を立てて、待ちを囲む do { } while (false) を抜ける
+            /// </summary>
+            private string Stop(string c) => _suppress != null
+                ? $"if (!{Live(c)}) {{ {_suppress} = true; break; }} "
+                : $"if (!{Live(c)}) {{ __co_tk(__s); yield break; }} ";
+
+            /// <summary>いま書き換えている SuppressCancellationThrow の待ちの、キャンセルの印の変数（#304）。ほかは null</summary>
+            private string _suppress;
 
             /// <summary>
             /// トークン c がまだキャンセルされていない（null は、キャンセルされないトークン）。

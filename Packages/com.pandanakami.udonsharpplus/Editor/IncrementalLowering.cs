@@ -1248,13 +1248,13 @@ internal static volatile bool LogEnabled;
 
         /// <summary>
         /// 組の基底の出力を変えうる名前（#301）：#290 の待ち（ToUniTask・LoadStringAsync・RequestSerializationAsync）、tween を止めるもの（同じ組の中の Kill などは、
-        /// 基底に置く確かめのメソッドの呼び出しにする）、CancellationToken（トークンで終わるコルーチンがあると、基底の状態の表が大きくなる）
+        /// 基底に置く確かめのメソッドの呼び出しにする）、CancellationToken・SuppressCancellationThrow（トークンで終わるコルーチンがあると、基底の状態の表が大きくなる）
         /// </summary>
         private static readonly HashSet<string> GroupWaitNames = new HashSet<string>(ExternalWaits.Methods.Concat(new[]
         {
             "Kill", "Complete", "KillAll", "KillAllTweens",
             "CancellationToken", "CancellationTokenSource", "destroyCancellationToken", "GetCancellationTokenOnDestroy",
-            "Token", "Cancel", "CancelAfter", "IsCancellationRequested", "ThrowIfCancellationRequested", "CreateLinkedTokenSource",
+            "Token", "Cancel", "CancelAfter", "IsCancellationRequested", "ThrowIfCancellationRequested", "CreateLinkedTokenSource", "SuppressCancellationThrow",
         }), StringComparer.Ordinal);
 
         private static bool UsesGroupWaits(string[] used) => used != null && used.Any(GroupWaitNames.Contains);
