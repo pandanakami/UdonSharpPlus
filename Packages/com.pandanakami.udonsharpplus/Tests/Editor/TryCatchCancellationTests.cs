@@ -70,6 +70,31 @@ namespace UdonSharpPlus.Tests
             StringAssert.DoesNotContain("OperationCanceledException", code);
         }
 
+        /// <summary>
+        /// 同じ名前のローカル変数（try と catch・2 つの try・ループの中）、switch との組み合わせ（case の中の try・try の中の when のパターンの switch）、
+        /// try・catch の中の break・continue・return も、U# でコンパイルできる
+        /// </summary>
+        [Test]
+        public void NamesSwitchesAndJumpsCompile()
+        {
+            string code = Lowered(nameof(NamesSwitchesAndJumpsCompile), Fields +
+                "async UniTask Run()\n{\n" +
+                "    try { int x = 1; await Child(_cts.Token); n = x; } catch (OperationCanceledException) { int x = 2; await UniTask.Yield(); n = x; }\n" +
+                "    try { var x = 3; await UniTask.Yield(_cts.Token); n += x; } catch (OperationCanceledException) { var y = 4; n += y; int.TryParse(\"5\", out var p); n += p; }\n" +
+                "    try { int.TryParse(\"6\", out var p); await Child(_cts.Token); n += p; } catch (OperationCanceledException) { int.TryParse(\"7\", out int p); n += p; }\n" +
+                "    for (int i = 0; i < 3; i++) { try { int k = i; await Child(_cts.Token); n += k; } catch (OperationCanceledException) { int k = -i; n += k; } }\n" +
+                "    switch (n) { case 0: try { await Child(_cts.Token); } catch (OperationCanceledException) { n = 1; } break; case 1: break;" +
+                " default: try { n++; _cts.Token.ThrowIfCancellationRequested(); } catch (OperationCanceledException) { n = 2; } break; }\n" +
+                "    try { switch (n) { case var q when q > 3: await Child(_cts.Token); break; case 1: _cts.Token.ThrowIfCancellationRequested(); break;" +
+                " default: await UniTask.Delay(10, cancellationToken: _cts.Token); break; } } catch (OperationCanceledException) { n = 5; }\n" +
+                "    while (flag) { try { await Child(_cts.Token); if (n > 3) break; if (n > 2) continue; } catch (OperationCanceledException) { if (n > 1) break; continue; } n++; }\n" +
+                "}\n" +
+                "async UniTask<int> Ret() { try { await Child(_cts.Token); if (flag) return 1; } catch (OperationCanceledException) { return 2; } return 3; }");
+            Assert.That(System.Text.RegularExpressions.Regex.IsMatch(code, @"\btry\b|\bcatch\b"), Is.False, code);
+            StringAssert.DoesNotContain("throw", code);
+            StringAssert.DoesNotContain("OperationCanceledException", code);
+        }
+
         /// <summary>本体のキャンセルは catch の位置へ飛び、async メソッドの子は __co_sx で印を付けて __co_cx で読む</summary>
         [Test]
         public void ACancelJumpsToTheCatch()

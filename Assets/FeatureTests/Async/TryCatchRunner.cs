@@ -21,13 +21,18 @@ namespace FeatureTests.Async
         // loop：入れ子のループの奥の待ちが止まると、ループを抜けて catch に来る。tif：入れ子のループの奥の ThrowIfCancellationRequested() で、待たずに catch に来る。
         // re：内の catch の throw; で、外の catch に来る。gc：孫の中で止まると、子も止まり、try を持つ親の catch に来る。
         // awc：catch の中の await も動く。unc：外の try のない throw; は、今までどおりそこで終わる
-        private const string Expected = "dl;ok;ch;val;loop;tif;re;gc;awc;unc;";
+        // cc：子が自分の catch で受け止めて最後まで動くと、親の catch には来ない。rep：ループの中の try で、止まる回だけ catch に来る（前の回の印が残らない）。
+        // sup：try の中の SuppressCancellationThrow() は catch に来ずに true を受け取り、そのあとの止まらない待ちは false。
+        // aft：子が catch のあと、try の外で同じキャンセル済みのトークンを待つと、そこで止まり、親の catch に来る。
+        // brk：try の中の break・catch の中の continue・catch の中の break。ret：try の中・catch の中の return 値。
+        // nm：try と catch・2 つの try で、同じ名前のローカル変数を宣言する。sw：switch の case の中の try と、try の中の switch（when のパターン）
+        private const string Expected = "dl;ok;ch;val;loop;tif;re;gc;awc;unc;cc;rep;sup;aft;brk;ret;nm;sw;";
         private const string Name = "#305 try / catch (OperationCanceledException)";
 
         public Text display;
 
         private string _log = "";
-        private bool _innerDone, _outerDone, _uncCaught, _uncAfter;
+        private bool _innerDone, _outerDone, _uncCaught, _uncAfter, _selfCaught, _selfAfter, _aftCaught, _aftReached;
 
         // エディタの Play では、C# の側（プロキシ）の Start も動く。紛らわしいので、Udon のときだけ動かす
         private void Start()
@@ -79,6 +84,56 @@ namespace FeatureTests.Async
                 throw;
             }
             _uncAfter = true;
+        }
+
+        private async UniTask Wait(int ms, CancellationToken token)
+        {
+            await UniTask.Delay(ms, cancellationToken: token);
+        }
+
+        // 子が自分の catch でキャンセルを受け止め、最後まで動く
+        private async UniTask SelfCatch(CancellationToken token)
+        {
+            try
+            {
+                await UniTask.Delay(5000, cancellationToken: token);
+            }
+            catch (OperationCanceledException)
+            {
+                _selfCaught = true;
+            }
+            _selfAfter = true;
+        }
+
+        // catch のあと、try の外で同じキャンセル済みのトークンを待つと、そこで止まる
+        private async UniTask AfterCatch(CancellationToken token)
+        {
+            try
+            {
+                await UniTask.Delay(5000, cancellationToken: token);
+            }
+            catch (OperationCanceledException)
+            {
+                _aftCaught = true;
+            }
+            await UniTask.Delay(10, cancellationToken: token);
+            _aftReached = true;
+        }
+
+        // try の中・catch の中の return
+        private async UniTask<int> Ret(int ms, CancellationToken token, bool early)
+        {
+            try
+            {
+                await UniTask.Delay(ms, cancellationToken: token);
+                if (early)
+                    return 1;
+            }
+            catch (OperationCanceledException)
+            {
+                return 2;
+            }
+            return 3;
         }
 
         private CancellationTokenSource After(int ms)
@@ -237,6 +292,193 @@ namespace FeatureTests.Async
             Uncaught(After(200).Token);
             await UniTask.Delay(1000);
             _log += (_uncCaught && !_uncAfter ? "unc" : "unc failed " + _uncCaught + _uncAfter) + ";";
+
+            var live2 = new CancellationTokenSource();
+            caught = false;
+            reached = false;
+            try
+            {
+                await SelfCatch(After(200).Token);
+                reached = true;
+            }
+            catch (OperationCanceledException)
+            {
+                caught = true;
+            }
+            _log += (reached && !caught && _selfCaught && _selfAfter ? "cc" : "cc failed " + reached + caught + _selfCaught + _selfAfter) + ";";
+
+            string rep = "";
+            for (int i = 0; i < 4; i++)
+            {
+                try
+                {
+                    if (i % 2 == 0)
+                        await Wait(5000, After(100).Token);
+                    else
+                        await Wait(50, live2.Token);
+                    rep += "r";
+                }
+                catch (OperationCanceledException)
+                {
+                    rep += "c";
+                }
+            }
+            for (int i = 0; i < 2; i++)
+            {
+                try
+                {
+                    await UniTask.Delay(i == 0 ? 5000 : 50, cancellationToken: i == 0 ? After(100).Token : live2.Token);
+                    rep += "r";
+                }
+                catch (OperationCanceledException)
+                {
+                    rep += "c";
+                }
+            }
+            _log += (rep == "crcrcr" ? "rep" : "rep failed " + rep) + ";";
+
+            caught = false;
+            reached = false;
+            bool s1 = false, s2 = false, s3 = true;
+            try
+            {
+                s1 = await UniTask.Delay(5000, cancellationToken: After(200).Token).SuppressCancellationThrow();
+                s2 = await Child(After(200).Token).SuppressCancellationThrow();
+                reached = true;
+            }
+            catch (OperationCanceledException)
+            {
+                caught = true;
+            }
+            s3 = await Wait(50, live2.Token).SuppressCancellationThrow();
+            _log += (s1 && s2 && !s3 && reached && !caught ? "sup" : "sup failed " + s1 + s2 + s3 + reached + caught) + ";";
+
+            caught = false;
+            try
+            {
+                await AfterCatch(After(200).Token);
+            }
+            catch (OperationCanceledException)
+            {
+                caught = true;
+            }
+            _log += (caught && _aftCaught && !_aftReached ? "aft" : "aft failed " + caught + _aftCaught + _aftReached) + ";";
+
+            int hits = 0, last = -1;
+            for (int i = 0; i < 5; i++)
+            {
+                last = i;
+                try
+                {
+                    await Wait(i < 2 ? 5000 : 10, i < 2 ? After(100).Token : live2.Token);
+                    if (i == 3)
+                        break;
+                    hits += 10;
+                }
+                catch (OperationCanceledException)
+                {
+                    hits++;
+                    continue;
+                }
+                hits += 100;
+            }
+            int w = 0;
+            while (true)
+            {
+                try
+                {
+                    w++;
+                    await UniTask.Delay(w < 3 ? 10 : 5000, cancellationToken: w < 3 ? live2.Token : After(100).Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+            _log += (hits == 112 && last == 3 && w == 3 ? "brk" : "brk failed " + hits + " " + last + " " + w) + ";";
+
+            int r1 = await Ret(10, live2.Token, true);
+            int r2 = await Ret(5000, After(100).Token, true);
+            int r3 = await Ret(10, live2.Token, false);
+            _log += (r1 == 1 && r2 == 2 && r3 == 3 ? "ret" : "ret failed " + r1 + r2 + r3) + ";";
+
+            int nm = 0;
+            try
+            {
+                int x = 1;
+                await Wait(10, live2.Token);
+                nm += x;
+                await Wait(5000, After(100).Token);
+                nm += 100;
+            }
+            catch (OperationCanceledException)
+            {
+                int x = 20;
+                await UniTask.Yield();
+                nm += x;
+            }
+            try
+            {
+                int x = 300;
+                await Wait(5000, After(100).Token);
+                nm += x;
+            }
+            catch (OperationCanceledException)
+            {
+                int y = 4000;
+                nm += y;
+            }
+            _log += (nm == 4021 ? "nm" : "nm failed " + nm) + ";";
+
+            int sw = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                switch (i)
+                {
+                    case 0:
+                        try
+                        {
+                            await Wait(5000, After(100).Token);
+                            sw += 100;
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            sw += 1;
+                        }
+                        break;
+                    case 1:
+                        try
+                        {
+                            await Wait(10, live2.Token);
+                            sw += 10;
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            sw += 1000;
+                        }
+                        break;
+                    default:
+                        try
+                        {
+                            switch (sw)
+                            {
+                                case var q when q == 11:
+                                    await Wait(5000, After(100).Token);
+                                    sw += 100;
+                                    break;
+                                default:
+                                    sw += 10000;
+                                    break;
+                            }
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            sw += 20;
+                        }
+                        break;
+                }
+            }
+            _log += (sw == 31 ? "sw" : "sw failed " + sw) + ";";
 
             Report();
         }

@@ -196,9 +196,10 @@ namespace UdonSharpPlus
                             foreach (SwitchSectionSyntax section in sw.Sections)
                                 ScanList(section.Statements);
                             break;
+                        // 本体・catch のブロックは、yield・throw がなくても中の文を並べる（Try）ので、中のローカル変数も頭で宣言する
                         case TryStatementSyntax t when IsCatchingTry(t):
-                            Scan(t.Block);
-                            Scan(t.Catches[0].Block);
+                            ScanList(t.Block.Statements);
+                            ScanList(t.Catches[0].Block.Statements);
                             break;
                     }
                 }
@@ -216,7 +217,8 @@ namespace UdonSharpPlus
                         StatementSyntax s = d.Ancestors().OfType<StatementSyntax>().First();
                         bool inList = _flat.Contains(s)
                                       || (s.Parent is BlockSyntax b && (b == _body || _flat.Contains(b)))
-                                      || (s.Parent is SwitchSectionSyntax section && _flat.Contains((StatementSyntax)section.Parent));
+                                      || (s.Parent is SwitchSectionSyntax section && _flat.Contains((StatementSyntax)section.Parent))
+                                      || (s.Parent is BlockSyntax tb && FlatTryOf(tb) != null);
                         if (!inList || !(d.Parent is DeclarationExpressionSyntax declaration && declaration.Parent is ArgumentSyntax)
                             || !(_model.GetDeclaredSymbol(d) is ILocalSymbol symbol))
                             continue;
@@ -544,6 +546,13 @@ namespace UdonSharpPlus
                     Head(c.CatchKeyword, c.Block.OpenBraceToken, $"__pc = {end}; continue; case {handler}:");
                     List(c.Block.Statements);
                     _edits.Add(c.Block.CloseBraceToken.Span, Label(end));
+                }
+
+                /// <summary>b が、平らにする（キャンセルを受け止める）try の本体・catch のブロックなら、その try。違えば null</summary>
+                private TryStatementSyntax FlatTryOf(BlockSyntax b)
+                {
+                    TryStatementSyntax t = b.Parent as TryStatementSyntax ?? (b.Parent as CatchClauseSyntax)?.Parent as TryStatementSyntax;
+                    return t != null && IsCatchingTry(t) && _flat.Contains(t) ? t : null;
                 }
 
                 private static bool IsCatchingTry(TryStatementSyntax t) =>

@@ -665,6 +665,10 @@ public enum XKind { One, Two }";
         private const string XwToken = "var s = await this.LoadStringAsync(url, _cts.Token); n = s.Result.Length;";
         private const string XwLink = "var c = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token); c.CancelAfter(100); if (c.IsCancellationRequested) n = 0;";
         private const string XwCancel = "_cts.Cancel(); if (_cts.IsCancellationRequested) n = 0;";
+        // キャンセルを catch で受け止める（#305）・SuppressCancellationThrow（#304）
+        private const string XwCatch = "try { var s = await this.LoadStringAsync(url, _cts.Token); n = s.Result.Length; } catch (System.OperationCanceledException) { n = 0; }";
+        private const string XwThrowIf = "try { _cts.Token.ThrowIfCancellationRequested(); await UniTask.Yield(); } catch (System.OperationCanceledException) { n = 0; }";
+        private const string XwSuppress = "bool c = await UniTask.Delay(10, cancellationToken: _cts.Token).SuppressCancellationThrow(); if (c) n = 0;";
 
         /// <summary>
         /// 基底・派生・partial の一方で、初めて待つ・待つのをやめる。変更分だけでも、全部のときと同じ（#301）。
@@ -689,6 +693,15 @@ public enum XKind { One, Two }";
         [TestCase(3, XwNone, XwLink, TestName = "Xw_OtherPartStartsLinking")]
         [TestCase(3, XwNone, XwCancel, TestName = "Xw_OtherPartCancelsTheSource")]
         [TestCase(2, XwNone, XwLink, TestName = "Xw_FirstPartStartsLinking")]
+        [TestCase(1, XwNone, XwCatch, TestName = "Xw_DerivedStartsCatching")]
+        [TestCase(1, XwCatch, XwNone, TestName = "Xw_DerivedStopsCatching")]
+        [TestCase(1, XwToken, XwCatch, TestName = "Xw_DerivedWrapsATokenInACatch")]
+        [TestCase(1, XwNone, XwThrowIf, TestName = "Xw_DerivedStartsThrowIfInACatch")]
+        [TestCase(1, XwNone, XwSuppress, TestName = "Xw_DerivedStartsSuppressing")]
+        [TestCase(0, XwNone, XwCatch, TestName = "Xw_BaseStartsCatching")]
+        [TestCase(3, XwNone, XwCatch, TestName = "Xw_OtherPartStartsCatching")]
+        [TestCase(3, XwCatch, XwNone, TestName = "Xw_OtherPartStopsCatching")]
+        [TestCase(3, XwNone, XwSuppress, TestName = "Xw_OtherPartStartsSuppressing")]
         public void ExternalWaitsMatchTheFullLowering(int slot, string from, string to)
         {
             TestSource[] Files(string body)
