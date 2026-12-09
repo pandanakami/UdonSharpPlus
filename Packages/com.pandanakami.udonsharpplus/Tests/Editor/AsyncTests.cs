@@ -429,7 +429,9 @@ async UniTask<int> Add(int x, int y) { await UniTask.Yield(); return x + y; }");
         [Test]
         public void ErrorForAwaitInTry()
         {
-            AssertError("async UniTask Foo() { try { await UniTask.Yield(); } finally { } }", "try・catch・finally・using・lock の中の await は未対応", BodyLine);
+            // try は catch (OperationCanceledException) だけ書ける（#305）。finally は、try の文のほうで案内する
+            AssertError("async UniTask Foo() { try { await UniTask.Yield(); } finally { } }", "finally は未対応", BodyLine);
+            AssertError("async UniTask Foo() { lock (this) { await UniTask.Yield(); } }", "using・lock の中の await は未対応", BodyLine);
         }
 
         [Test]

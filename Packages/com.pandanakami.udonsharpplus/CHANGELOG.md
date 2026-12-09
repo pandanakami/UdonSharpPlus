@@ -10,12 +10,14 @@ UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリ
 New
 
 - `await X.SuppressCancellationThrow()` tells whether a wait finished or was cancelled, as in UniTask: when cancelled, the method goes on instead of stopping. The value is `bool` (`true` when cancelled) for waits without a value, and `(bool IsCanceled, T Result)` for waits with a value (`Result` is the default value when cancelled): `var (canceled, d) = await this.LoadStringAsync(url, cts.Token).SuppressCancellationThrow();`. It works on waits that take a `CancellationToken` and on calls to async methods (a cancellation anywhere inside, even in a grandchild, is caught). `UniTask` variables and fields, `WhenAll` and `WhenAny` are not supported yet. See "キャンセルされたかを受け取る（SuppressCancellationThrow）" in Documentation~/unitask.md.
+- Inside async methods, `try { } catch (OperationCanceledException) { }` catches a cancellation, as in C#: when a wait inside the `try` (a wait with a `CancellationToken`, a call to an async method, or `token.ThrowIfCancellationRequested()`) is cancelled, the method goes on from the `catch`, even from deep inside nested loops. `throw;` in the `catch` passes it to the outer `try`. Only `catch (OperationCanceledException)` can be written (other exception types, `when`, `finally` and using the exception variable are compile errors); awaiting a `UniTask` variable, `WhenAll` or `WhenAny` inside the `try` is not supported yet. See "キャンセルを catch で受け止める（try / catch）" in Documentation~/unitask.md.
 
 ### 日本語
 
 新しく使えるもの
 
 - UniTask と同じく、`await X.SuppressCancellationThrow()` で、待ちが終わったのか、キャンセルされたのかを受け取れるようにしました。キャンセルされても、止まらずに続きが動きます。値は、値を返さない待ちは `bool`（キャンセルされたら `true`）、値を返す待ちは `(bool IsCanceled, T Result)`（キャンセルされたら `Result` は既定の値）です：`var (canceled, d) = await this.LoadStringAsync(url, cts.Token).SuppressCancellationThrow();`。`CancellationToken` を渡せる待ちと、async メソッドの呼び出しに付けられます（中のどこで、孫の中でキャンセルされても受け止めます）。`UniTask` の変数・フィールドと、`WhenAll`・`WhenAny` は、まだ未対応です。Documentation~/unitask.md の「キャンセルされたかを受け取る（SuppressCancellationThrow）」を見てください。
+- async メソッドの中で、C# と同じく、`try { } catch (OperationCanceledException) { }` でキャンセルを受け止められるようにしました。`try` の中の待ち（`CancellationToken` を渡した待ち・async メソッドの呼び出し・`token.ThrowIfCancellationRequested()`）が止まると、入れ子のループの奥からでも `catch` に移って続きが動きます。`catch` の中の `throw;` は外の `try` に移ります。書けるのは `catch (OperationCanceledException)` だけです（ほかの例外の型・`when`・`finally`・例外の変数を使うことはコンパイルエラー）。`try` の中で `UniTask` の変数・`WhenAll`・`WhenAny` を `await` するのは、まだ未対応です。Documentation~/unitask.md の「キャンセルを catch で受け止める（try / catch）」を見てください。
 
 ## [0.1.9]
 

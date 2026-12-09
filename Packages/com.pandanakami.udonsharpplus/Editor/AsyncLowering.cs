@@ -513,6 +513,9 @@ namespace UdonSharpPlus
                 if (_taskNames.Count > 0)
                     CheckTaskUses();
 
+                // 2c) try { } catch (OperationCanceledException) { }（#305）。中の await を書き換えたあとに（エラーのものは Take で取り込む）
+                TryStatements();
+
                 // 3) 書き換えていない await・async メソッドの呼び出し（式の途中・ほかのビヘイビアなど）はエラー
                 foreach (MethodDeclarationSyntax m in asyncBodies)
                     foreach (AwaitExpressionSyntax aw in OwnBody(m).OfType<AwaitExpressionSyntax>())
@@ -766,15 +769,31 @@ namespace UdonSharpPlus
                 handledAwaits.Add(aw);
                 _anchorLine = LineOf(statement);
 
-                // コルーチンの状態機械が書けない文の中の await は、コルーチンの段のエラーより先に、await の言葉で案内する
+                // コルーチンの状態機械が書けない文の中の await は、コルーチンの段のエラーより先に、await の言葉で案内する。
+                // try は、キャンセルを受け止めるもの（#305）だけ書ける。ほかの try は TryStatements で案内する
                 for (SyntaxNode n = statement.Parent; n != null && !(n is MethodDeclarationSyntax); n = n.Parent)
-                    if (n is TryStatementSyntax || n is UsingStatementSyntax || n is LockStatementSyntax)
+                    if (n is UsingStatementSyntax || n is LockStatementSyntax)
                     {
-                        Error(aw, Loc.T("try・catch・finally・using・lock の中の await は未対応です（コルーチンと同じ）",
-                            "await inside try, catch, finally, using or lock is not supported (same as coroutines)"));
+                        Error(aw, Loc.T("using・lock の中の await は未対応です（コルーチンと同じ）",
+                            "await inside using or lock is not supported (same as coroutines)"));
                         return;
                     }
+                    else if (n is TryStatementSyntax tryStatement && !IsCatchingTry(tryStatement))
+                        return;
 
+                _inTry = CatchingTryOf(statement) != null;
+                try
+                {
+                    AwaitStatementCore(statement, aw, ref temp);
+                }
+                finally
+                {
+                    _inTry = false;
+                }
+            }
+
+            private void AwaitStatementCore(SyntaxNode statement, AwaitExpressionSyntax aw, ref int temp)
+            {
                 ExpressionSyntax operand = aw.Expression;
                 while (operand is ParenthesizedExpressionSyntax p)
                     operand = p.Expression;
@@ -782,6 +801,12 @@ namespace UdonSharpPlus
                 bool block = false;
                 ExpressionSyntax suppressed = operand is InvocationExpressionSyntax outerCall ? SuppressedOf(outerCall) : null;
                 TaskVar held = suppressed == null ? VarAt(operand) : null;
+                if (_inTry && suppressed == null && (held != null || operand is InvocationExpressionSyntax groupCall && IsGroupWait(groupCall)))
+                {
+                    Error(operand, Loc.T("catch (OperationCanceledException) の try の中で、UniTask の変数・WhenAll・WhenAny を await するのは未対応です",
+                        "Awaiting a UniTask variable, WhenAll or WhenAny inside a try with catch (OperationCanceledException) is not supported"));
+                    return;
+                }
                 if (suppressed != null)
                     code = SuppressCode(suppressed, ref temp, out value, out block);
                 else if (held != null && held.External != null)
@@ -804,7 +829,16 @@ namespace UdonSharpPlus
                     value = held.Result == null ? null : $"(({TypeText(held.Result)}){held.Holder}[0])";
                 }
                 else if (operand is InvocationExpressionSyntax inv)
+                {
                     code = AwaitCode(inv, ref temp, out value, out block);
+                    // catch (OperationCanceledException) の try の中の async メソッドの子（#305）：#304 と同じく印を付けて待ち、
+                    // 子がキャンセルで終わったら、再開したところで catch へ飛ぶ（コルーチンの段が throw を catch の位置へのジャンプにする）
+                    if (code != null && _inTry && AsyncOf(inv) != null)
+                    {
+                        code = $"__co_sx(__s); {code} if (__co_cx(__s)) {ThrowCanceled}";
+                        block = true;
+                    }
+                }
                 if (code == null)
                 {
                     // ToUniTask() を入れた変数（var t = req.ToUniTask();）は、ToUniTask の残りのエラーで案内するので、ここでは出さない（#298）
@@ -1801,10 +1835,102 @@ namespace UdonSharpPlus
             /// </summary>
             private string Stop(string c) => _suppress != null
                 ? $"if (!{Live(c)}) {{ {_suppress} = true; break; }} "
-                : $"if (!{Live(c)}) {{ __co_tk(__s); yield break; }} ";
+                : _inTry
+                    ? $"if (!{Live(c)}) {ThrowCanceled} "
+                    : $"if (!{Live(c)}) {{ __co_tk(__s); yield break; }} ";
 
             /// <summary>いま書き換えている SuppressCancellationThrow の待ちの、キャンセルの印の変数（#304）。ほかは null</summary>
             private string _suppress;
+
+            // ---- try { } catch (OperationCanceledException) { }（#305） ----------------------------
+            // try の中のキャンセル（Stop・async メソッドの子のキャンセル・ThrowIfCancellationRequested・catch の中の throw;）を
+            // throw new System.OperationCanceledException(); にし、catch の変数を CatchMarker にする。
+            // コルーチンの段（BodyWriter.Try）が、try を状態機械に平らにし、その throw を catch の位置へのジャンプにする
+
+            /// <summary>いま書き換えている文が、キャンセルを受け止める try の本体の中か（#305）</summary>
+            private bool _inTry;
+
+            private const string CanceledName = "System.OperationCanceledException";
+            private const string ThrowCanceled = "throw new System.OperationCanceledException();";
+
+            /// <summary>キャンセルを受け止める try：catch (OperationCanceledException) が 1 つだけで、when・finally がない</summary>
+            private bool IsCatchingTry(TryStatementSyntax t) =>
+                t.Finally == null && t.Catches.Count == 1 && t.Catches[0].Filter == null && t.Catches[0].Declaration != null
+                && _model.GetTypeInfo(t.Catches[0].Declaration.Type).Type?.ToDisplayString() == CanceledName;
+
+            /// <summary>node を本体（try の { }）に含む、いちばん内側のキャンセルを受け止める try。catch の中のものは、その外の try。なければ null</summary>
+            private TryStatementSyntax CatchingTryOf(SyntaxNode node)
+            {
+                for (SyntaxNode n = node; n != null && !(n is MemberDeclarationSyntax || n is AnonymousFunctionExpressionSyntax || n is LocalFunctionStatementSyntax); n = n.Parent)
+                    if (n.Parent is TryStatementSyntax t && n == t.Block && IsCatchingTry(t))
+                        return t;
+                return null;
+            }
+
+            private bool IsGroupWait(InvocationExpressionSyntax inv) =>
+                _model.GetSymbolInfo(inv).Symbol is IMethodSymbol m && m.IsStatic && m.ContainingType.ToDisplayString() == UniTaskName
+                && (m.Name == "WhenAll" || m.Name == "WhenAny");
+
+            /// <summary>
+            /// try 文（#305）。async メソッドの中の、キャンセルを受け止める try は、catch の変数を CatchMarker にする（本体でキャンセルが起きないものは、本体だけ残す）。
+            /// catch の中の throw; は、外の try へ投げ直すか、外になければ、ほかのキャンセルと同じくコルーチンを終える。
+            /// ほかの try（finally・ほかの例外・when・async でないメソッドの中の catch (OperationCanceledException)）はエラー
+            /// </summary>
+            private void TryStatements()
+            {
+                foreach (TryStatementSyntax t in OwnNodes().OfType<TryStatementSyntax>().OrderByDescending(t => t.SpanStart))
+                {
+                    if (t.Ancestors().Any(a => a is AnonymousFunctionExpressionSyntax || a is LocalFunctionStatementSyntax))
+                        continue;
+                    bool catchesCanceled = t.Catches.Any(c => c.Declaration != null && _model.GetTypeInfo(c.Declaration.Type).Type?.ToDisplayString() == CanceledName);
+                    if (OwnerOf(t) == null)
+                    {
+                        if (catchesCanceled)
+                            Error(t.TryKeyword.Parent, Loc.T("catch (OperationCanceledException) は、async メソッドの中だけで使えます（ほかのメソッドではキャンセルが起きません）",
+                                "catch (OperationCanceledException) can only be used inside an async method (cancellation never happens in other methods)"));
+                        continue;
+                    }
+                    if (t.Finally != null)
+                    {
+                        Error(t.Finally, Loc.T("finally は未対応です。キャンセルを受け止める catch (OperationCanceledException) だけ書けます",
+                            "finally is not supported. Only catch (OperationCanceledException), which catches a cancellation, can be written"));
+                        continue;
+                    }
+                    if (!IsCatchingTry(t))
+                    {
+                        CatchClauseSyntax bad = t.Catches.FirstOrDefault(c => c.Filter != null) ?? t.Catches.FirstOrDefault(c => c.Declaration == null
+                            || _model.GetTypeInfo(c.Declaration.Type).Type?.ToDisplayString() != CanceledName) ?? t.Catches.FirstOrDefault();
+                        Error((SyntaxNode)bad ?? t, Loc.T("catch できるのは OperationCanceledException だけです（Udon には例外がなく、起きるのは CancellationToken のキャンセルだけです）。when も未対応です",
+                            "Only OperationCanceledException can be caught (Udon has no exceptions; only a CancellationToken cancellation happens). when is not supported either"));
+                        continue;
+                    }
+                    CatchClauseSyntax c0 = t.Catches[0];
+                    if (!c0.Declaration.Identifier.IsKind(SyntaxKind.None) && _model.GetDeclaredSymbol(c0.Declaration) is ILocalSymbol e
+                        && c0.Block.DescendantNodes().OfType<IdentifierNameSyntax>().Any(id => id.Identifier.ValueText == e.Name && SymbolEqualityComparer.Default.Equals(_model.GetSymbolInfo(id).Symbol, e)))
+                    {
+                        Error(c0.Declaration, Loc.T($"catch の変数（{e.Name}）は使えません（Udon では例外のオブジェクトを作れません）。catch (OperationCanceledException) と書いてください",
+                            $"The catch variable ({e.Name}) cannot be used (Udon cannot create an exception object). Write catch (OperationCanceledException)"));
+                        continue;
+                    }
+
+                    // catch の中の throw;（外の try へ投げ直す。外になければ、コルーチンを終える）
+                    foreach (ThrowStatementSyntax rethrow in c0.Block.DescendantNodes(n => !(n is AnonymousFunctionExpressionSyntax || n is LocalFunctionStatementSyntax))
+                                 .OfType<ThrowStatementSyntax>().Where(s => s.Expression == null && s.Ancestors().OfType<CatchClauseSyntax>().First() == c0))
+                        Replace(rethrow, CatchingTryOf(t) != null ? ThrowCanceled : "{ __co_tk(__s); yield break; }");
+
+                    bool cancels = t.Block.DescendantNodes(n => !(n is AnonymousFunctionExpressionSyntax || n is LocalFunctionStatementSyntax))
+                        .Any(n => n is AwaitExpressionSyntax || n is ThrowStatementSyntax
+                                  || n is InvocationExpressionSyntax call && call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "ThrowIfCancellationRequested");
+                    if (cancels)
+                        _edits.Add(c0.Declaration.Span, $"({CanceledName} {CoroutineLowering.CatchMarker})");
+                    else
+                    {
+                        // キャンセルが起きない try は、本体だけを残す（catch は動かない）
+                        _edits.Add(t.TryKeyword.Span, "");
+                        _edits.Add(c0.Span, KeepLines("", _edits.Take(c0)));
+                    }
+                }
+            }
 
             /// <summary>
             /// トークン c がまだキャンセルされていない（null は、キャンセルされないトークン）。
@@ -2159,7 +2285,12 @@ namespace UdonSharpPlus
                         }
                         string recv = Receiver(access.Expression);
                         if (recv != null)
+                        {
+                            // catch (OperationCanceledException) の try の中（#305）では、catch へ飛ぶ
+                            _inTry = CatchingTryOf(statement) != null;
                             Replace(statement, IsNullText(recv) ? ";" : Stop(recv).TrimEnd());
+                            _inTry = false;
+                        }
                         return;
                     }
                     default:

@@ -101,7 +101,7 @@ private async UniTask Run(CancellationToken token)
 private async UniTask Step(CancellationToken token) { await UniTask.Yield(token); }
 ```
 
-キャンセルされた待ちは、そこで止まり、続きは動きません（例外は出ません）。その待ちを `await` している `async` メソッドも止まります（止まったかを受け取るには、下の `SuppressCancellationThrow()`）。止まるのは、`Cancel()` の次のフレームです（`CancelAfter` は、時間が過ぎた次のフレーム）。
+キャンセルされた待ちは、そこで止まり、続きは動きません（例外は出ません）。その待ちを `await` している `async` メソッドも止まります（止まったかを受け取るには、下の `SuppressCancellationThrow()` か `try` / `catch`）。止まるのは、`Cancel()` の次のフレームです（`CancelAfter` は、時間が過ぎた次のフレーム）。
 上の一覧にないもの（`Register`・`CancelAsync` など）は、コンパイルエラーです。
 
 破棄とタイムアウトを組み合わせる例（完了が届かないかもしれない読み込みを、10 秒であきらめる）：
@@ -140,6 +140,34 @@ private async UniTask LoadWithTimeout()
 - **付けられるもの**：トークンを渡せる待ち（`UniTask.Delay`・`Yield`・`NextFrame`・`DelayFrame`・`WaitUntil`・`WaitWhile`・`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`）と、async メソッドの呼び出し（`await Foo(token).SuppressCancellationThrow()`）。async メソッドの中のどこで止まっても（孫の中でも）、その子は止まり、受け止めた親は `true` を受け取って続きます
 - 文の `await` の形（`bool c = await ...;`・`c = await ...;`・`var (c, r) = await ...;`・`await ...;`）だけで書けます。`UniTask` の変数・フィールドと、`WhenAll`・`WhenAny` に付ける書き方は、まだ未対応です（コンパイルエラー）
 - 受け止めるのは、その `await` 1 回だけです。そのあとの、付けていない待ちが止まると、今までどおり続きは動きません
+
+### キャンセルを catch で受け止める（try / catch）
+
+async メソッドの中では、C# と同じく、`try { } catch (OperationCanceledException) { }` でキャンセルを受け止められます。`try` の中の待ちが止まると、その場で `catch` に移り、`catch` のあとの続きが動きます。
+
+```csharp
+private async UniTask LoadWithTimeout()
+{
+    var cts = new CancellationTokenSource();
+    cts.CancelAfter(10000);
+    try
+    {
+        var d = await this.LoadStringAsync(url, cts.Token);
+        text = d.Result;
+    }
+    catch (OperationCanceledException)
+    {
+        Debug.Log("timeout");
+    }
+}
+```
+
+- **受け止めるもの**：`try` の中の、トークンを渡した待ち・async メソッドの呼び出し（その中のどこで、孫の中で止まっても）・`token.ThrowIfCancellationRequested()`。入れ子のループの奥で止まっても、ループを抜けて `catch` に移ります
+- `catch` の中の `throw;` は、外の `try` の `catch` に移ります。外に `try` がなければ、ほかのキャンセルと同じく、そこで止まります（その async メソッドを `await` している親にも伝わり、親の `try` で受け止められます）
+- `catch` の中でも `await` できます
+- 書けるのは `catch (OperationCanceledException)` 1 つだけです。Udon には例外がなく、起きるのはキャンセルだけなので、`catch (Exception)`・型のない `catch`・ほかの例外の型・`when`・`finally` はコンパイルエラーです。`catch (OperationCanceledException e)` の `e` も、使うとコンパイルエラーです（例外のオブジェクトは作れません）
+- async でないメソッドの中の `try` / `catch` は使えません（そこではキャンセルが起きません）
+- `try` の中で、`UniTask` の変数・`WhenAll`・`WhenAny` を `await` するのは、まだ未対応です（コンパイルエラー）
 
 ## Udon の非同期の機能を待つ（ToUniTask）
 
@@ -256,7 +284,7 @@ public class Score : UdonSharpBehaviour
 - **`PlayerLoopTiming` は無視します。** 再開するのは、Udon の遅れのイベントが届くときです（コルーチンと同じ）
 - **`WhenAll`**：子を全部始めてから、順に待ちます。同期的に終わる（`await` がない）子を待つと、次のフレームに再開します（コルーチンの「終わったものを待つ」と同じ）。UniTask は、その場で続きます
 - **`WhenAny`**：どれかが終わったかを、1 フレームごとに見ます。終わったフレームのうちには再開せず、次の見るときに続きます（UniTask は、終わったらすぐ続きます）。同じフレームに複数が終わったときは、並べた順で先のものを、終わったものとします
-- **例外**：`await` のあとで例外が起きると、そのビヘイビアが止まります（Udon は例外でビヘイビアが止まります）。例外を投げる・`try` / `catch` で受けることはできません
+- **例外**：`await` のあとで例外が起きると、そのビヘイビアが止まります（Udon は例外でビヘイビアが止まります）。例外を投げる・`try` / `catch` で受けることはできません（キャンセルだけは `catch (OperationCanceledException)` で受け止められます）
 - **止め方**：`async` のメソッドには、`StopCoroutine` に渡す値がありません。GameObject を非アクティブにすると、すべて止まります（コルーチンと同じ。Udon の `Start` が済む前に非アクティブにしたときは止まらないのも同じ）。ビヘイビアを無効にしても止まりません
 - **同時に動かせる数**：同じメソッドを、何度でも並行して始められます（コルーチンと同じ）。ただし、動いている途中の async メソッドが、自分自身を `await` なしで呼ぶ（`Foo();`）形は、コルーチンと同じく、コンパイルエラー（コンパイル時にたどれないものは、実行時に止めます）です。`await Foo();` の形なら呼べます
 
@@ -268,7 +296,7 @@ public class Score : UdonSharpBehaviour
 - 配列・List に入れた `UniTask` を渡す `WhenAll`・`WhenAny`、`Run`・`SwitchToThreadPool`・`WaitUntilValueChanged`・`UniTaskCompletionSource` など、上の表にない `await`
 - `UniTask` の値を、引数・戻り値・配列・List に入れる書き方（変数・フィールドに入れるのは使えます）、`UniTask.CompletedTask` を変数に入れる書き方
 - 式の途中の `await`（`n += await Foo();` のような複合代入も同じです。`+=` は、`await` の前に左の値を読むので、`var d = await Foo(); n += d;` と書いてください）
-- `try`・`catch`・`finally`・`using`・`lock` の中の `await`
+- `catch (OperationCanceledException)` 以外の `try`（`finally`・ほかの例外・`when`）の中の `await`、`using`・`lock` の中の `await`
 - `CancellationToken` のうち、上の「CancellationToken」の節にないもの（`CancelAsync`・`Register`・配列を渡す `CreateLinkedTokenSource`・別のビヘイビアとトークンを共有する書き方・UniTask の `Timeout`・`TimeoutWithoutException` など）
 - `static` の async メソッド、ジェネリックの async メソッド（`async UniTask Foo<T>()`）、`abstract` の async メソッド（`abstract UniTask Foo();` のように、`async` を付けない `UniTask` を返す宣言）、`Task`・`ValueTask` を返す async メソッド、ref・out・in の引数がある async メソッド
 - ほかのビヘイビアの async メソッドを呼ぶ（`other.Foo();`）。そのビヘイビアに、async を始める public メソッドを作って呼んでください

@@ -143,6 +143,12 @@ namespace UdonSharpPlus
         /// <summary>AsyncLowering が、CancellationToken のキャンセルで終わるときに書く呼び出し（#225）</summary>
         private static readonly string[] TokenMarker = { "__co_tk", "__co_sx" };
 
+        /// <summary>
+        /// AsyncLowering が、キャンセルを受け止める try（#305）の catch に付ける変数の名前：catch (System.OperationCanceledException __co_oce)。
+        /// この try だけを状態機械に平らにし、本体の中の throw を catch の位置へのジャンプにする（BodyWriter.Try）
+        /// </summary>
+        internal const string CatchMarker = "__co_oce";
+
         /// <summary>AsyncLowering が、await X.ToUniTask() の待ちに書く yield return __co_wx(x, "種類")（#295）</summary>
         private static readonly string[] ExternalMarker = { "__co_wx" };
 

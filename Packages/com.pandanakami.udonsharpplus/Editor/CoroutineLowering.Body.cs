@@ -105,6 +105,15 @@ namespace UdonSharpPlus
                         for (SyntaxNode n = y; n != _body; n = n.Parent)
                             if (n is StatementSyntax s)
                                 _flat.Add(s);
+                    // キャンセルを受け止める try（#305）と、その本体の throw を含む文（catch へ飛ぶジャンプが、入れ子のループの奥からも外の switch に届くように）
+                    foreach (TryStatementSyntax t in Own(_body).OfType<TryStatementSyntax>().Where(IsCatchingTry))
+                        for (SyntaxNode n = t; n != _body; n = n.Parent)
+                            if (n is StatementSyntax s)
+                                _flat.Add(s);
+                    foreach (ThrowStatementSyntax th in Own(_body).OfType<ThrowStatementSyntax>().Where(th => ThrowTarget(th) != null))
+                        for (SyntaxNode n = th.Parent; n != _body; n = n.Parent)
+                            if (n is StatementSyntax s)
+                                _flat.Add(s);
                     ScanList(_body.Statements);
                     List<SingleVariableDesignationSyntax> designations = ScanDesignations();
                     CollectReferences();
@@ -186,6 +195,10 @@ namespace UdonSharpPlus
                         case SwitchStatementSyntax sw:
                             foreach (SwitchSectionSyntax section in sw.Sections)
                                 ScanList(section.Statements);
+                            break;
+                        case TryStatementSyntax t when IsCatchingTry(t):
+                            Scan(t.Block);
+                            Scan(t.Catches[0].Block);
                             break;
                     }
                 }
@@ -362,6 +375,9 @@ namespace UdonSharpPlus
                         case SwitchStatementSyntax sw:
                             Switch(sw);
                             break;
+                        case TryStatementSyntax t when IsCatchingTry(t):
+                            Try(t);
+                            break;
                         default:
                             _o.Error(s, Loc.T("この文（try・using・lock・ラベルなど）の中の yield return は未対応です", "yield return inside this statement (try, using, lock, labels and similar) is not supported"));
                             break;
@@ -508,6 +524,47 @@ namespace UdonSharpPlus
                         List(section.Statements);
                     _edits.Add(s.CloseBraceToken.Span, Label(end));
                 }
+
+                /// <summary>
+                /// キャンセルを受け止める try（#305。AsyncLowering が catch の変数を CatchMarker にしたもの）：
+                ///   try { A; throw …; B; } catch (… __co_oce) { C; }
+                ///     → A; { __pc = 1; continue; } B; __pc = 2; continue; case 1: C; __pc = 2; continue; case 2:
+                /// 本体の throw（キャンセル）は、catch の位置へ飛ぶ
+                /// </summary>
+                private void Try(TryStatementSyntax s)
+                {
+                    int handler = ++_label, end = ++_label;
+                    foreach (ThrowStatementSyntax th in Own(s.Block).OfType<ThrowStatementSyntax>().Where(th => ThrowTarget(th) == s))
+                        _edits.Add(th.Span, KeepLines(Jump(handler), _edits.Take(th)));
+                    _edits.Add(s.TryKeyword.Span, "");
+                    _edits.Add(s.Block.OpenBraceToken.Span, "");
+                    List(s.Block.Statements);
+                    _edits.Add(s.Block.CloseBraceToken.Span, "");
+                    CatchClauseSyntax c = s.Catches[0];
+                    Head(c.CatchKeyword, c.Block.OpenBraceToken, $"__pc = {end}; continue; case {handler}:");
+                    List(c.Block.Statements);
+                    _edits.Add(c.Block.CloseBraceToken.Span, Label(end));
+                }
+
+                private static bool IsCatchingTry(TryStatementSyntax t) =>
+                    t.Catches.Count == 1 && t.Catches[0].Declaration != null && t.Catches[0].Declaration.Identifier.ValueText == CatchMarker;
+
+                /// <summary>throw が飛ぶ先の、キャンセルを受け止める try（本体の中にあるもの。catch の中のものは外の try）。なければ null</summary>
+                private static TryStatementSyntax ThrowTarget(ThrowStatementSyntax th)
+                {
+                    for (SyntaxNode n = th; n != null; n = n.Parent)
+                    {
+                        if (n is AnonymousFunctionExpressionSyntax || n is LocalFunctionStatementSyntax || n is MemberDeclarationSyntax)
+                            return null;
+                        if (n.Parent is TryStatementSyntax t && n == t.Block && IsCatchingTry(t))
+                            return t;
+                    }
+                    return null;
+                }
+
+                /// <summary>ラムダ・ローカル関数の中を除いた、node の下のノード</summary>
+                private static IEnumerable<SyntaxNode> Own(SyntaxNode node) =>
+                    node.DescendantNodes(n => !(n is AnonymousFunctionExpressionSyntax || n is LocalFunctionStatementSyntax));
 
                 /// <summary>target（置き換えたループ・switch）を抜ける break・continue を、位置へ進むものにする</summary>
                 private void Jumps(StatementSyntax target, int breakLabel, int continueLabel)
