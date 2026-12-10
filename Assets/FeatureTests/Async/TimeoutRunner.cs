@@ -27,9 +27,10 @@ namespace FeatureTests.Async
         // inf：CancelAfter(-1) で期限なしに戻る（Cancel() は効く）。lnk：CreateLinkedTokenSource(destroyCancellationToken) に CancelAfter。
         // 止める待ち（どれも続きが動かない）：tw（終わらない tween の ToUniTask(token)）・ser（RequestSerializationAsync(token)）・
         // pre（もう止まったトークン。終わった tween でも続かない）・wa（WhenAll）・wy（WhenAny）・var（UniTask の変数）・fd（UniTask のフィールド）。
+        // tw では、止めた待ちの tween が Kill されたことも見る（#306。WhenAny でトークンを渡していない tween は動き続ける）。
         // 止まらずに続く：tw2（時間内に終わる tween）・wa2（WhenAll に時間内に終わる 2 つ）・dct（destroyCancellationToken を渡した tween）。
         // 自分で作ったトークンをつなぐ（#300）：lp（親の Cancel() で子も止まり、子の Cancel() は親に伝わらない）・la（つないだあとの親の CancelAfter で、子のトークンつきの Delay も止まる）・
-        // lg（親の親の Cancel() で、孫も止まる）・larg（引数のトークンにタイムアウトを足す。止まらないトークンを渡しても、自分のタイムアウトで止まる）
+        // lg（親の親の Cancel() で、孫も止まる）・larg（引数のトークンにタイムアウトを足す。止まらないトークンを渡しても、自分のタイムアウトで止まり、tween も Kill される）
         private const string Expected = "ca;src;ow;inf;lnk;tw;ser;pre;wa;wy;var;fd;tw2;wa2;dct;lp;la;lg;larg;";
         private const string Name = "#296 CancelAfter / ToUniTask(token)";
 
@@ -138,8 +139,9 @@ namespace FeatureTests.Async
             _ft = f6.ToUniTask(stop.Token);
             WaitField().Forget();
             await UniTask.Delay(800);
-            bool alive = f1.IsActive && f2.IsActive && f3.IsActive && f4.IsActive && f5.IsActive && f6.IsActive;
-            _log += (_tw ? "tw resumed" : alive ? "tw" : "tw tween ended") + ";";
+            // 止めた待ちの tween は Kill される（#306）。WhenAny でトークンを渡していない f4 だけは動き続ける
+            bool killed = !f1.IsActive && !f2.IsActive && !f3.IsActive && f4.IsActive && !f5.IsActive && !f6.IsActive;
+            _log += (_tw ? "tw resumed" : killed ? "tw" : "tw kill " + f1.IsActive + f2.IsActive + f3.IsActive + f4.IsActive + f5.IsActive + f6.IsActive) + ";";
             _log += (_ser ? "ser resumed" : "ser") + ";";
             _log += (_pre ? "pre resumed" : "pre") + ";";
             _log += (_wa ? "wa resumed" : "wa") + ";";
@@ -190,7 +192,8 @@ namespace FeatureTests.Async
             WithTimeout(a1, outer.Token, true).Forget();
             WithTimeout(a2, destroyCancellationToken, false).Forget();
             await UniTask.Delay(600);
-            _log += (!_arg1 && !_arg2 && a1.IsActive && a2.IsActive && !outer.IsCancellationRequested ? "larg" : "larg failed " + _arg1 + _arg2) + ";";
+            // 自分のタイムアウトで止まった待ちの tween は Kill される（#306）
+            _log += (!_arg1 && !_arg2 && !a1.IsActive && !a2.IsActive && !outer.IsCancellationRequested ? "larg" : "larg failed " + _arg1 + _arg2 + a1.IsActive + a2.IsActive) + ";";
             a1.Kill(); a2.Kill();
 
             Report();

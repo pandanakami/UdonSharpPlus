@@ -196,6 +196,43 @@ namespace UdonSharpPlus.Tests
             Assert.That(System.Text.RegularExpressions.Regex.Matches(code, @"__co_tk\(__s\)").Count, Is.GreaterThanOrEqualTo(6), code);
         }
 
+        /// <summary>
+        /// トークンつきの VRCTween の待ち（#306）は、トークンが止まって待ちをやめるとき、まだ動いていれば tween を Kill する
+        /// （文の await・変数・WhenAll・WhenAny・SuppressCancellationThrow・try / catch の中。待ち始めの確かめでも）。ほかの種類の待ちは何も止めない
+        /// </summary>
+        [Test]
+        public void TweenWithATokenIsKilledWhenCancelled()
+        {
+            const string tw = "VRCTween.TweenPosition(target, Vector3.one, 0.5f, VRCTweenEase.Linear)";
+            // 生成したメソッドは元の行に合わせて複数行になるので、ファイル全体で数える（tween を待つのは Run だけ）
+            string Kills(string body) => Lowered(nameof(TweenWithATokenIsKilledWhenCancelled), Fields + "public async UniTask Run() {\n" + body + "\n}");
+            int Count(string run) => System.Text.RegularExpressions.Regex.Matches(run, @"if \(__xw\d+\.IsActive\) (__co_twkill\(__xw\d+\)|__xw\d+\.Kill\(\));").Count;
+
+            // 文の await：待ち始めの確かめと、毎フレームの確かめ
+            string run = Kills($"await {tw}.ToUniTask(_cts.Token); n = 1;");
+            Assert.That(Count(run), Is.EqualTo(2), run);
+            // Kill はキャンセルの印（__co_tk）の前
+            Assert.That(run, Does.Match(@"\{ if \(__xw\d+\.IsActive\) (__co_twkill\(__xw\d+\)|__xw\d+\.Kill\(\)); __co_tk\(__s\);"), run);
+
+            // 変数に入れた形
+            run = Kills($"var t = {tw}.ToUniTask(_cts.Token); await t; n = 1;");
+            Assert.That(System.Text.RegularExpressions.Regex.IsMatch(run, @"if \(t\.IsActive\) (__co_twkill\(t\)|t\.Kill\(\));"), run);
+
+            // WhenAll・WhenAny：トークンが止まった tween の子を全部 Kill する（トークンのない子は止めない）
+            run = Kills($"await UniTask.WhenAll({tw}.ToUniTask(_cts.Token), {tw}.ToUniTask(_cts.Token), {tw}.ToUniTask()); int i = await UniTask.WhenAny({tw}.ToUniTask(_cts.Token), Dummy()); n = i;");
+            // WhenAll：待ち始め 2 + 毎フレーム（トークンつきの子 2 つ × Kill 2 つ）、WhenAny：待ち始め 1 + 毎フレーム 1
+            Assert.That(Count(run), Is.EqualTo(2 + 2 * 2 + 1 + 1), run);
+
+            // SuppressCancellationThrow・try / catch の中でも、止める前に Kill する
+            run = Kills($"bool c = await {tw}.ToUniTask(_cts.Token).SuppressCancellationThrow(); try {{ await {tw}.ToUniTask(_cts.Token); }} catch (OperationCanceledException) {{ n = 2; }} flag = c;");
+            Assert.That(Count(run), Is.EqualTo(4), run);
+
+            // ほかの種類（GPU の読み出し）は、何も止めない
+            run = Kills("var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(_cts.Token); n = r.width;");
+            StringAssert.DoesNotContain("Kill", run);
+            StringAssert.DoesNotContain("__co_twkill", run);
+        }
+
         [Test]
         public void VariablesAndFieldsKeepTheToken()
         {

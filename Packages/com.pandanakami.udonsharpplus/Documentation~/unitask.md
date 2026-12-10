@@ -201,7 +201,7 @@ private async UniTask<Color32> ReadFirstPixel()
 - 変数・フィールドにも入れられます：`var t = q.ToUniTask();`・`UniTask<VRCAsyncGPUReadbackRequest> _t;` に `_t = q.ToUniTask();`。あとで `await t`・`WhenAll(t, …)` で待ち、`t.Forget()` は何もしません。中身は要求そのもの（`X`）なので、同じ変数を何度 `await` してもかまいません（本物の UniTask は 2 回目が例外です）
   - 1 つの変数に入れられるのは、同じ種類の `ToUniTask()` だけです（`async` メソッドの呼び出しと混ぜるのはコンパイルエラー）
 - 引数に渡す・戻す・`X.ToUniTask().Forget()` は未対応です（コンパイルエラー）
-- `CancellationToken` を渡せます：`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`（上の「CancellationToken」の節。タイムアウトは `CancelAfter`）。止まると、続きは動きません。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります（`WhenAll`・`WhenAny`・変数に入れた形も同じ。`WhenAll`・`WhenAny` は、まだ終わっていない子のトークンが止まったら、ほかを待たずに止まります）。`destroyCancellationToken`・`CancellationToken.None` などの止まらないトークンは、渡さないのと同じです。止まったかは、まだ終わっていないときだけ見ます。終わったのと止まったのが同じフレームなら、終わったほうが先で、続きが動きます。変数に入れて、もう終わったものは、あとでトークンが止まっても、`await` で続きます（UniTask と同じ）
+- `CancellationToken` を渡せます：`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`（上の「CancellationToken」の節。タイムアウトは `CancelAfter`）。止まると、続きは動きません。止まるのは待ちだけで、GPU の読み出し・画像と文字列の読み込み・同期は止まりません（VRCTween は tween も `Kill()` します。下の「VRCTween を待つ」）。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります（`WhenAll`・`WhenAny`・変数に入れた形も同じ。`WhenAll`・`WhenAny` は、まだ終わっていない子のトークンが止まったら、ほかを待たずに止まります）。`destroyCancellationToken`・`CancellationToken.None` などの止まらないトークンは、渡さないのと同じです。止まったかは、まだ終わっていないときだけ見ます。終わったのと止まったのが同じフレームなら、終わったほうが先で、続きが動きます。変数に入れて、もう終わったものは、あとでトークンが止まっても、`await` で続きます（UniTask と同じ）
 - 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても、もう一度アクティブにしても再開しません（もう一度 `await` すれば、最後まで動きます）。ビヘイビアを無効にしただけなら止まらず、完了で続きます。待っているビヘイビアを破棄しても、ほかのビヘイビアの待ちは、そのまま続きます
 - `using Cysharp.Threading.Tasks;` だけで使えます（宣言は `UdonSharpPlus.Runtime` の `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions`）。Udon の外の普通の C# で呼ぶと、完了まで毎フレーム確かめて待ちます
 
@@ -225,6 +225,8 @@ private async UniTask OpenDoor()
 - **このクラス（と、継承でつながったクラス）の中で** tween を止めたとき（`h.Kill()`・`h.Complete()`・`VRCTween.KillAll()`・`VRCTween.KillAllTweens(x)`・`x.KillAllTweens()`）は、終わるはずの時刻を待たずに、次のフレームに再開します。**ほかのビヘイビアが止めたときは、終わるはずの時刻に気づいて再開します**（それまで待ちます）
 - もう終わった tween は、待たずに続きます（終わった tween は、`Restart()` しても動き出しません）
 - **無限ループ（`SetLoops(-1)`）の tween は終わらないので、`await` も終わりません**（`Kill()` すれば続きます）
+- **`h.ToUniTask(token)` のトークンが止まると、待ちが止まるだけでなく、tween も `Kill()` します**（まだ動いていれば。その位置で止まり、最後までは進みません）。待ち始めにトークンがもう止まっていたときも、その場で `Kill()` します。`catch (OperationCanceledException)` で位置を戻すなど、止めたあとに tween に上書きされずに済みます。`WhenAll`・`WhenAny` では、トークンが止まった子の tween を全部 `Kill()` し、トークンを渡していない子は止めません
+  - UniTask の DOTween の `ToUniTask` も、既定（`TweenCancelBehaviour.Kill`）で tween を Kill します。ただし UniTask の既定では、待ちの途中で止まったとき、`await` は例外にならずに続きが動き、次のトークンつきの待ちで初めて止まります。UdonSharp Plus は、ほかの待ちと同じく、その `await` で止まります（UniTask の `TweenCancelBehaviour.KillAndCancelAwait` と同じ）。キャンセルしたときの扱いを選ぶ引数（`TweenCancelBehaviour`）は未対応です
 - `WhenAll`・`WhenAny` の引数（`await UniTask.WhenAll(a.ToUniTask(), b.ToUniTask());`・`int i = await UniTask.WhenAny(...)`）、`UniTask` の変数・フィールド（`UniTask t = h.ToUniTask();`）にも、GPU の読み出しと同じく使えます。`WhenAny` に並べたものは、ほかの `WhenAny` と同じく 1 フレームごとに `IsActive` を見ます
 
 ### 文字列を読み込む（LoadStringAsync）

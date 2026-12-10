@@ -3,6 +3,20 @@
 Changes in each version of UdonSharp Plus. Each section is used as the body of the GitHub release.
 UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリリースの本文になります。
 
+## [0.1.11]
+
+### English
+
+Changes
+
+- When the token of `await h.ToUniTask(token)` on a `VRCTween` is cancelled, the tween is now killed as well, not only the wait (as UniTask's DOTween `ToUniTask` does by default). Before, the tween kept running to the end, so a position set in `catch (OperationCanceledException)` was overwritten. It also applies to a token that is already cancelled, `UniTask` variables, `SuppressCancellationThrow()`, and `WhenAll` / `WhenAny` (the tweens of the cancelled children are killed; children without a token keep running). Unlike UniTask's default, the `await` stops right there as a cancellation (like `TweenCancelBehaviour.KillAndCancelAwait`). See "VRCTween を待つ" in Documentation~/unitask.md.
+
+### 日本語
+
+変わったもの
+
+- `VRCTween` の `await h.ToUniTask(token)` のトークンが止まったとき、待ちだけでなく、tween も `Kill()` するようにしました（UniTask の DOTween の `ToUniTask` の既定と同じ）。前は tween が最後まで動き続け、`catch (OperationCanceledException)` で戻した位置が上書きされていました。もう止まったトークン・`UniTask` の変数・`SuppressCancellationThrow()`・`WhenAll`・`WhenAny`（止まった子の tween を Kill し、トークンを渡していない子は止めません）でも同じです。UniTask の既定と違い、`await` はその場でキャンセルとして止まります（`TweenCancelBehaviour.KillAndCancelAwait` と同じ）。Documentation~/unitask.md の「VRCTween を待つ」を見てください。
+
 ## [0.1.10]
 
 ### English

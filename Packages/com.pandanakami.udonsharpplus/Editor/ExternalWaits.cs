@@ -66,11 +66,15 @@ namespace UdonSharpPlus
             /// <summary>[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)] のクラスだけで書ける（this.RequestSerializationAsync()。#294）</summary>
             public bool ManualSyncOnly;
 
+            /// <summary>トークンが止まって待ちをやめるとき、待っているものを止める文（{0} はハンドル。#306。null なら何もしない）</summary>
+            public string CancelFormat;
+
             /// <summary>CreateFormat の、ハンドルを作る生成メソッドの名前（__co_sl など。なければ null）</summary>
             public string CreateMethod => CreateFormat == null ? null : CreateFormat.Substring(0, CreateFormat.IndexOf('('));
 
             public string HandleTypeText => HandleType ?? "global::" + Receiver;
             public string ValueOf(string handle) => ValueFormat == null ? handle : string.Format(ValueFormat, handle);
+            public string CancelOf(string handle) => CancelFormat == null ? null : string.Format(CancelFormat, handle);
             public string ResumeOf(string parameter) => ResumeFormat == null ? $"__co_xres({parameter});" : string.Format(ResumeFormat, parameter);
         }
 
@@ -142,13 +146,16 @@ namespace UdonSharpPlus
                 ResumeFormat = "__co_serres({0});",
                 ManualSyncOnly = true,
             },
-            // VRCTween のハンドル（#232）。終わったハンドル（完了・Kill）は IsActive が false になり、二度と動き出さない（Restart しても）
+            // VRCTween のハンドル（#232）。終わったハンドル（完了・Kill）は IsActive が false になり、二度と動き出さない（Restart しても）。
+            // トークンが止まって待ちをやめるときは、tween も Kill する（#306。UniTask の DOTween の ToUniTask の既定 TweenCancelBehaviour.Kill に合わせる。
+            // ただし await は、ほかの待ちと同じくキャンセルとして止まる。UniTask の KillAndCancelAwait と同じ）
             new Kind
             {
                 Key = "tween",
                 Receiver = "VRC.SDK3.Components.VRCTweenHandle",
                 Events = new string[0],
                 Pending = "{0}.IsActive",
+                CancelFormat = "if ({0}.IsActive) {0}.Kill();",
                 HasValue = false,
                 Timed = true,
             },
