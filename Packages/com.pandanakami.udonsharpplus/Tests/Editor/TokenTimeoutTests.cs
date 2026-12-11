@@ -231,6 +231,41 @@ namespace UdonSharpPlus.Tests
             run = Kills("var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask(_cts.Token); n = r.width;");
             StringAssert.DoesNotContain("Kill", run);
             StringAssert.DoesNotContain("__co_twkill", run);
+            StringAssert.DoesNotContain("Dispose", run);
+        }
+
+        /// <summary>
+        /// トークンつきの画像の読み込みの待ち（#308）は、トークンが止まって待ちをやめるとき、まだ読み込み中なら Dispose する
+        /// （文の await・変数・WhenAll・WhenAny・SuppressCancellationThrow・try / catch の中。待ち始めの確かめでも）
+        /// </summary>
+        [Test]
+        public void ImageDownloadWithATokenIsDisposedWhenCancelled()
+        {
+            const string dl = "_loader.DownloadImage(url, mat, this, null)";
+            string Disposes(string body) => Lowered(nameof(ImageDownloadWithATokenIsDisposedWhenCancelled), Fields + "public async UniTask Run() {\n" + body + "\n}");
+            const string dispose = @"if \(__xw\d+ != null && __xw\d+\.State == global::VRC\.SDK3\.Image\.VRCImageDownloadState\.Pending && __xw\d+\.Error == global::VRC\.SDK3\.Image\.VRCImageDownloadError\.Unknown\) __xw\d+\.Dispose\(\);";
+            int Count(string run) => System.Text.RegularExpressions.Regex.Matches(run, dispose).Count;
+
+            // 文の await：待ち始めの確かめと、毎フレームの確かめ。Dispose はキャンセルの印（__co_tk）の前
+            string run = Disposes($"var d = await {dl}.ToUniTask(_cts.Token); n = d.SizeInMemoryBytes;");
+            Assert.That(Count(run), Is.EqualTo(2), run);
+            Assert.That(run, Does.Match(@"\{ " + dispose + @" __co_tk\(__s\);"), run);
+
+            // 変数に入れた形
+            run = Disposes($"var t = {dl}.ToUniTask(_cts.Token); var d = await t; n = d.SizeInMemoryBytes;");
+            Assert.That(run, Does.Match(@"if \(t != null && t\.State == global::VRC\.SDK3\.Image\.VRCImageDownloadState\.Pending && t\.Error == global::VRC\.SDK3\.Image\.VRCImageDownloadError\.Unknown\) t\.Dispose\(\);"), run);
+
+            // WhenAll・WhenAny：トークンが止まった読み込みの子を全部 Dispose する（トークンのない子は止めない）
+            run = Disposes($"var (a, b, e) = await UniTask.WhenAll({dl}.ToUniTask(_cts.Token), {dl}.ToUniTask(_cts.Token), {dl}.ToUniTask()); var (left, r) = await UniTask.WhenAny({dl}.ToUniTask(_cts.Token), Dummy()); n = left ? r.SizeInMemoryBytes : a.SizeInMemoryBytes;");
+            Assert.That(Count(run), Is.EqualTo(2 + 2 * 2 + 1 + 1), run);
+
+            // SuppressCancellationThrow・try / catch の中でも、止める前に Dispose する
+            run = Disposes($"var (c, d) = await {dl}.ToUniTask(_cts.Token).SuppressCancellationThrow(); try {{ await {dl}.ToUniTask(_cts.Token); }} catch (OperationCanceledException) {{ n = 2; }} flag = c;");
+            Assert.That(Count(run), Is.EqualTo(4), run);
+
+            // トークンのない待ちは Dispose しない
+            run = Disposes($"var d = await {dl}.ToUniTask(); n = d.SizeInMemoryBytes;");
+            StringAssert.DoesNotContain("Dispose", run);
         }
 
         [Test]

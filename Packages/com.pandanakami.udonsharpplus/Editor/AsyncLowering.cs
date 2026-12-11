@@ -1081,7 +1081,7 @@ namespace UdonSharpPlus
                     return $"{kind.HandleTypeText} {x} = {handle}; if ({string.Format(kind.Pending, x)}) yield return __co_wx({x}, \"{kind.Key}\");";
                 // トークンつき（#296）：止まっていたら始めない（LoadStringAsync などは頼まない）。待つあいだは、終わったか・止まったかを毎フレーム見る
                 string ct = $"__ct{temp++}";
-                // 待っているものを止める文（#306。VRCTween は Kill）は、ハンドルを作ったあとの確かめにだけ付ける
+                // 待っているものを止める文（#306。VRCTween は Kill、#308。画像の読み込みは Dispose）は、ハンドルを作ったあとの確かめにだけ付ける
                 string kill = kind.CreateFormat != null ? null : kind.CancelOf(x);
                 string check = $"{TokenTypeText} {ct} = {token}; {Stop(ct, kill)}";
                 string made = $"{kind.HandleTypeText} {x} = {handle}; ";
@@ -1090,7 +1090,7 @@ namespace UdonSharpPlus
 
             /// <summary>
             /// トークンつきの待ち（#296）：まだ終わっていないあいだ、1 フレームずつ待ち、止まったら（終わっていなければ）そのコルーチンを終える。
-            /// onCancel は、止まったときに先にする文（#306。VRCTween の Kill）
+            /// onCancel は、止まったときに先にする文（#306。VRCTween の Kill、#308。画像の読み込みの Dispose）
             /// </summary>
             private string PollWait(string pending, string ct, string onCancel = null) => $"while ({pending}) {{ yield return null; if ({pending}) {Stop(ct, onCancel)}}}";
 
@@ -1275,7 +1275,7 @@ namespace UdonSharpPlus
 
             /// <summary>
             /// トークンつきの ToUniTask の子（#296）の、まだ終わっていないうちにトークンが止まったら終える文。
-            /// 終える前に、トークンが止まった VRCTween の子を、まだ動いていれば全部 Kill する（#306。本物も、子ごとにトークンで Kill する）
+            /// 終える前に、トークンが止まった VRCTween の子を、まだ動いていれば全部 Kill し、画像の読み込みの子を、まだ読み込み中なら全部 Dispose する（#306・#308。本物も、子ごとにトークンで止める）
             /// </summary>
             private string CancelChecks(IList<TaskElement> elements)
             {

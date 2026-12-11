@@ -193,6 +193,8 @@ private async UniTask<Color32> ReadFirstPixel()
 
 - **完了の知らせを受けるビヘイビアには、`this` を渡してください。** ほかのビヘイビアに知らせると、完了のイベントがそちらに届くので、この `await` は再開しません（その場で呼んだ `Request(..., other)`・`DownloadImage(url, material, other, textureInfo)` は、エラーにします。変数に入れたものは確かめられません）。`ToUniTask()` を付けない今までの書き方は、これまでどおり、ほかのビヘイビアに知らせてかまいません
 - 画像の読み込み（`VRCImageDownloader`）は、成功と失敗のどちらのイベントでも再開します。待っている途中で `Dispose()` した読み込みは、次のフレームに届く失敗のイベントで再開します。読み込みは VRChat の決まりで順番待ちがある（ClientSim では 5 秒ごとに 1 つ）ので、完了までかなりかかることがあります。ローダー（`VRCImageDownloader`）をいつ `Dispose()` するか（読み込んだテクスチャも消えます）は、これまでどおり使う側で決めてください
+- 画像の読み込みの `ToUniTask(token)` のトークンが止まると、待ちが止まるだけでなく、まだ読み込み中なら、その読み込み（`IVRCImageDownload`）を `Dispose()` して、読み込みもやめます（UniTask の `UnityWebRequest` の待ちが、キャンセルで `Abort()` するのと同じ）。待ち始めにトークンがもう止まっていたときも、`DownloadImage` で頼んだ直後に `Dispose()` します。`WhenAll`・`WhenAny` では、トークンが止まった子の読み込みを全部 `Dispose()` し、トークンを渡していない子は止めません
+  - **`Dispose()` した読み込みも、次のフレームに、自分で書いた `OnImageLoadError` に届きます**（`result.State` が `VRCImageDownloadState.Unloaded`）。本当の失敗と分けたいときは、`State` を見てください。テクスチャはマテリアルに入りません
 - 自分で完了のイベント（`OnAsyncGpuReadbackComplete` など）を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します
 - もう終わったもの（変数に入れて、あとで `await` する形）は、待たずに続きます。`null` も待たずに続きます
 - 書けるのは、文の `await`（`await X.ToUniTask();`・`var r = await X.ToUniTask();`・`r = await X.ToUniTask();`）と、`UniTask.WhenAll`・`WhenAny` の引数です：
@@ -201,7 +203,7 @@ private async UniTask<Color32> ReadFirstPixel()
 - 変数・フィールドにも入れられます：`var t = q.ToUniTask();`・`UniTask<VRCAsyncGPUReadbackRequest> _t;` に `_t = q.ToUniTask();`。あとで `await t`・`WhenAll(t, …)` で待ち、`t.Forget()` は何もしません。中身は要求そのもの（`X`）なので、同じ変数を何度 `await` してもかまいません（本物の UniTask は 2 回目が例外です）
   - 1 つの変数に入れられるのは、同じ種類の `ToUniTask()` だけです（`async` メソッドの呼び出しと混ぜるのはコンパイルエラー）
 - 引数に渡す・戻す・`X.ToUniTask().Forget()` は未対応です（コンパイルエラー）
-- `CancellationToken` を渡せます：`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`（上の「CancellationToken」の節。タイムアウトは `CancelAfter`）。止まると、続きは動きません。止まるのは待ちだけで、GPU の読み出し・画像と文字列の読み込み・同期は止まりません（VRCTween は tween も `Kill()` します。下の「VRCTween を待つ」）。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります（`WhenAll`・`WhenAny`・変数に入れた形も同じ。`WhenAll`・`WhenAny` は、まだ終わっていない子のトークンが止まったら、ほかを待たずに止まります）。`destroyCancellationToken`・`CancellationToken.None` などの止まらないトークンは、渡さないのと同じです。止まったかは、まだ終わっていないときだけ見ます。終わったのと止まったのが同じフレームなら、終わったほうが先で、続きが動きます。変数に入れて、もう終わったものは、あとでトークンが止まっても、`await` で続きます（UniTask と同じ）
+- `CancellationToken` を渡せます：`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`（上の「CancellationToken」の節。タイムアウトは `CancelAfter`）。止まると、続きは動きません。止まるのは待ちだけで、GPU の読み出し・文字列の読み込み・同期は止まりません（VRCTween は tween も `Kill()` し、画像の読み込みは読み込みも `Dispose()` します。上の画像の読み込みの項と、下の「VRCTween を待つ」）。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります（`WhenAll`・`WhenAny`・変数に入れた形も同じ。`WhenAll`・`WhenAny` は、まだ終わっていない子のトークンが止まったら、ほかを待たずに止まります）。`destroyCancellationToken`・`CancellationToken.None` などの止まらないトークンは、渡さないのと同じです。止まったかは、まだ終わっていないときだけ見ます。終わったのと止まったのが同じフレームなら、終わったほうが先で、続きが動きます。変数に入れて、もう終わったものは、あとでトークンが止まっても、`await` で続きます（UniTask と同じ）
 - 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても、もう一度アクティブにしても再開しません（もう一度 `await` すれば、最後まで動きます）。ビヘイビアを無効にしただけなら止まらず、完了で続きます。待っているビヘイビアを破棄しても、ほかのビヘイビアの待ちは、そのまま続きます
 - `using Cysharp.Threading.Tasks;` だけで使えます（宣言は `UdonSharpPlus.Runtime` の `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions`）。Udon の外の普通の C# で呼ぶと、完了まで毎フレーム確かめて待ちます
 

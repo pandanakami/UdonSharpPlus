@@ -105,6 +105,9 @@ namespace UdonSharpPlus
                 FactoryType = "VRC.SDK3.Image.VRCImageDownloader",
                 FactoryMethod = "DownloadImage",
                 ReceiverParameter = "udonBehaviour",
+                // トークンが止まったら、まだ読み込み中なら Dispose して読み込みもやめる（#308。UniTask の UnityWebRequest の Abort にあたる）。
+                // 次のフレームに、ユーザーの OnImageLoadError にも State == Unloaded で届く
+                CancelFormat = "if ({0} != null && {0}.State == global::VRC.SDK3.Image.VRCImageDownloadState.Pending && {0}.Error == global::VRC.SDK3.Image.VRCImageDownloadError.Unknown) {0}.Dispose();",
             },
             // 文字列の読み込み（#293）：await this.LoadStringAsync(url)。LoadUrl は void で、完了のイベントで分かるのは Url（渡した VRCUrl と同じオブジェクト）だけ。
             // 完了の順は頼んだ順と限らない。ハンドルは受け取り券 object[] { url, 結果 }（__co_sl が作って LoadUrl を呼ぶ）。イベントの __co_slres が、

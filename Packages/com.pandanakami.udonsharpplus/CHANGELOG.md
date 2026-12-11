@@ -10,12 +10,14 @@ UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリ
 Changes
 
 - When the token of `await h.ToUniTask(token)` on a `VRCTween` is cancelled, the tween is now killed as well, not only the wait (as UniTask's DOTween `ToUniTask` does by default). Before, the tween kept running to the end, so a position set in `catch (OperationCanceledException)` was overwritten. It also applies to a token that is already cancelled, `UniTask` variables, `SuppressCancellationThrow()`, and `WhenAll` / `WhenAny` (the tweens of the cancelled children are killed; children without a token keep running). Unlike UniTask's default, the `await` stops right there as a cancellation (like `TweenCancelBehaviour.KillAndCancelAwait`). See "VRCTween を待つ" in Documentation~/unitask.md.
+- When the token of `await d.ToUniTask(token)` on an image download (`VRCImageDownloader.DownloadImage`) is cancelled while it is still loading, the download is now disposed (`IVRCImageDownload.Dispose()`) as well, not only the wait (as UniTask aborts a `UnityWebRequest`). It also applies to a token that is already cancelled, `UniTask` variables, `SuppressCancellationThrow()`, and `WhenAll` / `WhenAny`. Your own `OnImageLoadError` is still called for the disposed download on the next frame, with `result.State == VRCImageDownloadState.Unloaded`.
 
 ### 日本語
 
 変わったもの
 
 - `VRCTween` の `await h.ToUniTask(token)` のトークンが止まったとき、待ちだけでなく、tween も `Kill()` するようにしました（UniTask の DOTween の `ToUniTask` の既定と同じ）。前は tween が最後まで動き続け、`catch (OperationCanceledException)` で戻した位置が上書きされていました。もう止まったトークン・`UniTask` の変数・`SuppressCancellationThrow()`・`WhenAll`・`WhenAny`（止まった子の tween を Kill し、トークンを渡していない子は止めません）でも同じです。UniTask の既定と違い、`await` はその場でキャンセルとして止まります（`TweenCancelBehaviour.KillAndCancelAwait` と同じ）。Documentation~/unitask.md の「VRCTween を待つ」を見てください。
+- 画像の読み込み（`VRCImageDownloader.DownloadImage`）の `await d.ToUniTask(token)` のトークンが、まだ読み込み中に止まったとき、待ちだけでなく、読み込みも `Dispose()` してやめるようにしました（UniTask が `UnityWebRequest` を `Abort()` するのと同じ）。もう止まったトークン・`UniTask` の変数・`SuppressCancellationThrow()`・`WhenAll`・`WhenAny` でも同じです。`Dispose()` した読み込みも、次のフレームに、自分で書いた `OnImageLoadError` に `result.State == VRCImageDownloadState.Unloaded` で届きます。
 
 ## [0.1.10]
 
