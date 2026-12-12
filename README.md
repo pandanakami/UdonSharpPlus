@@ -132,6 +132,13 @@ These are planned but not supported yet. There is no fixed schedule, and the sco
 - Coroutines and UniTask (`async` / `await`) inside plain classes and static methods (for now they work only inside an `UdonSharpBehaviour`)
 - Inheritance between plain classes (`class Boss : Enemy`, `virtual` / `override`)
 
+## AI usage
+
+UdonSharp Plus is made with generative AI (Anthropic's Claude Code). Much of the source code, tests and documentation was written by Claude Code, under the author's direction and review.
+
+- UdonSharp Plus itself does not use AI. At compile time it only rewrites your source by fixed rules, and it does not connect to the network. The Udon program it outputs is made from the code you wrote.
+- VRChat asks you to disclose AI usage when you upload a world ([AI Usage Disclosure](https://creators.vrchat.com/worlds/ai-usage-disclosure/)). VRChat's guidance lists using AI-made editor tools under "Other AI". Please read VRChat's guidance and decide for yourself how to disclose a world made with UdonSharp Plus.
+
 ## Disclaimer
 
 The author accepts no liability whatsoever for any damage resulting from the use of UdonSharp Plus. Use it at your own risk.

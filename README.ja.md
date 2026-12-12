@@ -132,6 +132,13 @@ UdonSharp（U#）のコンパイラは、C# のソースを構文解析して、
 - コルーチン・UniTask（`async` / `await`）を、普通のクラスや static メソッドの中に書けるようにすること（今は `UdonSharpBehaviour` の中だけです）
 - 普通のクラスの継承（`class Boss : Enemy`、`virtual` / `override`）
 
+## AI の使用について
+
+UdonSharp Plus は、生成 AI（Anthropic の Claude Code）を使って作っています。ソースコード・テスト・ドキュメントの多くは、作者の指示と確認のもとで Claude Code が書いたものです。
+
+- UdonSharp Plus 自体は AI を使いません。コンパイルのときにしているのは、決まった規則でのソースの書き換えだけで、ネットワークにもつなぎません。出力される Udon プログラムは、あなたが書いたコードから作られます。
+- VRChat では、ワールドをアップロードするときに AI の使用を申告します（[AI Usage Disclosure](https://creators.vrchat.com/worlds/ai-usage-disclosure/)）。VRChat の説明では、AI で作られたエディタツールを使ったことは「Other AI」に入ります。UdonSharp Plus を使ったワールドをどう申告するかは、VRChat の説明を見て、ご自身で決めてください。
+
 ## 免責事項
 
 UdonSharp Plus を使うことによって生じたいかなる損害についても、作者は一切の責任を負いません。自己責任でお使いください。
