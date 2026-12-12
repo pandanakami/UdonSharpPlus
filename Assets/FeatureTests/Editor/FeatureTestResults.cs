@@ -24,6 +24,7 @@ namespace FeatureTests.EditorTools
         {
             { "NetworkProbe", "#32 NetworkCallable：パネルの SEND を押し、表示の 1〜5 を見る（2 つのクライアントでも）" },
             { "ClientCheck", "#227 クライアント確認：ボタン（立方体）を押し、パネルの各行の expect と見比べる（2 つのクライアントで）" },
+            { "ImageQueueProbe", "#308 画像の読み込みの順番待ち：VRChat のクライアントで、入って 1 分ほど待ってからパネルを押し、3・4 の行の秒数で、キャンセルで Dispose した読み込みが枠を空けるかを見る" },
             { "RuntimeErrorProbe", "#53 実行時例外の位置：Interact で、コンソールの「Udon runtime exception detected!」が Faulty.cs の 11 行目になること" },
         };
 

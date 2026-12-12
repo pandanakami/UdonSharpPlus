@@ -192,9 +192,10 @@ private async UniTask<Color32> ReadFirstPixel()
 ```
 
 - **完了の知らせを受けるビヘイビアには、`this` を渡してください。** ほかのビヘイビアに知らせると、完了のイベントがそちらに届くので、この `await` は再開しません（その場で呼んだ `Request(..., other)`・`DownloadImage(url, material, other, textureInfo)` は、エラーにします。変数に入れたものは確かめられません）。`ToUniTask()` を付けない今までの書き方は、これまでどおり、ほかのビヘイビアに知らせてかまいません
-- 画像の読み込み（`VRCImageDownloader`）は、成功と失敗のどちらのイベントでも再開します。待っている途中で `Dispose()` した読み込みは、次のフレームに届く失敗のイベントで再開します。読み込みは VRChat の決まりで順番待ちがある（ClientSim では 5 秒ごとに 1 つ）ので、完了までかなりかかることがあります。ローダー（`VRCImageDownloader`）をいつ `Dispose()` するか（読み込んだテクスチャも消えます）は、これまでどおり使う側で決めてください
+- 画像の読み込み（`VRCImageDownloader`）は、成功と失敗のどちらのイベントでも再開します。待っている途中で `Dispose()` した読み込みは、次のフレームに届く失敗のイベントで再開します。読み込みは VRChat の決まりで順番待ちがある（実機でも ClientSim でも、前の読み込みを始めてから 5 秒ごとに 1 つ。頼んだ順とは限りません）ので、完了までかなりかかることがあります。ローダー（`VRCImageDownloader`）をいつ `Dispose()` するか（読み込んだテクスチャも消えます）は、これまでどおり使う側で決めてください
 - 画像の読み込みの `ToUniTask(token)` のトークンが止まると、待ちが止まるだけでなく、まだ読み込み中なら、その読み込み（`IVRCImageDownload`）を `Dispose()` して、読み込みもやめます（UniTask の `UnityWebRequest` の待ちが、キャンセルで `Abort()` するのと同じ）。待ち始めにトークンがもう止まっていたときも、`DownloadImage` で頼んだ直後に `Dispose()` します。`WhenAll`・`WhenAny` では、トークンが止まった子の読み込みを全部 `Dispose()` し、トークンを渡していない子は止めません
   - **`Dispose()` した読み込みも、次のフレームに、自分で書いた `OnImageLoadError` に届きます**（`result.State` が `VRCImageDownloadState.Unloaded`）。本当の失敗と分けたいときは、`State` を見てください。テクスチャはマテリアルに入りません
+  - 順番待ちのまま `Dispose()` した読み込みは、順番から外れ、ほかの読み込みが早く始まります。もう始まった読み込みは、`Dispose()` しても 5 秒の決まりに数えられたままで、次の読み込みは早くなりません（実機で確かめました）
 - 自分で完了のイベント（`OnAsyncGpuReadbackComplete` など）を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します
 - もう終わったもの（変数に入れて、あとで `await` する形）は、待たずに続きます。`null` も待たずに続きます
 - 書けるのは、文の `await`（`await X.ToUniTask();`・`var r = await X.ToUniTask();`・`r = await X.ToUniTask();`）と、`UniTask.WhenAll`・`WhenAny` の引数です：
@@ -247,7 +248,7 @@ private async UniTask<string> LoadText()
 
 - **`this.` を付けて書いてください**（`LoadStringAsync` は `UdonSharpBehaviour` の拡張メソッドで、完了は `this` に届きます）。ほかのビヘイビアの `other.LoadStringAsync(url)` はコンパイルエラーです
 - 失敗は、例外にならず、`Error`・`ErrorCode`（HTTP の状態。ないファイルは `404`）で分かります（成功のときは `Error` が `null`、失敗のときは `Result` が `null`）。成功と失敗のどちらのイベントでも再開します
-- **どの読み込みが終わったかは、`Url` で見分けます。** 読み込みは VRChat の決まりで順番待ちがあり（ClientSim では 5 秒ごとに 1 つ）、**頼んだ順に終わるとは限りません**。渡した `VRCUrl` そのものを先に探し、なければ同じ文字列の URL の読み込みを、頼んだ順に再開します。同じ URL をいくつか並べて待つと、どれがどの値を受け取るかは決まりません（中身は同じです）
+- **どの読み込みが終わったかは、`Url` で見分けます。** 読み込みは VRChat の決まりで順番待ちがあり（実機でも ClientSim でも 5 秒ごとに 1 つ）、**頼んだ順に終わるとは限りません**。渡した `VRCUrl` そのものを先に探し、なければ同じ文字列の URL の読み込みを、頼んだ順に再開します。同じ URL をいくつか並べて待つと、どれがどの値を受け取るかは決まりません（中身は同じです）
 - 自分で `OnStringLoadSuccess`・`OnStringLoadError` を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します
 - `ToUniTask()` と同じく、`WhenAll`・`WhenAny` の引数（`var (a, b) = await UniTask.WhenAll(this.LoadStringAsync(u1), this.LoadStringAsync(u2));`）、`UniTask<IVRCStringDownload>` の変数・フィールドへの代入にも使えます。`LoadStringAsync` を呼んだ時点で読み込みは始まります（`await` しなくても）
 - `this.LoadStringAsync(url).Forget()`・引数に渡す・戻す書き方はコンパイルエラーです。待たずに読み込むときは、今までどおり `VRCStringDownloader.LoadUrl(url, this)` を使ってください
