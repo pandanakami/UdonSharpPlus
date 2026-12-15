@@ -722,6 +722,54 @@ public enum XKind { One, Two }";
         }
 
         /// <summary>
+        /// [Conditional]（#307）：呼ぶ側のファイルの出力は、呼ばれるメソッド（別のファイル）の [Conditional] で決まる。
+        /// 属性を足す・外す・シンボルを変えると、呼ぶ側のファイルも書き換え直す
+        /// </summary>
+        [TestCase("", "[Conditional(\"CD_NONE\")]", TestName = "Cd_AddAttribute")]
+        [TestCase("[Conditional(\"CD_NONE\")]", "", TestName = "Cd_RemoveAttribute")]
+        [TestCase("[Conditional(\"CD_NONE\")]", "[Conditional(\"UNITY_EDITOR\")]", TestName = "Cd_ChangeToADefinedSymbol")]
+        public void ConditionalAttributeEditsMatchTheFullLowering(string from, string to)
+        {
+            TestSource[] Files(string attribute) => new[]
+            {
+                new TestSource("CdLib.cs", @"using System.Diagnostics;
+using UdonSharp;
+public static class CdLib
+{
+    " + attribute + @" public static void Log(string s) { UnityEngine.Debug.Log(s); }
+    " + attribute + @" public static void Ext(this int n, string s) { UnityEngine.Debug.Log(s + n); }
+    public static CdNote Make() { return new CdNote(); }
+}
+public class CdNote
+{
+    " + attribute + @" public void Note(string s) { UnityEngine.Debug.Log(s); }
+}
+public class CdBase : UdonSharpBehaviour
+{
+    " + attribute + @" public void Trace(string s) { UnityEngine.Debug.Log(s); }
+}
+"),
+                new TestSource("CdStatic.cs", "using UdonSharp;\npublic class CdStatic : UdonSharpBehaviour { private void Start() { CdLib.Log(\"a\" + name); } }\n"),
+                new TestSource("CdVar.cs", "using UdonSharp;\npublic class CdVar : UdonSharpBehaviour { private void Start() { var n = CdLib.Make(); n.Note(\"b\"); } }\n"),
+                new TestSource("CdExt.cs", "using UdonSharp;\npublic class CdExt : UdonSharpBehaviour { private void Start() { 3.Ext(\"c\"); } }\n"),
+                new TestSource("CdDerived.cs", "using UdonSharp;\npublic class CdDerived : CdBase { private void Start() { Trace(\"d\"); } }\n"),
+                new TestSource("CdOther.cs", "using UdonSharp;\npublic class CdOther : UdonSharpBehaviour { private void Start() { UnityEngine.Debug.Log(1); } }\n"),
+            };
+            Lower("base", Files(from));
+            IncrementalLowering.LaunchDoneOverride = true;
+
+            TestSource[] edited = Files(to);
+            var (texts, summary) = Lower("inc", edited);
+            Assert.That(texts, Is.EqualTo(Full("full", edited)), summary);
+            // 呼び出しが消える側（CD_NONE）では、4 つの呼ぶ側のどれにも呼び出しが残らない
+            string[] removedSide = to.Contains("CD_NONE") ? texts : Full("full-from", Files(from));
+            Assert.That(removedSide.Skip(1).Take(4), Has.None.Contains("(\""), string.Join("\n", removedSide));
+
+            var (back, again) = Lower("back", Files(from));
+            Assert.That(back, Is.EqualTo(Full("full2", Files(from))), again);
+        }
+
+        /// <summary>
         /// 同じ普通のクラス・インタフェースを使うビヘイビアが多くても、1 つの本文を直したときは、ほかの使う側を材料に入れない（#247）。
         /// 前は、使う型を宣言したファイルの、すべての使う側を入れていた（つながりの多いプロジェクトで、6 割を超えて全部になっていた）
         /// </summary>

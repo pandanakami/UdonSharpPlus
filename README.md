@@ -25,6 +25,7 @@ It patches the UdonSharp compiler with Harmony and rewrites your source into a f
 | Coroutines<br>*Cannot be written inside a plain class | `IEnumerator Open() { yield return new WaitForSeconds(1f); }`, `StartCoroutine(Open())`, `StopCoroutine(c)`, `WaitUntil`, `yield return StartCoroutine(Child())` |
 | UniTask (`async` / `await`)<br>*Cannot be written inside a plain class | `async UniTask Open() { await UniTask.Delay(1000); }`, `await UniTask.WaitUntil(() => ready);`, `await Child();`, `Foo().Forget();` (rewritten to coroutines)<br>Wait for Udon features: `await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();`, `await VRCTween.TweenLocalPosition(door, to, 1f, VRCTweenEase.OutQuad).ToUniTask();`, `await loader.DownloadImage(url, material, this, textureInfo).ToUniTask();`<br>`VRCStringDownloader` and `RequestSerialization` have their own async forms: `var d = await this.LoadStringAsync(url);`, `var r = await this.RequestSerializationAsync();`<br>Cancellation: `await UniTask.Delay(1000, cancellationToken: cts.Token);`, `cts.CancelAfter(5000);`, `bool canceled = await Child(token).SuppressCancellationThrow();`, `try { await Child(token); } catch (OperationCanceledException) { }` |
 | `switch` patterns | `case > 5:`, `case 1 or 2:`, `case var x when x > 100:`, `var s = n switch { < 0 => "neg", _ => "pos" };` |
+| `[Conditional]` | `[Conditional("DEBUG_LOG")] void Log(string s)`: without the symbol, calls like `Log("x = " + x);` are removed along with their arguments (`Debug.Assert` too) |
 
 ```csharp
 using System.Collections.Generic;

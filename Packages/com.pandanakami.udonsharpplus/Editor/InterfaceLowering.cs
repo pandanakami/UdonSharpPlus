@@ -165,9 +165,14 @@ namespace UdonSharpPlus
             SourceMap.SetFileKeys(fileKeys);
             SourceMap.SetSources(original);
 
-            // コンパイル時の注意（#118）。書き換える前の元のソースから探し、最後にエラーがなければ出す
+            // シンボルが定義されていない [Conditional] のメソッドの呼び出しを、引数の評価ごと消す（#307）。行と列は変えない。
+            // 消した呼び出しは、届くクラス・注意・ほかの段のどれにも入れない
+            current = ConditionalLowering.Run(current, GetMetadataReferences());
+            SourceMap.RegisterTrees(current);
+
+            // コンパイル時の注意（#118）。書き換える前の元のソースから探し（[Conditional] で消した呼び出しは除く）、最後にエラーがなければ出す
             LoweringProgress.Enter(LoweringProgress.Stage.Notices);
-            Notices.Found notices = Notices.Scan(original, GetMetadataReferences(), UdonSharpPlusSettings.IsEnabled);
+            Notices.Found notices = Notices.Scan(current, GetMetadataReferences(), UdonSharpPlusSettings.IsEnabled);
 
             // U# と関係のない MonoBehaviour・ScriptableObject・エディタ用クラスなどと struct、UdonSharpBehaviour から届かない普通のクラスは、
             // 中身を空にする（#267）。Udon にならないので、書き換えの段にも検査にも入れない（宣言は残す。そこに出たエラーは下で落とす）。

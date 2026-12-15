@@ -3,6 +3,20 @@
 Changes in each version of UdonSharp Plus. Each section is used as the body of the GitHub release.
 UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリリースの本文になります。
 
+## [0.1.12]
+
+### English
+
+New
+
+- Calls to methods marked `[Conditional("SYMBOL")]` (`System.Diagnostics.ConditionalAttribute`) are now removed, together with the evaluation of their arguments, when none of the symbols is defined at the call site, as in C#. UdonSharp ignored `[Conditional]` and kept the calls. The symbols are the ones UdonSharp compiles with (`COMPILER_UDONSHARP`, Scripting Define Symbols, asmdef defines, and `UNITY_EDITOR`, `DEBUG` and `UNITY_ASSERTIONS` in the editor but not in upload builds) plus `#define` / `#undef` in the file. This applies to Unity and .NET methods too: `Debug.Assert` is removed in upload builds (it does nothing in Udon anyway, so only its arguments stop being evaluated). See "`[Conditional]`" in Documentation~/README.md.
+
+### 日本語
+
+新しく使えるもの
+
+- C# と同じく、`[Conditional("SYMBOL")]`（`System.Diagnostics.ConditionalAttribute`）を付けたメソッドの呼び出しを、呼ぶ側でどのシンボルも定義されていなければ、引数の評価ごと消すようにしました。UdonSharp は `[Conditional]` を見ず、呼び出しを残していました。シンボルは、UdonSharp がコンパイルに使うもの（`COMPILER_UDONSHARP`・Scripting Define Symbols・asmdef の定義、エディタでは `UNITY_EDITOR`・`DEBUG`・`UNITY_ASSERTIONS` も。アップロード時のビルドにはこの 3 つはない）と、そのファイルの `#define`・`#undef` です。Unity・.NET のメソッドも同じで、`Debug.Assert` はアップロード時のビルドで消えます（もともと Udon では何もしないので、変わるのは引数を評価しなくなることだけです）。Documentation~/README.md の「`[Conditional]`」を見てください。
+
 ## [0.1.11]
 
 ### English
