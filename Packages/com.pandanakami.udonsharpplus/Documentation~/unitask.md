@@ -64,8 +64,12 @@ UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Pl
   - `return await Add(1, 2);`（値を返す async の中）
   - 値を使わない `await Add(1, 2);`・`Add(1, 2);`・`Add(1, 2).Forget();`・`_ = Add(1, 2);`・`_ = await Add(1, 2);`（値を捨てて待つ）
   - 式の途中の `await`（`n = 1 + await Add(1, 2);`・`if (await Check())`）は、前のものの評価の順番が変わるので、未対応です。`var` に受けてから使ってください
-- **`UniTask.WhenAll`**（`async` メソッドの呼び出し・変数・`X.ToUniTask()` を並べる形）：全部を始めて、全部が終わるまで待ちます。値を返すものは、`var (a, b) = await UniTask.WhenAll(A(), B());`（タプル）で受け取れます（`UniTask` の本物と同じ。引数が 2〜15 個のとき）。値を返すものと返さないものを混ぜると、値を返さない `WhenAll` になります（`UniTask` の本物と同じ）
-- **`UniTask.WhenAny`**（`async` メソッドの呼び出し・変数・`X.ToUniTask()` を並べる形）：全部を始めて、どれかが終わるまで待ちます（残りは動き続けます）。`int i = await UniTask.WhenAny(A(), B());` は終わったものの番号、値を返すものは、`UniTask` の本物と同じ形で受け取れます：`var (i, r1, r2) = await UniTask.WhenAny(A(), B());`（2〜15 個。`i` は終わったものの番号、`r1`・`r2` は、それぞれの値。終わったもの以外は、既定の値）
+- **`UniTask.WhenAll`**（`async` メソッドの呼び出し・変数・`X.ToUniTask()`・`UniTask.Delay` などの待ちを並べる形）：全部を始めて、全部が終わるまで待ちます。値を返すものは、`var (a, b) = await UniTask.WhenAll(A(), B());`（タプル）で受け取れます（`UniTask` の本物と同じ。引数が 2〜15 個のとき）。値を返すものと返さないものを混ぜると、値を返さない `WhenAll` になります（`UniTask` の本物と同じ）
+- **`UniTask.WhenAny`**（`async` メソッドの呼び出し・変数・`X.ToUniTask()`・`UniTask.Delay` などの待ちを並べる形）：全部を始めて、どれかが終わるまで待ちます（残りは動き続けます）。`int i = await UniTask.WhenAny(A(), B());` は終わったものの番号、値を返すものは、`UniTask` の本物と同じ形で受け取れます：`var (i, r1, r2) = await UniTask.WhenAny(A(), B());`（2〜15 個。`i` は終わったものの番号、`r1`・`r2` は、それぞれの値。終わったもの以外は、既定の値）
+- **`WhenAll`・`WhenAny` に並べる待ち**：`UniTask.Delay(...)`・`DelayFrame(n)`・`NextFrame()`・`WaitUntil(...)`・`WaitWhile(...)`（`CancellationToken` も渡せます）を、async メソッドで包まずに、そのまま並べられます。`await UniTask.WhenAll(A(), B(), UniTask.DelayFrame(1));`（全部が終わり、少なくとも 1 フレームたつまで）・`int i = await UniTask.WhenAny(Load(), UniTask.Delay(3000));`（3 秒のタイムアウト）
+  - 動きは、文の `await` と同じです。どれも少なくとも 1 フレーム待ち、`WaitUntil` は、待ち始めに条件が成り立っていても次のフレームに終わります。フレーム数・時間の引数は、並べた順に、待ち始めに 1 回だけ計算します
+  - `WaitUntil`・`WaitWhile` の条件は、文の `await` のトークンつきと同じく、式のラムダ（`() => 条件`）かメソッドの名前で書きます。条件は毎フレーム見るので、1 フレームだけ成り立った条件も見逃しません
+  - `UniTask.Yield()`（引数なし）は、`UniTask` ではなく `YieldAwaitable` を返すので、本物の C# でも `WhenAll`・`WhenAny` に並べられません。`UniTask.NextFrame()` を使ってください（`Yield(token)` は並べられます）
 - **変数・フィールドに入れた `UniTask`**：`UniTask t = Foo();`・`var t = Foo();`・`_t = Foo();`（フィールドは `UniTask _t;` と宣言）で、その場で始めて、あとで `await t;`・`var x = await t;`（`UniTask<T>`）・`UniTask.WhenAll(t1, t2)`・`UniTask.WhenAny(t1, t2)` に渡せます。`t.Forget();` も書けます。変数に入れられるのは、`async` メソッドの呼び出しだけです。同じ `UniTask` を 2 回 `await` する書き方は、できません
 - **`return;`**、`if`・ループ・`switch`・`foreach` の中の `await`、`await` をまたぐローカル変数（[コルーチン](coroutines.md)と同じ）
 
@@ -287,7 +291,7 @@ public class Score : UdonSharpBehaviour
 - **`UniTask.Yield()` は、次のフレームに再開します。** UniTask は、`Update` より前（`Start` など）で呼ぶと、同じフレームのうちに再開することがあります（`NextFrame()` は必ず次のフレーム）。ここでは、どちらも次のフレームです
 - **待つ時間・フレーム数が負のとき（`DelayFrame(-1)`・`Delay(-5)`）は、例外にならず、1 フレーム待ちます。** UniTask は `ArgumentOutOfRangeException` を投げます（Udon では、例外でビヘイビアが止まります）。`DelayFrame(0)` は 1 フレーム待ちます（UniTask と同じ）
 - **`PlayerLoopTiming` は無視します。** 再開するのは、Udon の遅れのイベントが届くときです（コルーチンと同じ）
-- **`WhenAll`**：子を全部始めてから、順に待ちます。同期的に終わる（`await` がない）子を待つと、次のフレームに再開します（コルーチンの「終わったものを待つ」と同じ）。UniTask は、その場で続きます
+- **`WhenAll`**：子を全部始めてから、順に待ちます。同期的に終わる（`await` がない）子を待つと、次のフレームに再開します（コルーチンの「終わったものを待つ」と同じ）。UniTask は、その場で続きます。`UniTask.Delay` などの待ちを並べたものは、全部が終わるまで 1 フレームごとに見ます（待ちの子はコルーチンにならないため）
 - **`WhenAny`**：どれかが終わったかを、1 フレームごとに見ます。終わったフレームのうちには再開せず、次の見るときに続きます（UniTask は、終わったらすぐ続きます）。同じフレームに複数が終わったときは、並べた順で先のものを、終わったものとします
 - **例外**：`await` のあとで例外が起きると、そのビヘイビアが止まります（Udon は例外でビヘイビアが止まります）。例外を投げる・`try` / `catch` で受けることはできません（キャンセルだけは `catch (OperationCanceledException)` で受け止められます）
 - **止め方**：`async` のメソッドには、`StopCoroutine` に渡す値がありません。GameObject を非アクティブにすると、すべて止まります（コルーチンと同じ。Udon の `Start` が済む前に非アクティブにしたときは止まらないのも同じ）。ビヘイビアを無効にしても止まりません

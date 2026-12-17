@@ -1238,13 +1238,20 @@ namespace UdonSharpPlus
                 var reads = new List<string>();
                 // トークンつきの ToUniTask の子があるとき（#296）は、全部が終わるまで 1 フレームずつ見て、まだ終わっていない子のトークンが止まったら終える
                 // （本物の WhenAll も、子のどれかがキャンセルされたら、ほかを待たずにキャンセルになる）。async の子は、そのあとで順に待つ（キャンセルを親に伝えるため）
-                if (elements.Any(e => e.Token != null))
-                    waits.Append($"while ({string.Join(" || ", elements.Select(e => $"({e.Pending})"))}) {{ {CancelChecks(elements)}yield return null; }} ");
+                // UniTask の待ちの子（#311）があるときも、同じく 1 フレームずつ見る（待ちの子はコルーチンでないので、見ていないと終わりが分からない）
+                bool poll = elements.Any(e => e.Token != null || e.Poll != null);
+                if (poll)
+                {
+                    string updates = Updates(elements);
+                    waits.Append($"{updates}while ({string.Join(" || ", elements.Select(e => $"({e.Pending})"))}) {{ {CancelChecks(elements)}yield return null; {updates}}} ");
+                }
                 foreach (TaskElement e in elements)
                 {
+                    if (e.Poll != null)
+                        continue;
                     if (e.External == null)
                         waits.Append($"yield return {e.Handle}; ");
-                    else if (!elements.Any(t => t.Token != null))
+                    else if (!poll)
                         waits.Append($"if ({e.Pending}) yield return __co_wx({e.Handle}, \"{e.External.Key}\"); ");
                     if (generic)
                         reads.Add($"({TypeText(e.Result)}){e.Value}");
@@ -1269,9 +1276,90 @@ namespace UdonSharpPlus
                 /// <summary>値の取り出し方（型は object か Result）。async の子は値の置き場、ToUniTask の子は待つものそのもの</summary>
                 public string Value => External != null ? External.ValueOf(Handle) : Holder + "[0]";
 
+                /// <summary>UniTask.Delay・DelayFrame・Yield・NextFrame・WaitUntil・WaitWhile の子（#311）の、まだ終わっていない条件。ほかの子は null</summary>
+                public string Poll;
+                /// <summary>WaitUntil・WaitWhile の子（#311）の、条件が成り立ったら印を立てる文。待ち始めと毎フレームの再開のあとに置く。ほかは null</summary>
+                public string Update;
+
                 /// <summary>まだ終わっていない条件</summary>
-                public string Pending => External != null ? string.Format(External.Pending, Handle) : $"__co_alive({Handle})";
+                public string Pending => Poll ?? (External != null ? string.Format(External.Pending, Handle) : $"__co_alive({Handle})");
             }
+
+            /// <summary>WhenAll・WhenAny の引数に書ける、UniTask の待ち（#311）</summary>
+            private static bool IsGroupableWait(IMethodSymbol m) =>
+                m.IsStatic && m.ContainingType.ToDisplayString() == UniTaskName
+                && (m.Name == "Yield" || m.Name == "NextFrame" || m.Name == "DelayFrame" || m.Name == "Delay" || m.Name == "WaitUntil" || m.Name == "WaitWhile");
+
+            /// <summary>
+            /// WhenAll・WhenAny の引数の UniTask の待ち（#311）。コルーチンは始めず、WhenAll・WhenAny が毎フレーム見る「まだ終わっていない条件」にする。
+            /// 文の await と同じく、どれも少なくとも 1 フレーム待つ（start は、待ち始めたフレームの変数）。
+            ///   Yield()・NextFrame() → 待ち始めの次のフレーム。DelayFrame(n) → n フレーム後（0 以下は 1）。Delay(...) → 期限を過ぎたフレーム（Time.time、timeScale に左右されないものは realtimeSinceStartup）。
+            ///   WaitUntil(f)・WaitWhile(f) → 待ち始めと毎フレーム条件を見て、成り立ったら（外れたら）印を立て、印があり待ち始めのフレームを過ぎたら終わり（文の await と同じく、待ち始めに成り立っていても次のフレーム）。
+            /// 引数（フレーム数・時間）は、並べた順に、待ち始めに 1 回だけ計算する。CancellationToken は、文の await と同じく、待ち始めに止まっていたら始めず、まだ終わっていないうちに止まったら終える
+            /// </summary>
+            private TaskElement WaitElement(InvocationExpressionSyntax call, IMethodSymbol method, string start, StringBuilder starts, ref int temp)
+            {
+                Dictionary<string, ExpressionSyntax> args = ArgumentsOf(call, method);
+                string token = null, ct = null;
+                foreach (KeyValuePair<string, ExpressionSyntax> arg in args)
+                    if (_model.GetTypeInfo(arg.Value).ConvertedType?.ToDisplayString() == CancellationTokenName)
+                    {
+                        string text = _edits.Take(arg.Value);
+                        if (!IsNoToken(arg.Value) && !IsNullText(text))
+                        {
+                            token = text;
+                            ct = $"__ct{temp++}";
+                        }
+                    }
+                const string frame = "UnityEngine.Time.frameCount";
+                string first = $"{frame} <= {start}";
+                string v = $"__wv{temp++}";
+                string declare = "", poll, update = null;
+                switch (method.Name)
+                {
+                    case "Yield":
+                    case "NextFrame":
+                        poll = first;
+                        break;
+                    case "DelayFrame":
+                    {
+                        if (!args.TryGetValue("delayFrameCount", out ExpressionSyntax count))
+                            return null;
+                        declare = $"int {v} = {start} + UnityEngine.Mathf.Max(({_edits.Take(count)}), 1); ";
+                        poll = $"{frame} < {v}";
+                        break;
+                    }
+                    case "Delay":
+                    {
+                        if (!DelayParts(args, false, out string seconds, out bool realtime))
+                            return null;
+                        string now = realtime ? "UnityEngine.Time.realtimeSinceStartup" : "UnityEngine.Time.time";
+                        declare = $"float {v} = {now} + ({seconds}); ";
+                        poll = $"({first} || {now} < {v})";
+                        break;
+                    }
+                    default:
+                    {
+                        if (!args.TryGetValue("predicate", out ExpressionSyntax predicate))
+                            return null;
+                        string condition = PredicateBody(predicate, true);
+                        if (condition == null)
+                            return null;
+                        declare = $"bool {v} = false; ";
+                        update = method.Name == "WaitUntil" ? $"if (!{v} && ({condition})) {v} = true; " : $"if (!{v} && !({condition})) {v} = true; ";
+                        poll = $"({first} || !{v})";
+                        break;
+                    }
+                }
+                Pad(starts, call);
+                if (ct != null)
+                    starts.Append($"{TokenTypeText} {ct} = {token}; {Stop(ct)}");
+                starts.Append(declare);
+                return new TaskElement { Poll = poll, Update = update, Token = ct };
+            }
+
+            /// <summary>WaitUntil・WaitWhile の子（#311）の、条件を見る文（待ち始めと、毎フレームの再開のあと）</summary>
+            private static string Updates(IEnumerable<TaskElement> elements) => string.Concat(elements.Select(e => e.Update));
 
             /// <summary>
             /// トークンつきの ToUniTask の子（#296）の、まだ終わっていないうちにトークンが止まったら終える文。
@@ -1291,6 +1379,8 @@ namespace UdonSharpPlus
             private List<TaskElement> ElementsOf(InvocationExpressionSyntax inv, string name, StringBuilder starts, ref int temp)
             {
                 var list = new List<TaskElement>();
+                // UniTask の待ちの子（#311）の、待ち始めたフレームの変数（待ちの子がなければ null）
+                string start = null;
                 foreach (ArgumentSyntax a in inv.ArgumentList.Arguments)
                 {
                     ExpressionSyntax e = a.Expression;
@@ -1319,11 +1409,26 @@ namespace UdonSharpPlus
                         list.Add(new TaskElement { Handle = x, Result = kind.HasValue ? ((INamedTypeSymbol)tu.ReturnType).TypeArguments[0] : null, External = kind, Token = ct });
                         continue;
                     }
+                    if (call != null && _model.GetSymbolInfo(call).Symbol is IMethodSymbol wait && IsGroupableWait(wait))
+                    {
+                        // UniTask.Delay・DelayFrame・Yield・NextFrame・WaitUntil・WaitWhile（#311）：待ち始めたフレームは、最初の待ちの前に 1 回だけ取る
+                        if (start == null)
+                        {
+                            start = $"__ws{temp++}";
+                            Pad(starts, call);
+                            starts.Append($"int {start} = UnityEngine.Time.frameCount; ");
+                        }
+                        TaskElement w = WaitElement(call, wait, start, starts, ref temp);
+                        if (w == null)
+                            return null;
+                        list.Add(w);
+                        continue;
+                    }
                     AsyncMethod target = call == null ? null : AsyncOf(call);
                     if (target == null)
                     {
-                        Error(inv, Loc.T($"UniTask.{name} は、async メソッドの呼び出し・async の呼び出しを入れた UniTask の変数・X.ToUniTask() を並べる形（{name}(A(), t, req.ToUniTask())）だけで書けます（配列・List・引数に入れた UniTask は未対応です）",
-                            $"UniTask.{name} can only list calls to async methods, UniTask variables that hold such a call, and X.ToUniTask() ({name}(A(), t, req.ToUniTask())). A UniTask in an array, list or parameter is not supported"));
+                        Error(inv, Loc.T($"UniTask.{name} は、async メソッドの呼び出し・async の呼び出しを入れた UniTask の変数・X.ToUniTask()・UniTask.Delay などの待ちを並べる形（{name}(A(), t, req.ToUniTask(), UniTask.DelayFrame(1))）だけで書けます（配列・List・引数に入れた UniTask は未対応です）",
+                            $"UniTask.{name} can only list calls to async methods, UniTask variables that hold such a call, X.ToUniTask() and waits such as UniTask.Delay ({name}(A(), t, req.ToUniTask(), UniTask.DelayFrame(1))). A UniTask in an array, list or parameter is not supported"));
                         return null;
                     }
                     string handle = $"__w{temp++}";
@@ -1378,7 +1483,9 @@ namespace UdonSharpPlus
                 for (int i = elements.Count - 1; i >= 0; i--)
                     pick = $"!({elements[i].Pending}) ? {i} : {pick}";
                 // トークンつきの ToUniTask の子（#296）は、まだ終わっていないうちにトークンが止まったら終える（本物の WhenAny も、キャンセルになる）
-                string wait = $"while ({string.Join(" && ", elements.Select(e => $"({e.Pending})"))}) {{ {CancelChecks(elements)}yield return null; }} int {index} = {pick};";
+                // WaitUntil・WaitWhile の子（#311）は、待ち始めと毎フレームの再開のあとに条件を見る
+                string updates = Updates(elements);
+                string wait = $"{updates}while ({string.Join(" && ", elements.Select(e => $"({e.Pending})"))}) {{ {CancelChecks(elements)}yield return null; {updates}}} int {index} = {pick};";
                 if (!generic)
                     value = index;
                 else if (left)
@@ -1755,40 +1862,8 @@ namespace UdonSharpPlus
             /// <summary>UniTask.Delay(ms) / Delay(TimeSpan) → WaitForSeconds / WaitForSecondsRealtime</summary>
             private string DelayCode(InvocationExpressionSyntax inv, Dictionary<string, ExpressionSyntax> args, string ct, string token)
             {
-                string seconds;
-                if (args.TryGetValue("millisecondsDelay", out ExpressionSyntax ms))
-                    seconds = $"({Arg(ms)}) / 1000f";
-                else if (args.TryGetValue("delayTimeSpan", out ExpressionSyntax span))
-                {
-                    seconds = SecondsOf(span);
-                    if (seconds == null)
-                        return null;
-                }
-                else
+                if (!DelayParts(args, true, out string seconds, out bool realtime))
                     return null;
-
-                // 時間の種類：ignoreTimeScale（true なら timeScale に左右されない）・DelayType（DeltaTime は timeScale あり、UnscaledDeltaTime・Realtime はなし）
-                bool realtime = false;
-                if (args.TryGetValue("ignoreTimeScale", out ExpressionSyntax ignore))
-                {
-                    Optional<object> value = _model.GetConstantValue(ignore);
-                    if (!value.HasValue || !(value.Value is bool b))
-                    {
-                        Error(ignore, Loc.T("ignoreTimeScale は true か false で書いてください", "Write ignoreTimeScale as true or false"));
-                        return null;
-                    }
-                    realtime = b;
-                }
-                if (args.TryGetValue("delayType", out ExpressionSyntax type))
-                {
-                    string field = (_model.GetSymbolInfo(type).Symbol as IFieldSymbol)?.Name;
-                    if (field == null)
-                    {
-                        Error(type, Loc.T("DelayType は DelayType.DeltaTime のように書いてください", "Write DelayType as DelayType.DeltaTime"));
-                        return null;
-                    }
-                    realtime = field != "DeltaTime";
-                }
                 if (ct != null)
                 {
                     // トークンつきの Delay は、毎フレーム、キャンセルと期限を見る（Cancel() の次のフレームに止まる）
@@ -1798,6 +1873,51 @@ namespace UdonSharpPlus
                 return realtime
                     ? $"yield return new UnityEngine.WaitForSecondsRealtime({seconds});"
                     : $"yield return new UnityEngine.WaitForSeconds({seconds});";
+            }
+
+            /// <summary>
+            /// UniTask.Delay の引数から、待つ秒数の式と、timeScale に左右されないか（ignoreTimeScale・DelayType）。書けないものはエラーにして false。
+            /// pad は、秒数の式を元の行に合わせて置くか（文の await。WhenAll・WhenAny の引数（#311）は、呼ぶ側が行を合わせる）
+            /// </summary>
+            private bool DelayParts(Dictionary<string, ExpressionSyntax> args, bool pad, out string seconds, out bool realtime)
+            {
+                realtime = false;
+                if (args.TryGetValue("millisecondsDelay", out ExpressionSyntax ms))
+                    seconds = $"({(pad ? Arg(ms) : _edits.Take(ms))}) / 1000f";
+                else if (args.TryGetValue("delayTimeSpan", out ExpressionSyntax span))
+                {
+                    seconds = SecondsOf(span, pad: pad);
+                    if (seconds == null)
+                        return false;
+                }
+                else
+                {
+                    seconds = null;
+                    return false;
+                }
+
+                // 時間の種類：ignoreTimeScale（true なら timeScale に左右されない）・DelayType（DeltaTime は timeScale あり、UnscaledDeltaTime・Realtime はなし）
+                if (args.TryGetValue("ignoreTimeScale", out ExpressionSyntax ignore))
+                {
+                    Optional<object> value = _model.GetConstantValue(ignore);
+                    if (!value.HasValue || !(value.Value is bool b))
+                    {
+                        Error(ignore, Loc.T("ignoreTimeScale は true か false で書いてください", "Write ignoreTimeScale as true or false"));
+                        return false;
+                    }
+                    realtime = b;
+                }
+                if (args.TryGetValue("delayType", out ExpressionSyntax type))
+                {
+                    string field = (_model.GetSymbolInfo(type).Symbol as IFieldSymbol)?.Name;
+                    if (field == null)
+                    {
+                        Error(type, Loc.T("DelayType は DelayType.DeltaTime のように書いてください", "Write DelayType as DelayType.DeltaTime"));
+                        return false;
+                    }
+                    realtime = field != "DeltaTime";
+                }
+                return true;
             }
 
             /// <summary>TimeSpan.FromSeconds(x) ・ FromMilliseconds(x) ・ FromMinutes(x) の、秒の式（TimeSpan は Udon にないので、この形だけ）</summary>
@@ -1989,14 +2109,18 @@ namespace UdonSharpPlus
             private const string NowMs = "(int)(UnityEngine.Time.realtimeSinceStartup * 1000f)";
 
             /// <summary>UniTask.WaitUntil・WaitWhile の条件（() => 式 の式、またはメソッドの名前の呼び出し）。書けないものはエラーにして null</summary>
-            private string PredicateBody(ExpressionSyntax predicate)
+            private string PredicateBody(ExpressionSyntax predicate, bool inGroup = false)
             {
                 if (predicate is ParenthesizedLambdaExpressionSyntax lambda && lambda.ParameterList.Parameters.Count == 0 && lambda.ExpressionBody != null)
                     return _edits.Take(lambda.ExpressionBody);
                 if (predicate is IdentifierNameSyntax name && _model.GetSymbolInfo(name).Symbol is IMethodSymbol)
                     return name.Identifier.ValueText + "()";
-                Error(predicate, Loc.T("CancellationToken つきの WaitUntil・WaitWhile の条件は、() => 条件 の形のラムダか、メソッドの名前で書いてください",
-                    "Write the condition of WaitUntil / WaitWhile with a CancellationToken as a lambda () => condition, or as the name of a method"));
+                if (inGroup)
+                    Error(predicate, Loc.T("WhenAll・WhenAny に並べる WaitUntil・WaitWhile の条件は、() => 条件 の形のラムダか、メソッドの名前で書いてください",
+                        "Write the condition of WaitUntil / WaitWhile in WhenAll / WhenAny as a lambda () => condition, or as the name of a method"));
+                else
+                    Error(predicate, Loc.T("CancellationToken つきの WaitUntil・WaitWhile の条件は、() => 条件 の形のラムダか、メソッドの名前で書いてください",
+                        "Write the condition of WaitUntil / WaitWhile with a CancellationToken as a lambda () => condition, or as the name of a method"));
                 return null;
             }
 

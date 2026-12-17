@@ -3,6 +3,20 @@
 Changes in each version of UdonSharp Plus. Each section is used as the body of the GitHub release.
 UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリリースの本文になります。
 
+## [0.1.13]
+
+### English
+
+New
+
+- `UniTask.Delay(...)`, `DelayFrame(n)`, `NextFrame()`, `WaitUntil(...)` and `WaitWhile(...)` can now be listed directly in `UniTask.WhenAll` / `WhenAny`, without wrapping them in an async method: `await UniTask.WhenAll(A(), B(), UniTask.DelayFrame(1));`, `int i = await UniTask.WhenAny(Load(), UniTask.Delay(3000));` (a timeout). They wait the same way as the `await` statement (at least one frame), take a `CancellationToken`, and a `WaitUntil` condition that holds for only one frame is not missed. See "`WhenAll`・`WhenAny` に並べる待ち" in Documentation~/unitask.md.
+
+### 日本語
+
+新しく使えるもの
+
+- `UniTask.WhenAll`・`WhenAny` に、`UniTask.Delay(...)`・`DelayFrame(n)`・`NextFrame()`・`WaitUntil(...)`・`WaitWhile(...)` を、async メソッドで包まずに、そのまま並べられるようにしました：`await UniTask.WhenAll(A(), B(), UniTask.DelayFrame(1));`・`int i = await UniTask.WhenAny(Load(), UniTask.Delay(3000));`（タイムアウト）。動きは文の `await` と同じ（少なくとも 1 フレーム待つ）で、`CancellationToken` も渡せ、1 フレームだけ成り立った `WaitUntil` の条件も見逃しません。Documentation~/unitask.md の「`WhenAll`・`WhenAny` に並べる待ち」を見てください。
+
 ## [0.1.12]
 
 ### English
