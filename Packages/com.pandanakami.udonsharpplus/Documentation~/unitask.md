@@ -70,7 +70,8 @@ UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Pl
   - 動きは、文の `await` と同じです。どれも少なくとも 1 フレーム待ち、`WaitUntil` は、待ち始めに条件が成り立っていても次のフレームに終わります。フレーム数・時間の引数は、並べた順に、待ち始めに 1 回だけ計算します
   - `WaitUntil`・`WaitWhile` の条件は、文の `await` のトークンつきと同じく、式のラムダ（`() => 条件`）かメソッドの名前で書きます。条件は毎フレーム見るので、1 フレームだけ成り立った条件も見逃しません
   - `UniTask.Yield()`（引数なし）は、`UniTask` ではなく `YieldAwaitable` を返すので、本物の C# でも `WhenAll`・`WhenAny` に並べられません。`UniTask.NextFrame()` を使ってください（`Yield(token)` は並べられます）
-- **変数・フィールドに入れた `UniTask`**：`UniTask t = Foo();`・`var t = Foo();`・`_t = Foo();`（フィールドは `UniTask _t;` と宣言）で、その場で始めて、あとで `await t;`・`var x = await t;`（`UniTask<T>`）・`UniTask.WhenAll(t1, t2)`・`UniTask.WhenAny(t1, t2)` に渡せます。`t.Forget();` も書けます。変数に入れられるのは、`async` メソッドの呼び出しだけです。同じ `UniTask` を 2 回 `await` する書き方は、できません
+- **変数・フィールドに入れた `UniTask`**：`UniTask t = Foo();`・`var t = Foo();`・`_t = Foo();`（フィールドは `UniTask _t;` と宣言）で、その場で始めて、あとで `await t;`・`var x = await t;`（`UniTask<T>`）・`UniTask.WhenAll(t1, t2)`・`UniTask.WhenAny(t1, t2)` に渡せます。`t.Forget();` も書けます。変数に入れられるのは、`async` メソッドの呼び出しと、下の待ちです（`ToUniTask()` などは下の「Udon の非同期の機能を待つ」）。同じ `UniTask` を 2 回 `await` する書き方は、できません
+  - `UniTask.Delay(...)`・`DelayFrame(n)`・`NextFrame()`・`Yield(token)`・`WaitUntil(...)`・`WaitWhile(...)` も入れられます：`var t = UniTask.Delay(1000); await A(); await t;`・`_t = UniTask.WaitUntil(() => _ready);`。入れたときに待ち始めるので、`Delay` の時間・`DelayFrame` のフレーム数は入れたときから数え、`WaitUntil`・`WaitWhile` は入れたときから毎フレーム条件を見ます（`await` する前に 1 フレームだけ成り立った条件も見逃しません。本物の UniTask と同じ）。`CancellationToken` も渡せます。中では、待ちだけをする `async` メソッド（`__uw_` で始まる名前）を作って呼んでいます
 - **`return;`**、`if`・ループ・`switch`・`foreach` の中の `await`、`await` をまたぐローカル変数（[コルーチン](coroutines.md)と同じ）
 
 ## CancellationToken

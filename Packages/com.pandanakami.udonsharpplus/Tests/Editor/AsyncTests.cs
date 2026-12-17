@@ -446,7 +446,7 @@ async UniTask<int> Add(int x, int y) { await UniTask.Yield(); return x + y; }");
             string common = "async UniTask<int> Add() { await UniTask.Yield(); return 1; }\nasync UniTask<string> Name() { await UniTask.Yield(); return \"a\"; }\n";
             AssertError(common + "async UniTask Foo() { await UniTask.WhenAll(new UniTask[0]); }", "UniTask.WhenAll は、async メソッドの呼び出し・", BodyLine + 2);
             AssertError(common + "void Take(object o) { }\nasync UniTask Foo() { var t = Add(); Take(t); }", "UniTask の変数は、await", BodyLine + 3);
-            AssertError(common + "async UniTask Foo() { UniTask t = UniTask.CompletedTask; }", "async メソッドの呼び出しだけ", BodyLine + 2);
+            AssertError(common + "async UniTask Foo() { UniTask t = UniTask.CompletedTask; }", "UniTask の変数に入れられるのは、async メソッドの呼び出し・", BodyLine + 2);
         }
 
         [Test]

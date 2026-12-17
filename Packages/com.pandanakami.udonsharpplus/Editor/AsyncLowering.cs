@@ -38,7 +38,7 @@ namespace UdonSharpPlus
     ///   await UniTask.Delay(ms, token) など → トークンつきの待ち：毎フレーム見て、キャンセルされたら、そのコルーチンを終え、待っている親も終わらせる（__co_tk）
     /// 例外（OperationCanceledException）は出ない。Cancel() の次のフレームに止まる
     /// </summary>
-    internal static class AsyncLowering
+    internal static partial class AsyncLowering
     {
         private const string UniTaskName = "Cysharp.Threading.Tasks.UniTask";
         private const string UniTaskVoidName = "Cysharp.Threading.Tasks.UniTaskVoid";
@@ -61,6 +61,10 @@ namespace UdonSharpPlus
             "OnParticleCollision", "OnControllerColliderHit", "OnAnimatorIK", "OnAnimatorMove", "OnBecameVisible", "OnBecameInvisible",
             "OnMouseDown", "OnMouseUp", "OnMouseEnter", "OnMouseExit", "OnMouseOver", "OnMouseDrag",
         };
+
+        /// <summary>WhenAll・WhenAny の引数（#311）・UniTask の変数（#312）に書ける、UniTask の待ち</summary>
+        private static bool IsGroupableWait(IMethodSymbol m) =>
+            m.IsStatic && m.ContainingType.ToDisplayString() == UniTaskName && IsWaitName(m.Name);
 
         /// <summary>async のキーワード、または UniTask の名前（識別子）があるか。async がなくても、UniTask を返す非 async のメソッドなどを、案内つきのエラーにする（#216）</summary>
         public static bool MayHaveAsync(IEnumerable<SyntaxTree> trees) =>
@@ -85,6 +89,15 @@ namespace UdonSharpPlus
         public static List<SyntaxTree> Run(List<SyntaxTree> trees, InterfaceLowering.LoweringDiagnostics diagnostics, IEnumerable<MetadataReference> references)
         {
             var compilation = Compilations.For(trees, references);
+
+            // 0) UniTask の変数・フィールドに入れた UniTask.Delay などの待ち（#312）を、待ちを包む async メソッドの呼び出しにする
+            trees = WaitVariables(trees, compilation, out bool wrapped);
+            if (wrapped)
+            {
+                // この段の tree のエラーも、元のソースの位置に出す
+                SourceMap.RegisterTrees(trees);
+                compilation = Compilations.For(trees, references);
+            }
 
             // 1) async のメソッドを集める（UdonSharpBehaviour のものだけ。そのほかのクラスは触らない）
             var methods = new Dictionary<IMethodSymbol, AsyncMethod>(SymbolEqualityComparer.Default);
@@ -1285,11 +1298,6 @@ namespace UdonSharpPlus
                 public string Pending => Poll ?? (External != null ? string.Format(External.Pending, Handle) : $"__co_alive({Handle})");
             }
 
-            /// <summary>WhenAll・WhenAny の引数に書ける、UniTask の待ち（#311）</summary>
-            private static bool IsGroupableWait(IMethodSymbol m) =>
-                m.IsStatic && m.ContainingType.ToDisplayString() == UniTaskName
-                && (m.Name == "Yield" || m.Name == "NextFrame" || m.Name == "DelayFrame" || m.Name == "Delay" || m.Name == "WaitUntil" || m.Name == "WaitWhile");
-
             /// <summary>
             /// WhenAll・WhenAny の引数の UniTask の待ち（#311）。コルーチンは始めず、WhenAll・WhenAny が毎フレーム見る「まだ終わっていない条件」にする。
             /// 文の await と同じく、どれも少なくとも 1 フレーム待つ（start は、待ち始めたフレームの変数）。
@@ -1798,7 +1806,7 @@ namespace UdonSharpPlus
                     }
                     else
                     {
-                        Error(init, Loc.T("UniTask の変数に入れられるのは、async メソッドの呼び出しだけです", "Only a call to an async method can be stored in a UniTask variable"));
+                        Error(init, Loc.T("UniTask の変数に入れられるのは、async メソッドの呼び出し・X.ToUniTask()・UniTask.Delay などの待ちだけです（Delay の TimeSpan は TimeSpan.FromSeconds(x) などの形、ignoreTimeScale は true か false で書いてください）", "Only a call to an async method, X.ToUniTask() or a wait such as UniTask.Delay can be stored in a UniTask variable (write the TimeSpan of Delay as TimeSpan.FromSeconds(x) and so on, and ignoreTimeScale as true or false)"));
                         return;
                     }
                     _edits.Add(ld.Span, KeepLines(code, original));
@@ -1826,7 +1834,7 @@ namespace UdonSharpPlus
                     }
                     if (!(right is InvocationExpressionSyntax rc) || AsyncOf(rc) == null)
                     {
-                        Error(asg.Right, Loc.T("UniTask の変数に入れられるのは、async メソッドの呼び出しだけです", "Only a call to an async method can be stored in a UniTask variable"));
+                        Error(asg.Right, Loc.T("UniTask の変数に入れられるのは、async メソッドの呼び出し・X.ToUniTask()・UniTask.Delay などの待ちだけです（Delay の TimeSpan は TimeSpan.FromSeconds(x) などの形、ignoreTimeScale は true か false で書いてください）", "Only a call to an async method, X.ToUniTask() or a wait such as UniTask.Delay can be stored in a UniTask variable (write the TimeSpan of Delay as TimeSpan.FromSeconds(x) and so on, and ignoreTimeScale as true or false)"));
                         return;
                     }
                     string started = CallCode(rc, v.Result != null ? v.Holder : null);
