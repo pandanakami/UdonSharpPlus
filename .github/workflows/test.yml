@@ -1,9 +1,11 @@
 # EditMode テスト（Redmine #48）
 #
 # 必要なリポジトリの Secrets（Settings > Secrets and variables > Actions > Secrets）
-#   UNITY_LICENSE   Unity Personal ライセンスの .ulf ファイルの中身
 #   UNITY_EMAIL     Unity アカウントのメールアドレス
 #   UNITY_PASSWORD  Unity アカウントのパスワード
+# Unity Personal の席（seat）をアカウントで割り当て、終わったときに返す（game-ci の personal の認証）。
+# .ulf（UNITY_LICENSE）は使わない。.ulf は作ったマシンに結び付いていて、CI のマシンでは「Machine bindings don't match」で
+# 毎回失敗し、アカウントでの認証に切り替わっていたため（Redmine #320）
 # 手順：https://game.ci/docs/github/activation
 name: Tests
 
@@ -50,7 +52,6 @@ jobs:
         id: tests
         uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
