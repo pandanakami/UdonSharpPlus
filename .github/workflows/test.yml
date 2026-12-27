@@ -59,6 +59,9 @@ jobs:
           # FeatureTestsFuzz（FeatureTests を材料にした長い比べ。Explicit）は、アセンブリで絞ると流れてしまうので、カテゴリーで外す（Redmine #254）
           # RandomEdits（変更分だけ・作り直しの飛ばしの自動の比べ。約 8 分）は、手元で流すので CI では外す（Redmine #260。カテゴリーは正規表現の部分一致なので、名前を重ねない）
           customParameters: -buildTarget StandaloneWindows64 -assemblyNames UdonSharpPlus.Editor.Tests -testCategory !FeatureTestsFuzz;!RandomEdits
+          # テストを動かす game-ci の CLI の版。既定の latest は、毎回 GitHub の API で最新の版を調べ、トークンなしで 403（回数の上限）になることがあり、
+          # 版もほぼ毎日変わるので、動いた版に固定する（Redmine #309。v0.1.83 は 2026-12-18 の Tests で動いた版）
+          cliVersion: v0.1.83
           githubToken: ${{ secrets.GITHUB_TOKEN }}
           checkName: EditMode Test Results
 
@@ -67,7 +70,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results
-          path: ${{ steps.tests.outputs.artifactsPath }}
+          # テストの段が始まる前に落ちると出力が空になり、path がないエラーになるので、既定の artifacts を使う
+          path: ${{ steps.tests.outputs.artifactsPath || 'artifacts' }}
+          if-no-files-found: warn
 
       # 期待値と一致しなかったケースの実際の出力（GoldenCases.ActualDir の既定）
       - name: Upload actual outputs
