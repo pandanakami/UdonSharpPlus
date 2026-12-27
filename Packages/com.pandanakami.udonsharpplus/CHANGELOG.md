@@ -3,6 +3,20 @@
 Changes in each version of UdonSharp Plus. Each section is used as the body of the GitHub release.
 UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリリースの本文になります。
 
+## [0.1.14]
+
+### English
+
+Changes
+
+- The documentation is now available in English. Documentation~ has English pages as `x.md` and Japanese pages as `x.ja.md` (the Japanese pages used to be `x.md`), and each page links to the other language at the top. The package README is split the same way (`README.md` in English, `README.ja.md` in Japanese). The "?" links in Project Settings > Udon Sharp Plus and the "see …" part of notices point to the page in the language of the setting. Start from Documentation~/README.md.
+
+### 日本語
+
+変わったもの
+
+- ドキュメントを英語でも読めるようにしました。Documentation~ は、英語のページが `x.md`、日本語のページが `x.ja.md` です（今までの日本語のページは `x.md` でした）。どのページも、先頭にもう一方の言語へのリンクがあります。パッケージの README も同じく分けました（英語は `README.md`、日本語は `README.ja.md`）。Project Settings > Udon Sharp Plus の「?」のリンクと、注意のメッセージの「詳しくは」の参照先は、設定の言語のページを指します。Documentation~/README.ja.md から読んでください。
+
 ## [0.1.13]
 
 ### English
