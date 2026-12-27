@@ -1,52 +1,54 @@
-# タプル（実験的）
+# Tuples (experimental)
 
-タプル（`(int, string)`、`(1, "a")`）を、UdonSharpBehaviour と普通のクラスの中で使えます（UdonSharp 自体は対応していません）。
+English | [日本語](tuples.ja.md)
+
+You can use tuples (`(int, string)`, `(1, "a")`) inside UdonSharpBehaviours and plain classes (UdonSharp itself does not support them).
 
 ```csharp
-(int min, int max) Range(List<int> l) { ... return (lo, hi); }   // 戻り値
+(int min, int max) Range(List<int> l) { ... return (lo, hi); }   // return value
 var r = Range(_scores);
-int span = r.max - r.min;                                        // 名前で読む（Item1・Item2 でも読める）
-var (lo, hi) = Range(_scores);                                   // 分解
-(a, b) = (b, a);                                                 // 入れ替え
+int span = r.max - r.min;                                        // read by name (Item1 and Item2 also work)
+var (lo, hi) = Range(_scores);                                   // deconstruction
+(a, b) = (b, a);                                                 // swap
 var best = _players.Select(p => (p.name, p.score)).OrderByDescending(t => t.score).First();
 Debug.Log(best.ToString());                                      // (bob, 90)
 ```
 
-対応している書き方：
+What you can write:
 
-- 作る（`(1, "a")`、名前付き `(x: 1, y: 2)`、変数名からの名前 `(cnt, list.Count)`、`new ValueTuple<int, int>(1, 2)`）・型に書く（`(int, string)`、`(int x, int y)`、`ValueTuple<int, string>`）。フィールド・ローカル変数・引数・戻り値・配列・`List` の要素・デリゲート（`Func<int, (int, int)>`）の型に使えます
-- 要素を読む（`t.Item1`、`t.min`）。入れ子（`t.Item2.Item1`）、要素は 7 個まで
-- 分解（`var (x, y) = t;`、`(int x, var y) = t;`、`(a, b) = t;`、`(a, b) = (b, a);`、捨てる `_`、入れ子 `var (a, (b, c)) = t;`）と、`foreach (var (k, v) in list)`。右辺は 1 回だけ評価し、全部取り出してから代入します（入れ替えが C# と同じになります）
-- `==`・`!=`（要素ごとに `==` で比べる）、`Equals`（要素ごとに値で比べる）、`ToString()`・文字列の連結・補間（C# と同じ `(1, a)` の形）。名前だけが違うタプル（`(int a, int b)` と `(int c, int d)`）は同じ型です
-- 既定値は、C# と同じく「各要素が既定値のタプル」です（`default`、初期化子のないフィールド、`new (int, string)[n]` の要素、ジェネリッククラスの `T` 型のフィールド、LINQ の `FirstOrDefault` などで要素がないとき）。null にはなりません
-- 別の UdonSharpBehaviour のメソッドに渡す・返してもらう、インタフェースのメソッドの引数・戻り値にする、`Action`・`Func`・自作のデリゲートの引数・戻り値にする
-- 丸ごとの代入（`t = (t.x + 1, t.y);`）。C# と同じく、ほかの変数・List・配列に入れたタプル、別のメソッドに渡したタプルは変わりません（要素が普通のクラスなどの参照なら、その中身の変更は見えます。C# と同じ）
-- `==` は要素ごとの `==`、`Equals` は要素ごとの `Equals` で、C# と同じです（`(float.NaN, 1) == (float.NaN, 1)` は false、`Equals` は true）
-- `List` の `Contains`・`IndexOf`・`LastIndexOf`・`Remove`、LINQ の `Contains`・`Distinct` は、C# と同じく値で比べます
-- LINQ（`Select(x => (x, x * 2))`、添字付き `Select((x, i) => (x, i))`、`OrderBy(t => t.score)` など）、匿名型のメンバーにする（`new { Pos = (1, 2) }`）・タプルの要素に匿名型を使う、ジェネリッククラス・ジェネリックメソッドの中（`(T, int)`）
+- Creating them (`(1, "a")`, named `(x: 1, y: 2)`, names taken from variables `(cnt, list.Count)`, `new ValueTuple<int, int>(1, 2)`) and writing them as types (`(int, string)`, `(int x, int y)`, `ValueTuple<int, string>`). They can be the type of fields, local variables, parameters, return values, arrays, `List` elements and delegates (`Func<int, (int, int)>`)
+- Reading elements (`t.Item1`, `t.min`). Nesting (`t.Item2.Item1`); up to 7 elements
+- Deconstruction (`var (x, y) = t;`, `(int x, var y) = t;`, `(a, b) = t;`, `(a, b) = (b, a);`, the discard `_`, nested `var (a, (b, c)) = t;`) and `foreach (var (k, v) in list)`. The right side is evaluated once, and everything is taken out before anything is assigned (so swaps work as in C#)
+- `==` and `!=` (comparing element by element with `==`), `Equals` (comparing element by element by value), `ToString()`, string concatenation and interpolation (the same `(1, a)` form as C#). Tuples that differ only in names (`(int a, int b)` and `(int c, int d)`) are the same type
+- The default value is "a tuple whose elements are all default values", as in C# (`default`, fields without an initializer, elements of `new (int, string)[n]`, fields of type `T` in a generic class, LINQ's `FirstOrDefault` and so on when there is no element). It is never null
+- Passing them to, and getting them back from, methods of another UdonSharpBehaviour; using them as parameters and return values of interface methods; and as parameters and return values of `Action`, `Func` and your own delegates
+- Assigning a whole tuple (`t = (t.x + 1, t.y);`). As in C#, tuples put in other variables, Lists or arrays, and tuples passed to another method, do not change (when an element is a reference such as a plain class, changes inside it are visible, as in C#)
+- `==` is `==` on each element and `Equals` is `Equals` on each element, as in C# (`(float.NaN, 1) == (float.NaN, 1)` is false, and `Equals` is true)
+- `List`'s `Contains`, `IndexOf`, `LastIndexOf` and `Remove`, and LINQ's `Contains` and `Distinct`, compare by value, as in C#
+- LINQ (`Select(x => (x, x * 2))`, indexed `Select((x, i) => (x, i))`, `OrderBy(t => t.score)` and so on), members of anonymous types (`new { Pos = (1, 2) }`) and anonymous types as tuple elements, and inside generic classes and generic methods (`(T, int)`)
 
-未対応の書き方（コンパイルエラーになります）：
+What you cannot write (compile errors):
 
-| 書き方 | 代わりの書き方 |
+| Form | Instead |
 |---|---|
-| 要素への代入（`t.Item1 = 5;`、`t.x++;`、分解の受け側 `(t.x, t.y) = (t.y, t.x);`） | タプルを作り直してください（`t = (5, t.Item2);`）。C# ではタプルは値型で、代入・引数で渡すたびにコピーされますが、ここでは参照になるため、要素を書き換えると、コピーしたはずの側まで変わってしまいます |
-| `object`・インタフェースとして使う（`Debug.Log(t)`、`object o = t;`） | `Debug.Log(t.ToString())` のように、`ToString()` か、要素を渡してください |
-| `GetHashCode`・`CompareTo`、`List` の `Sort()`（比べ方なし） | `list.Sort((a, b) => a.Item1 - b.Item1)` のように、比べ方を渡してください |
-| タプルをキーにする `Dictionary`（`Dictionary<(int, int), V>`、`ToDictionary(x => (x, x))`） | キーは、数値・string などにしてください |
-| 要素の型を変える変換（`(long, long) u = t;`）、null 許容のタプル（`(int, int)?`） | 要素を取り出して、タプルを作り直してください |
-| 要素が 8 個以上のタプル | クラスにしてください |
-| `switch`・パターン（`t is (1, 2)`） | `if` で、要素ごとに比べてください |
-| 文でない場所の分解（式の中、`for` の初期化） | 1 つの文として書いてください |
-| タプル以外の分解（`foreach (var (k, v) in dict)`、`Deconstruct` メソッド） | `foreach (var kv in dict)` で、`kv.Key`／`kv.Value` を使ってください |
-| `ToString`・文字列の連結に、要素が普通のクラス・インタフェース・配列・`enum`・デリゲートのタプルを使う | 要素を個別に文字列にしてください |
+| Assigning to an element (`t.Item1 = 5;`, `t.x++;`, the receiving side of a deconstruction `(t.x, t.y) = (t.y, t.x);`) | Create the tuple again (`t = (5, t.Item2);`). In C#, tuples are value types and are copied on every assignment and every pass as an argument, but here they are references, so changing an element would also change what should have been a copy |
+| Using one as `object` or an interface (`Debug.Log(t)`, `object o = t;`) | Pass `ToString()` or the elements, as in `Debug.Log(t.ToString())` |
+| `GetHashCode`, `CompareTo`, and `List`'s `Sort()` (without a comparison) | Pass a comparison, as in `list.Sort((a, b) => a.Item1 - b.Item1)` |
+| A `Dictionary` with tuple keys (`Dictionary<(int, int), V>`, `ToDictionary(x => (x, x))`) | Use numbers, strings and so on as keys |
+| Conversions that change element types (`(long, long) u = t;`), nullable tuples (`(int, int)?`) | Take the elements out and create the tuple again |
+| Tuples with 8 or more elements | Use a class |
+| `switch` and patterns (`t is (1, 2)`) | Compare element by element with `if` |
+| Deconstruction outside a statement (inside an expression, in the initializer of `for`) | Write it as a statement of its own |
+| Deconstructing things other than tuples (`foreach (var (k, v) in dict)`, `Deconstruct` methods) | Use `foreach (var kv in dict)` with `kv.Key` / `kv.Value` |
+| `ToString` or string concatenation with tuples whose elements are plain classes, interfaces, arrays, `enum`s or delegates | Turn the elements into strings one by one |
 
-注意：
+Notes:
 
-- `Dictionary` の値をタプルにしたとき、`TryGetValue` で見つからなかった場合の `out` の値は null になります（C# では各要素が既定値のタプル）。見つかったときだけ使ってください
+- When the values of a `Dictionary` are tuples, the `out` value of `TryGetValue` is null when the key is not found (in C# it is a tuple of default values). Use it only when the key is found
 
-仕組み：
+How it works:
 
-- タプルは、要素の型の並びごとに、普通のクラスになります（`__Tuple_0` など）。`(1, "a")` は `new __Tuple_0(1, "a")` に、要素の名前（`t.min`）は `Item1` などになり、あとは[普通のクラス](class.md)と同じに扱います（インスタンスは `object[]`）。クラスは、最初に使ったファイルの最後に、1 行で置きます
-- 分解は、同じ行に並べた文になります（`var (x, y) = t;` → `__Tuple_0 __td0 = t; int x = __td0.Item1; int y = __td0.Item2;`）
-- ジェネリクスのコピーのあとに書き換えるので、`(T, int)` は型引数ごとに別のクラスになります
-- 書き換え後のソースは、`Library/UdonSharpPlus/` で見られます
+- Each list of element types becomes a plain class (`__Tuple_0` and so on). `(1, "a")` becomes `new __Tuple_0(1, "a")`, element names (`t.min`) become `Item1` and so on, and from there it is handled like a [plain class](class.md) (instances are `object[]`). The class is placed on one line at the end of the first file that uses it
+- Deconstruction becomes statements placed on the same line (`var (x, y) = t;` → `__Tuple_0 __td0 = t; int x = __td0.Item1; int y = __td0.Item2;`)
+- Tuples are rewritten after the generic copies are made, so `(T, int)` becomes a different class for each type argument
+- The rewritten source can be seen in `Library/UdonSharpPlus/`

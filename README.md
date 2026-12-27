@@ -90,7 +90,7 @@ public class Attacker : UdonSharpBehaviour
 }
 ```
 
-Anything a feature does not support is reported as a compile error. For exactly what you can write, see the [documentation](Packages/com.pandanakami.udonsharpplus/Documentation~/README.md) (in Japanese).
+Anything a feature does not support is reported as a compile error. For exactly what you can write, see the [documentation](Packages/com.pandanakami.udonsharpplus/Documentation~/README.md).
 
 ## How it works
 
@@ -98,7 +98,7 @@ Anything a feature does not support is reported as a compile error. For exactly 
 
 The UdonSharp (U#) compiler parses your C# source and generates Udon Assembly. UdonSharp Plus uses Harmony to insert a "rewrite" step (orange in the diagram) in between. That step rewrites interfaces, plain classes, List and so on into code U# can handle (`object`, `object[]`, `DataList`, and so on).
 
-The rewrite happens only in the editor. What the Udon VM runs on the VRChat client is a regular Udon program. For details, see [How it works](Packages/com.pandanakami.udonsharpplus/Documentation~/how-it-works.md) (in Japanese).
+The rewrite happens only in the editor. What the Udon VM runs on the VRChat client is a regular Udon program. For details, see [How it works](Packages/com.pandanakami.udonsharpplus/Documentation~/how-it-works.md).
 
 ## Requirements
 
@@ -123,7 +123,7 @@ That's all. Nothing else is required. Optional settings (message language, compi
 
 - All features are experimental. If something does not work as expected, the rewritten source in your project's `Library/UdonSharpPlus/` shows what your code was turned into.
 - On an unsupported VRChat SDK, the console shows an error starting with `[UdonSharpPlus]` saying the package was disabled because UdonSharp internals changed. Update UdonSharp Plus when you see it.
-- The package's error, warning and notice messages are in English by default. You can switch them to Japanese in Project Settings > Udon Sharp Plus. The detailed documentation is in Japanese for now.
+- The package's error, warning and notice messages are in English by default. You can switch them to Japanese in Project Settings > Udon Sharp Plus. The documentation is available in both English and Japanese.
 - To compile faster, by default only the files you changed and the files related to them are rewritten (incremental compile, experimental). If something does not compile correctly (a fix is not reflected, an unexpected error appears, ...), turn off "Compile only what changed" in Project Settings > Udon Sharp Plus. Tools > UdonSharpPlus > Compile All (U# full compile) also compiles everything again.
 
 ## Planned

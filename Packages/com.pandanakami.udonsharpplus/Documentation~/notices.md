@@ -1,159 +1,161 @@
-# コンパイル時の注意
+# Compile-time notices
 
-コンパイルエラーにはならないが、C# と動きが違うもの・気付きにくいものを使っているとき、UdonSharp のコンパイルのたびに、コンソールに Info のログを出します。
+English | [日本語](notices.ja.md)
+
+When your code uses something that compiles but behaves differently from C# or is easy to miss, an Info log is written to the Console on every UdonSharp compile.
 
 ```
-[UdonSharpPlus] Assets/Scripts/Enemy.cs(42,21): USP001: LINQ の結果を変数に入れています。……（詳しくは collections.md の「LINQ」。Project Settings > Udon Sharp Plus で、出さないようにできます）
+[UdonSharpPlus] Assets/Scripts/Enemy.cs(42,21): USP001: A LINQ result is kept in a variable. … (see collections.md; you can turn this off in Project Settings > Udon Sharp Plus)
 ```
 
-- 注意ごとに ID（`USP001` など）が付いています
-- 同じ ID の注意は、コンパイルごとに 1 回だけ、最初に使った位置（ファイルのパスの順、ファイルの中の位置の順）に出します
-- 位置（`Enemy.cs(42,21)`）をクリックすると、そのファイルのその行を開きます
-- コンパイルエラーがあるときは出しません。パッケージ（`Packages/` の下）のスクリプトと、UdonSharpBehaviour から使われていない普通のクラスの中のものも出しません
+- Each notice has an ID (`USP001` and so on)
+- A notice with the same ID is reported only once per compile, at the first place it is used (in order of file path, then position in the file)
+- Clicking the location (`Enemy.cs(42,21)`) opens that line of that file
+- Notices are not reported while there are compile errors. They are also not reported for scripts in packages (under `Packages/`) or inside plain classes that no UdonSharpBehaviour uses
 
-## 設定
+## Settings
 
-文言は、既定では英語です（Project Settings > Udon Sharp Plus の「Language / 言語」で日本語にできます）。上のログの例は日本語のときのものです。
+Messages are in English by default (you can switch them to Japanese with "Language / 言語" in Project Settings > Udon Sharp Plus). The log example above is the English one.
 
-**Project Settings > Udon Sharp Plus** で、注意ごとに出す・出さないを選べます。「注意を出す」を外すと、すべて出しません。設定は `ProjectSettings/UdonSharpPlusSettings.json` に保存されるので、リポジトリに入れればチームで揃えられます（既定から変えたものだけを記録します）。
+In **Project Settings > Udon Sharp Plus** you can turn each notice on or off. Unchecking "Show notices" turns them all off. The settings are saved in `ProjectSettings/UdonSharpPlusSettings.json`, so you can share them with your team by putting the file in your repository (only changes from the defaults are recorded).
 
-## 注意の一覧
+## List of notices
 
-既定で出すのは、気付かずに踏みやすい 4 つ（USP001・USP003・USP005・USP007）です。ほかは、設定で出すようにできます。
+Four notices that are easy to run into without noticing are on by default (USP001, USP003, USP005, USP007). The others can be turned on in the settings.
 
-| ID | 既定 | 出すとき | 内容 | 詳しく |
+| ID | Default | Reported when | What happens | Details |
 |---|---|---|---|---|
-| USP001 | 出す | LINQ の結果（`Where`・`Select` など）を変数・フィールドに入れたとき | 遅延評価にしないので、あとで元の List を変えても結果は変わらず、2 回使っても同じ結果 | [LINQ](collections.md#linq) |
-| USP002 | － | `Concat`・`Append`・`Prepend` のあとを途中で止める（`First`・`Any` など）、その前にラムダを取るメソッドがある LINQ | 結果は同じだが、前のメソッドのラムダは全部の要素で呼ばれる | [LINQ](collections.md#linq) |
-| USP003 | 出す | `foreach` で回している List / Dictionary を、その中で書き換えたとき（`Add`・`Remove`・`Clear`・Dictionary の添字への代入など） | C# の `InvalidOperationException` にならない。Add した要素は回らず、Remove・Clear は範囲外の読み出しで止まる | [List / Dictionary](collections.md#list--dictionary) |
-| USP004 | － | Dictionary の `foreach`・LINQ | 順番は DataDictionary の順で、C# と同じとは限らない | [List / Dictionary](collections.md#list--dictionary) |
-| USP005 | 出す | インタフェース型の値と `null` を比べたとき（`==`・`!=`） | 参照の比較なので、Destroy した UdonSharpBehaviour は null にならない | [インタフェース](interface.md) |
-| USP006 | － | 普通のクラスの値型のフィールドで、戻り値のないメソッドを呼んだとき（`b.pos.Normalize()`） | フィールドのコピーに対して呼ばれるので、自分を書き換えるメソッドなら反映されない | [普通のクラス](class.md) |
-| USP007 | 出す | UdonSharpBehaviour のメソッド、またはその中で作ったラムダなどをデリゲートにしたとき（List・LINQ のメソッドの引数に直接書いたものは除く） | 相手の UdonSharpBehaviour を Destroy したあとに呼ぶと、実行時例外で止まる | [デリゲート](delegates.md) |
-| USP008 | － | UdonSharpBehaviour の中で、static メソッドのデリゲートを `-=` したとき | 別の UdonSharpBehaviour で作ったものは外れない | [デリゲート](delegates.md) |
-| USP009 | － | 値がタプルの Dictionary の `TryGetValue` | 見つからなかったときの `out` の値が null になる | [タプル](tuples.md) |
-| USP010 | － | `==` を宣言した型の List の `Contains`・`IndexOf`・`LastIndexOf`・`Remove` | C# と同じく `Equals`（参照の比較）で比べ、`==` は使われない | [演算子のオーバーロード](operators.md) |
-| USP011 | － | `First`・`Last`・`Single`・`Min`・`Max`・`Average`・`Aggregate`（最初の値なし）・`ElementAt`・`ToDictionary`・`Enumerable.Range`・`Repeat` | C# で例外になる場合、例外の代わりにエラーのログを出して、Udon の実行時例外で止まる（try / catch はできない） | [LINQ](collections.md#linq) |
-| USP012 | － | インタフェース型の値でメソッドを呼んだとき | null のときの実行時例外の位置が、クラスの閉じ括弧の行になる | [インタフェース](interface.md) |
-| USP013 | － | メソッドの呼び出しの結果で、普通のクラスのメソッドを呼んだとき（`Get().M()`） | null のときの実行時例外の位置が、クラスの閉じ括弧の行になることがある | [普通のクラス](class.md) |
-| USP014 | － | .NET のデリゲート（`Action`・`Func`・`Predicate`・`Comparison`）を作ったとき | 宣言の行で止まる実行時例外の位置が、その型を最初に使ったファイルの最後の行になる | [デリゲート](delegates.md) |
-| USP015 | － | UdonSharp Plus が書き換えたファイル（最初に書き換えた行に出す） | 書き換えた行の、コンパイルエラー・実行時例外の列の位置がずれることがある（行は合う） | [全体に共通すること](README.md#全体に共通すること) |
-| USP016 | － | UdonSharpBehaviour のデリゲート（USP007 と同じ）と、変数をキャプチャするラムダ | デリゲートの呼び出しは、普通のメソッドの呼び出しより遅い | [デリゲート](delegates.md) |
+| USP001 | On | A LINQ result (`Where`, `Select` and so on) is put in a variable or field | LINQ is not deferred, so changing the source List later does not change the result, and using it twice gives the same result | [LINQ](collections.md#linq) |
+| USP002 | - | LINQ that stops early (`First`, `Any` and so on) after `Concat`, `Append` or `Prepend`, with a method taking a lambda before them | The result is the same, but the lambdas of the earlier methods are called for every element | [LINQ](collections.md#linq) |
+| USP003 | On | The List / Dictionary being iterated by `foreach` is changed inside the loop (`Add`, `Remove`, `Clear`, assigning to a Dictionary index and so on) | There is no `InvalidOperationException` as in C#. Added elements are not visited, and Remove / Clear stops with an out-of-range read | [List / Dictionary](collections.md#list--dictionary) |
+| USP004 | - | `foreach` and LINQ over a Dictionary | The order is DataDictionary's, which is not always the same as C# | [List / Dictionary](collections.md#list--dictionary) |
+| USP005 | On | An interface value is compared with `null` (`==`, `!=`) | It is a reference comparison, so a destroyed UdonSharpBehaviour is not null | [Interfaces](interface.md) |
+| USP006 | - | A method with no return value is called on a value-type field of a plain class (`b.pos.Normalize()`) | It is called on a copy of the field, so a method that changes the value itself has no effect | [Plain classes](class.md) |
+| USP007 | On | A method of an UdonSharpBehaviour, or a lambda or similar created in one, is made into a delegate (except ones written directly as arguments of List and LINQ methods) | Calling it after that UdonSharpBehaviour is destroyed stops with a runtime exception | [Delegates](delegates.md) |
+| USP008 | - | A delegate of a static method is removed with `-=` inside an UdonSharpBehaviour | One created in another UdonSharpBehaviour is not removed | [Delegates](delegates.md) |
+| USP009 | - | `TryGetValue` on a Dictionary whose values are tuples | When the key is not found, the `out` value is null | [Tuples](tuples.md) |
+| USP010 | - | `Contains`, `IndexOf`, `LastIndexOf` and `Remove` on a List of a type that declares `==` | As in C#, they compare with `Equals` (a reference comparison); `==` is not used | [Operator overloading](operators.md) |
+| USP011 | - | `First`, `Last`, `Single`, `Min`, `Max`, `Average`, `Aggregate` (without a seed), `ElementAt`, `ToDictionary`, `Enumerable.Range`, `Repeat` | Where C# would throw, an error is logged instead and the behaviour stops with an Udon runtime exception (it cannot be caught with try / catch) | [LINQ](collections.md#linq) |
+| USP012 | - | A method is called on an interface value | When the value is null, the runtime exception points at the line of the class's closing brace | [Interfaces](interface.md) |
+| USP013 | - | A method of a plain class is called on the result of a method call (`Get().M()`) | When the value is null, the runtime exception can point at the line of the class's closing brace | [Plain classes](class.md) |
+| USP014 | - | A .NET delegate (`Action`, `Func`, `Predicate`, `Comparison`) is created | A runtime exception that stops at the declaration points at the last line of the first file that used that type | [Delegates](delegates.md) |
+| USP015 | - | A file that UdonSharp Plus rewrote (reported at the first rewritten line) | On rewritten lines, the column of compile errors and runtime exceptions can be off (the line is right) | [General notes](README.md#general-notes) |
+| USP016 | - | Delegates of an UdonSharpBehaviour (the same as USP007) and lambdas that capture variables | Calling a delegate is slower than calling a regular method | [Delegates](delegates.md) |
 
-出すときの判定は、書き方から分かる範囲で行います。たとえば USP006 は、メソッドが本当にフィールドを書き換えるかどうかは見ないので、書き換えないメソッドでも出ます。
+Whether to report a notice is decided from how the code is written, as far as that shows. For example, USP006 does not check whether the method really changes the field, so it is reported even for methods that do not.
 
-## 注意ごとの説明
+## Each notice
 
-設定ページ（Project Settings > Udon Sharp Plus）の各注意の「?」から、ここの `#usp001` のような見出しに直接飛べます。
+The "?" next to each notice on the settings page (Project Settings > Udon Sharp Plus) jumps straight to its heading here, such as `#usp001`.
 
 ### USP001
 
-- 既定：出す
-- 出すとき：LINQ の結果（`Where`・`Select` など）を変数・フィールドに入れたとき
-- 内容：遅延評価にしないので、あとで元の List を変えても結果は変わらず、2 回使っても同じ結果
-- 詳しく：[LINQ](collections.md#linq)
+- Default: On
+- Reported when: A LINQ result (`Where`, `Select` and so on) is put in a variable or field
+- What happens: LINQ is not deferred, so changing the source List later does not change the result, and using it twice gives the same result
+- Details: [LINQ](collections.md#linq)
 
 ### USP002
 
-- 既定：－
-- 出すとき：`Concat`・`Append`・`Prepend` のあとを途中で止める（`First`・`Any` など）、その前にラムダを取るメソッドがある LINQ
-- 内容：結果は同じだが、前のメソッドのラムダは全部の要素で呼ばれる
-- 詳しく：[LINQ](collections.md#linq)
+- Default: -
+- Reported when: LINQ that stops early (`First`, `Any` and so on) after `Concat`, `Append` or `Prepend`, with a method taking a lambda before them
+- What happens: The result is the same, but the lambdas of the earlier methods are called for every element
+- Details: [LINQ](collections.md#linq)
 
 ### USP003
 
-- 既定：出す
-- 出すとき：`foreach` で回している List / Dictionary を、その中で書き換えたとき（`Add`・`Remove`・`Clear`・Dictionary の添字への代入など）
-- 内容：C# の `InvalidOperationException` にならない。Add した要素は回らず、Remove・Clear は範囲外の読み出しで止まる
-- 詳しく：[List / Dictionary](collections.md#list--dictionary)
+- Default: On
+- Reported when: The List / Dictionary being iterated by `foreach` is changed inside the loop (`Add`, `Remove`, `Clear`, assigning to a Dictionary index and so on)
+- What happens: There is no `InvalidOperationException` as in C#. Added elements are not visited, and Remove / Clear stops with an out-of-range read
+- Details: [List / Dictionary](collections.md#list--dictionary)
 
 ### USP004
 
-- 既定：－
-- 出すとき：Dictionary の `foreach`・LINQ
-- 内容：順番は DataDictionary の順で、C# と同じとは限らない
-- 詳しく：[List / Dictionary](collections.md#list--dictionary)
+- Default: -
+- Reported when: `foreach` and LINQ over a Dictionary
+- What happens: The order is DataDictionary's, which is not always the same as C#
+- Details: [List / Dictionary](collections.md#list--dictionary)
 
 ### USP005
 
-- 既定：出す
-- 出すとき：インタフェース型の値と `null` を比べたとき（`==`・`!=`。`is null` は UdonSharp が扱えないのでエラーです）
-- 内容：参照の比較なので、Destroy した UdonSharpBehaviour は null にならない
-- 詳しく：[インタフェース](interface.md)
+- Default: On
+- Reported when: An interface value is compared with `null` (`==`, `!=`; `is null` is an error because UdonSharp cannot handle it)
+- What happens: It is a reference comparison, so a destroyed UdonSharpBehaviour is not null
+- Details: [Interfaces](interface.md)
 
 ### USP006
 
-- 既定：－
-- 出すとき：普通のクラスの値型のフィールドで、戻り値のないメソッドを呼んだとき（`b.pos.Normalize()`）
-- 内容：フィールドのコピーに対して呼ばれるので、自分を書き換えるメソッドなら反映されない
-- 詳しく：[普通のクラス](class.md)
+- Default: -
+- Reported when: A method with no return value is called on a value-type field of a plain class (`b.pos.Normalize()`)
+- What happens: It is called on a copy of the field, so a method that changes the value itself has no effect
+- Details: [Plain classes](class.md)
 
 ### USP007
 
-- 既定：出す
-- 出すとき：UdonSharpBehaviour のメソッド、またはその中で作ったラムダなどをデリゲートにしたとき（List・LINQ のメソッドの引数に直接書いたものは除く）
-- 内容：相手の UdonSharpBehaviour を Destroy したあとに呼ぶと、実行時例外で止まる
-- 詳しく：[デリゲート](delegates.md)
+- Default: On
+- Reported when: A method of an UdonSharpBehaviour, or a lambda or similar created in one, is made into a delegate (except ones written directly as arguments of List and LINQ methods)
+- What happens: Calling it after that UdonSharpBehaviour is destroyed stops with a runtime exception
+- Details: [Delegates](delegates.md)
 
 ### USP008
 
-- 既定：－
-- 出すとき：UdonSharpBehaviour の中で、static メソッドのデリゲートを `-=` したとき
-- 内容：別の UdonSharpBehaviour で作ったものは外れない
-- 詳しく：[デリゲート](delegates.md)
+- Default: -
+- Reported when: A delegate of a static method is removed with `-=` inside an UdonSharpBehaviour
+- What happens: One created in another UdonSharpBehaviour is not removed
+- Details: [Delegates](delegates.md)
 
 ### USP009
 
-- 既定：－
-- 出すとき：値がタプルの Dictionary の `TryGetValue`
-- 内容：見つからなかったときの `out` の値が null になる
-- 詳しく：[タプル](tuples.md)
+- Default: -
+- Reported when: `TryGetValue` on a Dictionary whose values are tuples
+- What happens: When the key is not found, the `out` value is null
+- Details: [Tuples](tuples.md)
 
 ### USP010
 
-- 既定：－
-- 出すとき：`==` を宣言した型の List の `Contains`・`IndexOf`・`LastIndexOf`・`Remove`
-- 内容：C# と同じく `Equals`（参照の比較）で比べ、`==` は使われない
-- 詳しく：[演算子のオーバーロード](operators.md)
+- Default: -
+- Reported when: `Contains`, `IndexOf`, `LastIndexOf` and `Remove` on a List of a type that declares `==`
+- What happens: As in C#, they compare with `Equals` (a reference comparison); `==` is not used
+- Details: [Operator overloading](operators.md)
 
 ### USP011
 
-- 既定：－
-- 出すとき：`First`・`Last`・`Single`・`Min`・`Max`・`Average`・`Aggregate`（最初の値なし）・`ElementAt`・`ToDictionary`・`Enumerable.Range`・`Repeat`
-- 内容：C# で例外になる場合、例外の代わりにエラーのログを出して、Udon の実行時例外で止まる（try / catch はできない）
-- 詳しく：[LINQ](collections.md#linq)
+- Default: -
+- Reported when: `First`, `Last`, `Single`, `Min`, `Max`, `Average`, `Aggregate` (without a seed), `ElementAt`, `ToDictionary`, `Enumerable.Range`, `Repeat`
+- What happens: Where C# would throw, an error is logged instead and the behaviour stops with an Udon runtime exception (it cannot be caught with try / catch)
+- Details: [LINQ](collections.md#linq)
 
 ### USP012
 
-- 既定：－
-- 出すとき：インタフェース型の値でメソッドを呼んだとき
-- 内容：null のときの実行時例外の位置が、クラスの閉じ括弧の行になる
-- 詳しく：[インタフェース](interface.md)
+- Default: -
+- Reported when: A method is called on an interface value
+- What happens: When the value is null, the runtime exception points at the line of the class's closing brace
+- Details: [Interfaces](interface.md)
 
 ### USP013
 
-- 既定：－
-- 出すとき：メソッドの呼び出しの結果で、普通のクラスのメソッドを呼んだとき（`Get().M()`）
-- 内容：null のときの実行時例外の位置が、クラスの閉じ括弧の行になることがある
-- 詳しく：[普通のクラス](class.md)
+- Default: -
+- Reported when: A method of a plain class is called on the result of a method call (`Get().M()`)
+- What happens: When the value is null, the runtime exception can point at the line of the class's closing brace
+- Details: [Plain classes](class.md)
 
 ### USP014
 
-- 既定：－
-- 出すとき：.NET のデリゲート（`Action`・`Func`・`Predicate`・`Comparison`）を作ったとき
-- 内容：宣言の行で止まる実行時例外の位置が、その型を最初に使ったファイルの最後の行になる
-- 詳しく：[デリゲート](delegates.md)
+- Default: -
+- Reported when: A .NET delegate (`Action`, `Func`, `Predicate`, `Comparison`) is created
+- What happens: A runtime exception that stops at the declaration points at the last line of the first file that used that type
+- Details: [Delegates](delegates.md)
 
 ### USP015
 
-- 既定：－
-- 出すとき：UdonSharp Plus が書き換えたファイル（最初に書き換えた行に出す）
-- 内容：書き換えた行の、コンパイルエラー・実行時例外の列の位置がずれることがある（行は合う）
-- 詳しく：[全体に共通すること](README.md#全体に共通すること)
+- Default: -
+- Reported when: A file that UdonSharp Plus rewrote (reported at the first rewritten line)
+- What happens: On rewritten lines, the column of compile errors and runtime exceptions can be off (the line is right)
+- Details: [General notes](README.md#general-notes)
 
 ### USP016
 
-- 既定：－
-- 出すとき：UdonSharpBehaviour のデリゲート（USP007 と同じ）と、変数をキャプチャするラムダ
-- 内容：デリゲートの呼び出しは、普通のメソッドの呼び出しより遅い
-- 詳しく：[デリゲート](delegates.md)
+- Default: -
+- Reported when: Delegates of an UdonSharpBehaviour (the same as USP007) and lambdas that capture variables
+- What happens: Calling a delegate is slower than calling a regular method
+- Details: [Delegates](delegates.md)

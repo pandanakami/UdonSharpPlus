@@ -1,6 +1,8 @@
-# ジェネリクス（実験的）
+# Generics (experimental)
 
-ジェネリッククラスと、ジェネリックメソッドを宣言して使えます。
+English | [日本語](generics.ja.md)
+
+You can declare and use generic classes and generic methods.
 
 ```csharp
 public class Pool<T>
@@ -16,31 +18,31 @@ public static class Util
     public static T Max<T>(List<T> list) where T : IComparable<T> { ... }
 }
 
-// UdonSharpBehaviour の中
+// inside an UdonSharpBehaviour
 var pool = new Pool<int>();
-int max = Util.Max(scores);   // 型引数の推論も使えます
+int max = Util.Max(scores);   // type argument inference works too
 ```
 
-使われる型引数ごとにコピーを作ります。`Pool<int>` は `Pool__int` という普通のクラスに、`Max<int>` は `Max__int` というメソッドになり、コピーの中では `T` が具体的な型（`default(T)`、`new T()` の中なども）に置き換わります。そのため、`List<T>` や LINQ など、[ほかの機能](collections.md)もそのまま使えます。インスタンスは[普通のクラス](class.md)と同じく `object[]` です。
+A copy is made for each set of type arguments used. `Pool<int>` becomes a plain class named `Pool__int`, and `Max<int>` becomes a method named `Max__int`; inside the copy, `T` is replaced with the concrete type (including inside `default(T)` and `new T()`). Because of this, [other features](collections.md) such as `List<T>` and LINQ work as they are. Instances are `object[]`, as with [plain classes](class.md).
 
-対応している書き方：
+What you can write:
 
-- ジェネリッククラス（型引数は複数でもよい）。中身は普通のクラスと同じ書き方ができます
-- 普通のクラス・static クラスのジェネリックメソッド（拡張メソッドを含む）、ジェネリッククラスの中のジェネリックメソッド
-- UdonSharpBehaviour のジェネリックメソッド（同じクラスと、継承したクラスの中から呼ぶもの）。別のクラスから見えるもの（`public`・`internal`・`protected internal`）は、別の UdonSharpBehaviour からは呼べないので、宣言に警告が出ます。`private` か `protected` にしてください
-- ジェネリックが別のジェネリックを呼ぶこと
-- 制約（`where T : IComparable<T>` など）。`a.CompareTo(b)` などは、具体的な型のメソッドの呼び出しになります。Udon で `CompareTo` が使えるのは数値型・`bool`・`string` で、`Equals`・`GetHashCode` はどの型でも使えます
+- Generic classes (with one or more type parameters). Their contents can be written the same way as in plain classes
+- Generic methods of plain classes and static classes (including extension methods), and generic methods inside generic classes
+- Generic methods of an UdonSharpBehaviour (called from the same class or from classes derived from it). Ones visible from other classes (`public`, `internal`, `protected internal`) cannot be called from another UdonSharpBehaviour, so their declaration gets a warning. Make them `private` or `protected`
+- Generics that call other generics
+- Constraints (`where T : IComparable<T>` and so on). `a.CompareTo(b)` and the like become calls to the method of the concrete type. In Udon, `CompareTo` is available on numeric types, `bool` and `string`; `Equals` and `GetHashCode` work on any type
 
-未対応の書き方（コンパイルエラーになります）：
+What you cannot write (compile errors):
 
-- 別の UdonSharpBehaviour のジェネリックメソッドを呼ぶこと（`other.Echo(1)`）。static クラスに移すか、型を決めたメソッドを用意してください
-- ジェネリックな UdonSharpBehaviour、ジェネリックなインタフェース
-- ジェネリッククラスの `partial`（宣言を複数に分けること）。ジェネリックでないクラスの `partial` は使えます
-- 型が際限なく増える再帰（`Nest<T>` の中で `Nest<List<T>>` を呼ぶなど）
-- `EqualityComparer<T>.Default`・`Comparer<T>.Default`、型引数を省いた `typeof(Pool<>)`
-- そのほか、普通のクラスで未対応の書き方（ジェネリッククラスの static フィールド、継承など）
+- Calling a generic method of another UdonSharpBehaviour (`other.Echo(1)`). Move it to a static class, or provide a method with fixed types
+- Generic UdonSharpBehaviours and generic interfaces
+- `partial` generic classes (splitting the declaration into several parts). `partial` on non-generic classes is fine
+- Recursion that creates types without limit (calling `Nest<List<T>>` inside `Nest<T>` and so on)
+- `EqualityComparer<T>.Default`, `Comparer<T>.Default`, and `typeof(Pool<>)` without type arguments
+- Anything else plain classes do not support (static fields of generic classes, inheritance and so on)
 
-注意：
+Notes:
 
-- コピーの中で出たコンパイルエラーは、元のジェネリックなソースの位置に表示され、末尾にどの型引数のコピーかが付きます（「（クラス Pool<int> のメソッド Get の中）」）
-- どこからも使われないジェネリッククラス・メソッドは、コピーが作られず、検査もしません
+- Compile errors inside a copy are shown at the location in the original generic source, followed by which copy it is (" (in method Get of class Pool<int>)")
+- Generic classes and methods that nothing uses get no copy and are not checked

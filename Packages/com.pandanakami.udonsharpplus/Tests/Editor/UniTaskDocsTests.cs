@@ -5,17 +5,20 @@ using NUnit.Framework;
 namespace UdonSharpPlus.Tests
 {
     /// <summary>
-    /// Documentation~/unitask.md の書き方が、実際にコンパイルできること（#207 の追加テスト案）。
+    /// Documentation~/unitask.ja.md（日本語）・unitask.md（英語。#149）の書き方が、実際にコンパイルできること（#207 の追加テスト案）。
     /// ドキュメントの例・「使えるもの」の書き方が古くなったら、ここで気づく
     /// </summary>
     public class UniTaskDocsTests
     {
-        private static string Doc()
+        private static string Doc(string file)
         {
-            string path = Path.Combine("Packages", "com.pandanakami.udonsharpplus", "Documentation~", "unitask.md");
+            string path = Path.Combine("Packages", "com.pandanakami.udonsharpplus", "Documentation~", file);
             Assert.That(File.Exists(path), path);
             return File.ReadAllText(path).Replace("\r\n", "\n");
         }
+
+        /// <summary>節の見出しなど、言語で違う目印（日本語の unitask.ja.md なら ja、英語の unitask.md なら en）</summary>
+        private static string Marker(string file, string ja, string en) => file.EndsWith(".ja.md") ? ja : en;
 
         private static void AssertCompiles(string source, string what)
         {
@@ -40,10 +43,11 @@ namespace UdonSharpPlus.Tests
         }
 
         /// <summary>ドキュメントの最初の ```csharp のブロック（Door の例）が、そのままコンパイルできる</summary>
-        [Test]
-        public void TheExampleInTheDocCompiles()
+        [TestCase("unitask.ja.md")]
+        [TestCase("unitask.md")]
+        public void TheExampleInTheDocCompiles(string file)
         {
-            string doc = Doc();
+            string doc = Doc(file);
             int start = doc.IndexOf("```csharp\n", System.StringComparison.Ordinal);
             Assert.That(start, Is.GreaterThanOrEqualTo(0), "コードのブロックがありません");
             start += "```csharp\n".Length;
@@ -83,10 +87,11 @@ namespace UdonSharpPlus.Tests
         };
 
         /// <summary>「CancellationToken」の節の例が、そのままコンパイルできる（#225）</summary>
-        [Test]
-        public void TheCancellationTokenExampleCompiles()
+        [TestCase("unitask.ja.md")]
+        [TestCase("unitask.md")]
+        public void TheCancellationTokenExampleCompiles(string file)
         {
-            string doc = Doc();
+            string doc = Doc(file);
             int section = doc.IndexOf("## CancellationToken\n", System.StringComparison.Ordinal);
             Assert.That(section, Is.GreaterThanOrEqualTo(0), "CancellationToken の節がありません");
             int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
@@ -96,11 +101,12 @@ namespace UdonSharpPlus.Tests
         }
 
         /// <summary>「Udon の非同期の機能を待つ（ToUniTask）」の節の例が、そのままコンパイルできる（#295）</summary>
-        [Test]
-        public void TheToUniTaskExampleCompiles()
+        [TestCase("unitask.ja.md")]
+        [TestCase("unitask.md")]
+        public void TheToUniTaskExampleCompiles(string file)
         {
-            string doc = Doc();
-            int section = doc.IndexOf("## Udon の非同期の機能を待つ（ToUniTask）\n", System.StringComparison.Ordinal);
+            string doc = Doc(file);
+            int section = doc.IndexOf(Marker(file, "## Udon の非同期の機能を待つ（ToUniTask）\n", "## Waiting for Udon async features (ToUniTask)\n"), System.StringComparison.Ordinal);
             Assert.That(section, Is.GreaterThanOrEqualTo(0), "ToUniTask の節がありません");
             int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
             int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
@@ -111,11 +117,12 @@ namespace UdonSharpPlus.Tests
         }
 
         /// <summary>「VRCTween を待つ」の節の例が、そのままコンパイルできる（#232）</summary>
-        [Test]
-        public void TheTweenExampleCompiles()
+        [TestCase("unitask.ja.md")]
+        [TestCase("unitask.md")]
+        public void TheTweenExampleCompiles(string file)
         {
-            string doc = Doc();
-            int section = doc.IndexOf("### VRCTween を待つ\n", System.StringComparison.Ordinal);
+            string doc = Doc(file);
+            int section = doc.IndexOf(Marker(file, "### VRCTween を待つ\n", "### Waiting for VRCTween\n"), System.StringComparison.Ordinal);
             Assert.That(section, Is.GreaterThanOrEqualTo(0), "VRCTween の節がありません");
             int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
             int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
@@ -125,11 +132,12 @@ namespace UdonSharpPlus.Tests
                 + "\nvoid Start() { OpenDoor().Forget(); }\n}", "VRCTween の例");
         }
 
-        [Test]
-        public void TheLoadStringAsyncExampleCompiles()
+        [TestCase("unitask.ja.md")]
+        [TestCase("unitask.md")]
+        public void TheLoadStringAsyncExampleCompiles(string file)
         {
-            string doc = Doc();
-            int section = doc.IndexOf("### 文字列を読み込む（LoadStringAsync）\n", System.StringComparison.Ordinal);
+            string doc = Doc(file);
+            int section = doc.IndexOf(Marker(file, "### 文字列を読み込む（LoadStringAsync）\n", "### Loading strings (LoadStringAsync)\n"), System.StringComparison.Ordinal);
             Assert.That(section, Is.GreaterThanOrEqualTo(0), "LoadStringAsync の節がありません");
             int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
             int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
@@ -139,11 +147,12 @@ namespace UdonSharpPlus.Tests
                 + "\npublic string text;\nasync void Start() { text = await LoadText(); }\n}", "LoadStringAsync の例");
         }
 
-        [Test]
-        public void TheRequestSerializationAsyncExampleCompiles()
+        [TestCase("unitask.ja.md")]
+        [TestCase("unitask.md")]
+        public void TheRequestSerializationAsyncExampleCompiles(string file)
         {
-            string doc = Doc();
-            int section = doc.IndexOf("### 同期を待つ（RequestSerializationAsync）\n", System.StringComparison.Ordinal);
+            string doc = Doc(file);
+            int section = doc.IndexOf(Marker(file, "### 同期を待つ（RequestSerializationAsync）\n", "### Waiting for sync (RequestSerializationAsync)\n"), System.StringComparison.Ordinal);
             Assert.That(section, Is.GreaterThanOrEqualTo(0), "RequestSerializationAsync の節がありません");
             int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
             int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
@@ -153,11 +162,12 @@ namespace UdonSharpPlus.Tests
         }
 
         /// <summary>「CancellationToken」の節の、破棄とタイムアウトを組み合わせる例が、そのままコンパイルできる（#296）</summary>
-        [Test]
-        public void TheTimeoutExampleCompiles()
+        [TestCase("unitask.ja.md")]
+        [TestCase("unitask.md")]
+        public void TheTimeoutExampleCompiles(string file)
         {
-            string doc = Doc();
-            int section = doc.IndexOf("破棄とタイムアウトを組み合わせる例", System.StringComparison.Ordinal);
+            string doc = Doc(file);
+            int section = doc.IndexOf(Marker(file, "破棄とタイムアウトを組み合わせる例", "Example combining destruction and a timeout"), System.StringComparison.Ordinal);
             Assert.That(section, Is.GreaterThanOrEqualTo(0), "タイムアウトの例がありません");
             int start = doc.IndexOf("```csharp\n", section, System.StringComparison.Ordinal) + "```csharp\n".Length;
             int end = doc.IndexOf("\n```", start, System.StringComparison.Ordinal);
@@ -167,10 +177,11 @@ namespace UdonSharpPlus.Tests
                 + "\nvoid Start() { LoadWithTimeout().Forget(); }\n}", "タイムアウトの例");
         }
 
-        [Test]
-        public void TheFormsListedInTheDocAreInTheDoc()
+        [TestCase("unitask.ja.md")]
+        [TestCase("unitask.md")]
+        public void TheFormsListedInTheDocAreInTheDoc(string file)
         {
-            string doc = Doc();
+            string doc = Doc(file);
             foreach (string form in DocumentedForms)
                 Assert.That(doc, Does.Contain(form), "ドキュメントから消えました（このテストの一覧も直してください）");
         }

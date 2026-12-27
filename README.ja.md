@@ -90,7 +90,7 @@ public class Attacker : UdonSharpBehaviour
 }
 ```
 
-どの機能も、対応していない書き方はコンパイルエラーになります。何がどこまで書けるかは、[ドキュメント](Packages/com.pandanakami.udonsharpplus/Documentation~/README.md)を見てください。
+どの機能も、対応していない書き方はコンパイルエラーになります。何がどこまで書けるかは、[ドキュメント](Packages/com.pandanakami.udonsharpplus/Documentation~/README.ja.md)を見てください。
 
 ## 仕組み
 
@@ -98,7 +98,7 @@ public class Attacker : UdonSharpBehaviour
 
 UdonSharp（U#）のコンパイラは、C# のソースを構文解析して、Udon Assembly を生成します。UdonSharp Plus は Harmony を使って、その途中に「書き換え」の段（図のオレンジ）を差し込みます。そこで、インタフェース・普通のクラス・List などを、U# が扱える書き方（`object`、`object[]`、`DataList` など）に書き換えます。
 
-書き換えはエディタの中だけで行われます。VRChat クライアントの Udon VM が動かすのは、通常の Udon プログラムです。詳しくは[仕組み](Packages/com.pandanakami.udonsharpplus/Documentation~/how-it-works.md)を見てください。
+書き換えはエディタの中だけで行われます。VRChat クライアントの Udon VM が動かすのは、通常の Udon プログラムです。詳しくは[仕組み](Packages/com.pandanakami.udonsharpplus/Documentation~/how-it-works.ja.md)を見てください。
 
 ## 必要なもの
 
@@ -123,7 +123,7 @@ UdonSharp（U#）のコンパイラは、C# のソースを構文解析して、
 
 - どの機能も実験的です。思ったとおりに動かないときは、書き換え後のソース（プロジェクトの `Library/UdonSharpPlus/`）を見ると、何に書き換わったか分かります。
 - 対応していない VRChat SDK では、コンソールに `[UdonSharpPlus]` で始まる、UdonSharp の内部が変わっているため無効にした、というエラーが出ます。そのときは UdonSharp Plus を更新してください。
-- 本パッケージが出すエラー・警告・注意の文言は、既定では英語です。Project Settings > Udon Sharp Plus で日本語にできます。詳しいドキュメントは日本語です。
+- 本パッケージが出すエラー・警告・注意の文言は、既定では英語です。Project Settings > Udon Sharp Plus で日本語にできます。ドキュメントは、英語と日本語の両方があります。
 - コンパイルを速くするため、既定では、直したファイルと、それに関係するファイルだけを書き換えます（変更分だけのコンパイル。試験的）。直したのに反映されない、身に覚えのないエラーが出る、など、正しくコンパイルされないときは、Project Settings > Udon Sharp Plus の「変更分だけコンパイルする」をオフにしてください。メニューの Tools > UdonSharpPlus > Compile All (U# full compile) で、全部をコンパイルし直すこともできます。
 
 ## 対応予定

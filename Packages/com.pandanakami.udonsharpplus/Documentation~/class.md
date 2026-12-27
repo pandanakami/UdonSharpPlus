@@ -1,6 +1,8 @@
-# 普通のクラス（実験的）
+# Plain classes (experimental)
 
-UdonSharpBehaviour を継承しないクラス（このドキュメントでは「普通のクラス」と呼びます）を、UdonSharpBehaviour の中で使えます。
+English | [日本語](class.ja.md)
+
+You can use classes that do not inherit from UdonSharpBehaviour (called "plain classes" in this documentation) inside an UdonSharpBehaviour.
 
 ```csharp
 public class Bullet
@@ -16,55 +18,55 @@ public class Bullet
     public void Move(Vector3 d) { pos += d; }
 }
 
-// UdonSharpBehaviour の中
+// inside an UdonSharpBehaviour
 Bullet b = new Bullet(Vector3.zero);
 b.Move(Vector3.up);
 Bullet[] pool = new Bullet[8];
 ```
 
-インスタンスは `object[]`（先頭に型名、次に型番号、続けてフィールド）になり、コンストラクタやメソッドは、そのクラスを使う UdonSharpBehaviour ごとにコピーされます。状態は `object[]` の中にあるので、インスタンスを別の UdonSharpBehaviour に渡しても、同じインスタンスとして扱えます。
+An instance becomes an `object[]` (the type name first, then the type number, then the fields), and the constructors and methods are copied into each UdonSharpBehaviour that uses the class. The state lives in the `object[]`, so an instance passed to another UdonSharpBehaviour is still the same instance.
 
-普通のクラスは、どのファイルに何個書いても構いません。UdonSharpBehaviour と同じファイルにも書けます。ファイルの分け方に決まりがあるのは UdonSharpBehaviour だけで、UdonSharp と同じく、1 つのファイルに 1 つ、ファイル名と同じクラス名で書きます（インタフェースも普通のクラスと同じく、どこに書いても構いません）。
+You can write any number of plain classes in any file, including the same file as an UdonSharpBehaviour. Only UdonSharpBehaviours have rules about files: as in UdonSharp, one per file, with the class named after the file (interfaces, like plain classes, can be written anywhere).
 
-対応している書き方：
+What you can write:
 
-- インスタンスのフィールド（初期化子を含む）、コンストラクタ（オーバーロード、`this(...)` を含む）、インスタンスメソッド
-- プロパティ（自動実装と、本体付きの get/set）
-- static メソッド、拡張メソッド、static クラス、const。static メソッドは、メソッド名だけで List のメソッドに渡せます（`list.Find(IsOdd)`。[List / Dictionary](collections.md)）
-- クラスの配列、`foreach`
-- `is`、`as`、キャスト、`nameof`
-- 再帰（`[RecursiveMethod]` を付けたメソッド）
-- [インタフェース](interface.md)の実装。インタフェース経由の呼び出しは、型名を見てそのクラスのメソッドのコピーを呼びます。インタフェースを使う UdonSharpBehaviour には、それを実装するクラスのうち、UdonSharpBehaviour から使うもの（インスタンスを作るもの）全部のメソッドのコピーが入ります
-  - 実装する普通のクラスが 4 個以上なら、インスタンスの型番号で `switch` して振り分けます。UdonSharp はこの `switch` をジャンプテーブル（番号から飛び先を直接引く表）にするので、実装クラスがいくつあっても、どのクラスでも同じ速さで呼べます。型番号は同じインタフェースを実装するクラスの間で重ならないように振るので、ほとんどの場合 0〜256（ジャンプテーブルにできる範囲）に収まります。収まらないときと、実装クラスが 3 個以下のときは、型名を順に比べます
+- Instance fields (including initializers), constructors (including overloads and `this(...)`), and instance methods
+- Properties (auto-implemented, and get/set with bodies)
+- Static methods, extension methods, static classes, and const. A static method can be passed to List methods by its name alone (`list.Find(IsOdd)`; see [List / Dictionary](collections.md))
+- Arrays of classes, `foreach`
+- `is`, `as`, casts, `nameof`
+- Recursion (methods marked `[RecursiveMethod]`)
+- Implementing [interfaces](interface.md). A call through an interface looks at the type name and calls that class's copy of the method. An UdonSharpBehaviour that uses an interface gets copies of the methods of every implementing class that UdonSharpBehaviours use (create instances of)
+  - With 4 or more implementing plain classes, the call is dispatched with a `switch` on the instance's type number. UdonSharp turns this `switch` into a jump table (a table that looks up the jump target directly from the number), so every class is called equally fast however many implementing classes there are. Type numbers are assigned so that they do not overlap among classes implementing the same interface, so in most cases they fit in 0 to 256 (the range a jump table can cover). When they do not fit, and when there are 3 or fewer implementing classes, the type names are compared one by one
 
-未対応の書き方（そのクラスを UdonSharpBehaviour から使うとコンパイルエラーになります）：
+What you cannot write (compile errors when an UdonSharpBehaviour uses the class):
 
-- static フィールド・static の自動実装プロパティ（UdonSharp と同じく非対応）、static コンストラクタ、ファイナライザー（`~Bullet()`）
-- 継承、abstract クラス、入れ子のクラス。ScriptableObject・MonoBehaviour・Exception などを継承したクラスも、UdonSharpBehaviour から使うと「`'Settings' : ScriptableObject を継承したクラスは、UdonSharpBehaviour の中で使えません`」のエラーになります（UdonSharp も対応しておらず、そのままだと内部の例外になるため）
-- ユーザー定義の構造体（struct）。UdonSharp も対応していません。UdonSharpBehaviour から使うと「`'Point' : ユーザー定義の構造体は未対応です`」のエラーになります（UdonSharp のままだと内部の例外になり、原因が分かりにくいため）
-- record。UdonSharp も対応していません。UdonSharpBehaviour から使うと「`'Point' : record は未対応です。普通のクラス（class）にしてください`」のエラーになります。UdonSharpBehaviour から使わなければ、struct と同じく、中身は何を書いてもかまいません
-- インデクサー、イベント、`ToString` などの override（演算子のオーバーロードは使えます。[演算子のオーバーロード](operators.md)）
-- partial メソッド（`partial void OnHit();` と、別の宣言に書いたその実装）。UdonSharp も対応していません。「`'Item.OnHit' : partial メソッドは未対応です（UdonSharp も対応していません）。普通のメソッドにしてください`」のエラーになります。partial クラス（宣言を複数に分けること）は使えます
-- インスタンスのメソッドを、メソッド名だけで渡すこと（`list.Find(b.IsHit)`）。ラムダで書いてください（`list.Find(x => b.IsHit(x))`）
-- オブジェクト初期化子（`new Bullet { damage = 1 }`）、`?.`、型パターン（`x is Bullet b`）、`typeof(Bullet)`
-- `GetComponent<Bullet>()` などの GetComponent 系（普通のクラスはコンポーネントではなく、書き換えると実行時に例外で止まるため）
-- 普通のクラスの型のフィールドのシリアライズと同期（`[SerializeField]`、`[UdonSynced]`）。public フィールドもシリアライズされません
-- `[Serializable]` を付けた普通のクラス（とその配列）の型の、UdonSharpBehaviour の public フィールド（`public Settings settings = new Settings();`）。C# の側では Unity がシリアライズするので Inspector に出て編集できますが、Udon では Inspector の値は使われず、初期化子の値になります。「`'settings' : [Serializable] の普通のクラス Settings の型の public フィールドは、Inspector で設定しても Udon では使われません（初期化子の値になります）。[NonSerialized] を付けるか、Settings の [Serializable] を外してください`」のエラーになります。`[NonSerialized]`・`[HideInInspector]`（Inspector に出ないので編集できません）を付けたもの、private のものは使えます
-- フィールド・プロパティへの代入の値を式として使うこと（`x = b.damage = 1`）。複合代入とインクリメントの代入先に、メソッド呼び出しを書くこと（`Get().damage += 1`）
+- Static fields and static auto-implemented properties (not supported, as in UdonSharp), static constructors, finalizers (`~Bullet()`)
+- Inheritance, abstract classes, nested classes. A class derived from ScriptableObject, MonoBehaviour, Exception and so on gives the error "`'Settings' : A class derived from ScriptableObject cannot be used in an UdonSharpBehaviour`" when used from an UdonSharpBehaviour (UdonSharp does not support it either, and left as is it causes an internal exception)
+- User-defined structs. UdonSharp does not support them either. Used from an UdonSharpBehaviour, they give the error "`'Point' : User-defined structs are not supported`" (left to UdonSharp, they cause an internal exception whose cause is hard to see)
+- Records. UdonSharp does not support them either. Used from an UdonSharpBehaviour, they give the error "`'Point' : Records are not supported. Use a class instead`". If no UdonSharpBehaviour uses them, you can write anything inside them, as with structs
+- Indexers, events, and overrides such as `ToString` (operator overloading works; see [Operator overloading](operators.md))
+- Partial methods (`partial void OnHit();` with its implementation in another declaration). UdonSharp does not support them either. They give the error "`'Item.OnHit' : Partial methods are not supported (UdonSharp does not support them either). Use a normal method`". Partial classes (splitting a declaration into several parts) work
+- Passing an instance method by its name alone (`list.Find(b.IsHit)`). Write a lambda instead (`list.Find(x => b.IsHit(x))`)
+- Object initializers (`new Bullet { damage = 1 }`), `?.`, type patterns (`x is Bullet b`), `typeof(Bullet)`
+- `GetComponent<Bullet>()` and the other GetComponent methods (plain classes are not components, and the rewritten code would stop with an exception at run time)
+- Serializing and syncing fields of plain class types (`[SerializeField]`, `[UdonSynced]`). Public fields are not serialized either
+- Public fields of an UdonSharpBehaviour whose type is a plain class marked `[Serializable]` (or an array of one) (`public Settings settings = new Settings();`). On the C# side Unity serializes them, so they appear in the Inspector and can be edited, but Udon does not use the Inspector value; it gets the initializer's value. They give the error "`'settings' : A public field of the [Serializable] plain class type Settings can be set in the Inspector, but Udon does not use that value (it gets the initializer's value). Add [NonSerialized], or remove [Serializable] from Settings`". Ones marked `[NonSerialized]` or `[HideInInspector]` (they do not appear in the Inspector, so they cannot be edited), and private ones, are fine
+- Using the value of an assignment to a field or property as an expression (`x = b.damage = 1`). Writing a method call as the target of compound assignment or increment (`Get().damage += 1`)
 
-注意：
+Notes:
 
-- 値型のフィールドのメソッドで、そのフィールド自体を書き換えるもの（`b.pos.Normalize()` など）は、コピーに対して呼ばれるため反映されません。`b.pos = b.pos.normalized;` のように代入してください
-- 普通のクラスのメソッドの中で出たコンパイルエラーは、元のクラスのソースの位置（エラーになった式）に表示され、末尾にどのクラスのどのメンバーかが付きます。メッセージの中の式は書き換え後のもの（フィールド `path` が `((string)(__this)[2])`、型名が `global::` 付きの完全修飾になるなど）になります。同じクラスを複数の UdonSharpBehaviour で使っていても、同じエラーは 1 つにまとめます
+- A method of a value-type field that changes the field itself (`b.pos.Normalize()` and so on) is called on a copy, so the change is lost. Assign instead, as in `b.pos = b.pos.normalized;`
+- A compile error inside a method of a plain class is shown at the location in the original class's source (the expression that caused it), followed by which member of which class it is. The expression in the message is the rewritten one (the field `path` becomes `((string)(__this)[2])`, type names are fully qualified with `global::`, and so on). Even when several UdonSharpBehaviours use the same class, the same error is reported once
 
   ```
-  Saver.cs(10,42): Method is not exposed to Udon: 'global::System.IO.File.Exists(((string)(__this)[2]))'（クラス Saver のメソッド Exists の中）
+  Saver.cs(10,42): Method is not exposed to Udon: 'global::System.IO.File.Exists(((string)(__this)[2]))' (in method Exists of class Saver)
   ```
 
-- 普通のクラスのメソッドの中で起きた実行時例外（`Udon runtime exception detected!`）も、元のクラスのソースの位置（文の単位）に表示されます。表示の仕組みは UdonSharp のものなので、クライアントで確かめるときは、UdonSharp と同じく `--enable-udon-debug-logging` を付けて起動してください
-- null の変数のフィールド・メソッド・プロパティを使うと、C# と同じく実行時例外で止まります。止まる位置は次のとおりです
-  - フィールドの読み書き：使った行
-  - メソッド・本体付きのプロパティで、最初に必ずそのインスタンスのフィールドを読むもの（`=> v + 1` など）：そのメソッドの中の、フィールドを読む行
-  - それ以外のメソッド・プロパティ（`this` を使わないもの、`if` の中でだけ使うもの、ほかの処理のあとで使うものなど）：呼び出した行。呼び出しの前に null かを調べます（呼び出しごとに比較が 1 つ増えます）。呼び出す対象がメソッドの呼び出しの結果など（`Get().Pure()`）のときは、クラスの閉じ括弧の行になります
-  - インタフェース型の変数で呼んだとき：クラスの閉じ括弧の行（[インタフェース](interface.md)）
-- UdonSharpBehaviour から使われていないクラスは書き換えず、検査もしません（中身を空にして UdonSharp に渡すので、UdonSharp では使えない書き方も使えます。[U# と関係のないコード](README.md)）。ただし、UdonSharp でも使うインタフェースを実装するクラスは、インタフェースの呼び出しの振り分けに入るので、使われているクラスと同じに扱います
+- Runtime exceptions (`Udon runtime exception detected!`) inside methods of a plain class are also shown at the location in the original class's source (per statement). The display is UdonSharp's own mechanism, so when you check on the client, start it with `--enable-udon-debug-logging`, as with UdonSharp
+- Using a field, method or property of a variable that is null stops with a runtime exception, as in C#. Where it stops:
+  - Reading or writing a field: the line where it is used
+  - Methods and properties with bodies that always read a field of the instance first (`=> v + 1` and so on): the line in that method that reads the field
+  - Other methods and properties (ones that do not use `this`, use it only inside an `if`, use it after other work, and so on): the calling line. The value is checked for null before the call (one more comparison per call). When the receiver is the result of a method call or similar (`Get().Pure()`), it is the line of the class's closing brace
+  - When called through a variable of an interface type: the line of the class's closing brace ([Interfaces](interface.md))
+- Classes that no UdonSharpBehaviour uses are neither rewritten nor checked (their contents are emptied before they are handed to UdonSharp, so you can also use C# that UdonSharp does not support; see "Code unrelated to U#" in [General notes](README.md#general-notes)). However, classes that implement an interface also used in UdonSharp are part of the dispatch of interface calls, so they are handled like classes in use

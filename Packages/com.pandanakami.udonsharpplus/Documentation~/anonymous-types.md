@@ -1,47 +1,49 @@
-# 匿名型（実験的）
+# Anonymous types (experimental)
 
-匿名型（`new { Name = "a", Score = 1 }`）を、UdonSharpBehaviour と普通のクラスの中で使えます（UdonSharp 自体は対応していません）。
+English | [日本語](anonymous-types.ja.md)
+
+You can use anonymous types (`new { Name = "a", Score = 1 }`) inside UdonSharpBehaviours and plain classes (UdonSharp itself does not support them).
 
 ```csharp
 var p = new { Name = "bob", Score = 3 };
 int s = p.Score + 1;
-var q = new { item.Name, item.Hp };                  // メンバー名の省略
-var n = new { A = 1, Inner = new { B = "x" } };      // 入れ子
-var top = _scores.Select(x => new { Id = x, Sq = x * x }).Where(a => a.Sq > 4).ToList();   // LINQ の射影
+var q = new { item.Name, item.Hp };                  // member names inferred
+var n = new { A = 1, Inner = new { B = "x" } };      // nested
+var top = _scores.Select(x => new { Id = x, Sq = x * x }).Where(a => a.Sq > 4).ToList();   // LINQ projection
 Debug.Log(p.ToString());                              // { Name = bob, Score = 3 }
 ```
 
-対応している書き方：
+What you can write:
 
-- `new { ... }` を `var` で受ける・メンバーを読む・ラムダの戻り値にする・入れ子にする・メンバー名を省略する（`new { x.Name }`、フィールド・変数も）。同じ名前・型・並びなら同じ型で、`cond ? new { A = 1 } : new { A = 2 }` のように混ぜて使えます
-- 匿名型の配列（`new[] { new { K = "a" }, new { K = "b" } }`）・LINQ の射影（`Select(x => new { ... })`）・匿名型の `List`（`var` で受けたもの）
-- 匿名型のリスト（`var` で受けた `List`）：`foreach`・`for`、`Add`・`Insert`・`RemoveAt`・`RemoveAll`・`Sort`・`Reverse`・`GetRange`、インデクサー、`Find`・`FindIndex`・`Exists`、LINQ（`Where`・`Select`・`OrderBy`・`ThenBy`・`Skip`・`Take`・`First`・`Last`・`Any`・`Count`・`Sum`・`Max`・`ToArray`・`ToDictionary` など）が、普通のクラスのリストと同じに使えます。`ToList()` の結果は、`var` に入れて使います（フィールドや引数の型には書けません。C# も同じです）
-- 匿名型のリストの `Contains`・`IndexOf`・`LastIndexOf`・`Remove`、LINQ の `Contains`・`Distinct` は、C# と同じく値（`Equals`）で比べます（null どうしは等しい）。LINQ の `Contains`・`Distinct` は、C# と同じく、必要な分だけ前のメソッドを進めます。範囲の合わない `IndexOf`・`LastIndexOf` は、C# と同じく、呼んだ行で実行時例外になります
-- ラムダ・匿名メソッド・ローカル関数・クロージャの中で使う（キャプチャした変数に入れて読む）。普通のクラスの中でも作って使えます
-- ジェネリックメソッドの型引数にする（`Id(new { A = 1 })`）、ジェネリッククラスの中で型引数をメンバーにする（`new { value }`。型引数ごとに別の型になります）
-- `ToString()`、文字列の連結（`"x" + p`、`s += p`）・補間（`$"{p}"`）：C# と同じ `{ Name = bob, Score = 3 }` の形になります。メンバーが数値・bool・char・string・外部の構造体（`Vector3` など）・匿名型のときだけ使えます
-- `Equals`：C# と同じく、メンバーごとに値で比べます（普通のクラスのメンバーは参照で比べます）。`==`・`!=` は、C# と同じ参照の比較です
-- initializer は C# と同じく、左から 1 回ずつ評価します（`new { A = Next(), B = Next() }`）。作った時点の値を持ち（値型のローカル変数をあとで変えても、匿名型は変わりません）、普通のクラス・配列などの参照型のメンバーは、作ったあとの変更が見えます
-- メンバーの名前に、キーワード（`@class`）・日本語（`名前`）も使えます。`ToString` には元の名前が出ます
-- 型の同一性は C# と同じです。名前・型・並びのどれかが違えば別の型で、`Equals` は値が同じでも false になります
-- null の匿名型（`cond ? new { A = 1 } : null`）は、メンバーの読み出し・`ToString()`・`Equals` が、C# と同じく呼んだ行で実行時例外で止まります。文字列の連結・補間では、空の文字列になります
+- Receiving `new { ... }` with `var`, reading members, returning one from a lambda, nesting, and inferred member names (`new { x.Name }`, and fields and variables too). The same names, types and order make the same type, so you can mix them, as in `cond ? new { A = 1 } : new { A = 2 }`
+- Arrays of anonymous types (`new[] { new { K = "a" }, new { K = "b" } }`), LINQ projections (`Select(x => new { ... })`), and `List`s of anonymous types (received with `var`)
+- Lists of anonymous types (a `List` received with `var`): `foreach`, `for`, `Add`, `Insert`, `RemoveAt`, `RemoveAll`, `Sort`, `Reverse`, `GetRange`, the indexer, `Find`, `FindIndex`, `Exists`, and LINQ (`Where`, `Select`, `OrderBy`, `ThenBy`, `Skip`, `Take`, `First`, `Last`, `Any`, `Count`, `Sum`, `Max`, `ToArray`, `ToDictionary` and so on) work the same as on lists of plain classes. Put the result of `ToList()` in a `var` (it cannot be written as the type of a field or parameter; the same is true in C#)
+- `Contains`, `IndexOf`, `LastIndexOf` and `Remove` on lists of anonymous types, and LINQ's `Contains` and `Distinct`, compare by value (`Equals`), as in C# (two nulls are equal). LINQ's `Contains` and `Distinct` advance the earlier methods only as far as needed, as in C#. `IndexOf` and `LastIndexOf` with an out-of-range range throw a runtime exception at the calling line, as in C#
+- Use inside lambdas, anonymous methods, local functions and closures (putting one in a captured variable and reading it). They can also be created and used inside plain classes
+- Using one as the type argument of a generic method (`Id(new { A = 1 })`), and making a type parameter a member inside a generic class (`new { value }`; each type argument gives a different type)
+- `ToString()`, string concatenation (`"x" + p`, `s += p`) and interpolation (`$"{p}"`): they give the same `{ Name = bob, Score = 3 }` form as C#. This works only when the members are numbers, bool, char, string, external structs (`Vector3` and so on) or anonymous types
+- `Equals`: compares member by member by value, as in C# (members that are plain classes are compared by reference). `==` and `!=` are reference comparisons, as in C#
+- Initializers are evaluated once each, from left to right, as in C# (`new { A = Next(), B = Next() }`). The object holds the values from when it was created (changing a value-type local variable later does not change the anonymous object), and for members of reference types such as plain classes and arrays, changes made after creation are visible
+- Member names can be keywords (`@class`) or Japanese (`名前`). `ToString` shows the original name
+- Type identity is the same as in C#. If any of the names, types or order differ, it is a different type, and `Equals` is false even when the values are the same
+- With a null anonymous object (`cond ? new { A = 1 } : null`), reading a member, `ToString()` and `Equals` stop with a runtime exception at the calling line, as in C#. In string concatenation and interpolation it becomes an empty string
 
-未対応の書き方（コンパイルエラーになります）：
+What you cannot write (compile errors):
 
-| 書き方 | 代わりの書き方 |
+| Form | Instead |
 |---|---|
-| `object`・インタフェースとして使う（`Debug.Log(p)`、`object o = p;`、`string.Format("{0}", p)`） | `Debug.Log(p.ToString())` のように、`ToString()` か、メンバーを渡してください |
-| `GetHashCode()`・`GetType()` | — |
-| 型引数が匿名型になるジェネリックメソッドの中の `list.Contains(x)`・`IndexOf`・`Remove`・`Distinct` など（参照の比較になるため）、メンバーがデリゲートの匿名型のリストの `Contains` など | 匿名型のリストに直接呼ぶか、`Exists`・`FindIndex`・`Any` などのラムダで比べてください |
-| 匿名型をキーにする `ToDictionary`（`ToDictionary(e => e)`。C# はキーを値で比べるが、ここでは参照の比較になるため）。匿名型を値にするのは使えます（`ToDictionary(e => e.Id)`） | キーは、数値・string などのメンバーにしてください |
-| `ToString`・文字列の連結に、メンバーが普通のクラス・インタフェース・配列・`enum`・デリゲートの匿名型を使う | メンバーを数値・string などにするか、メンバーを個別に文字列にしてください |
-| `Equals` に、メンバーがデリゲートの匿名型を使う | — |
-| 型引数を使う匿名型を、型引数の決まらない場所（使われないジェネリックなど）で使う | — |
+| Using one as `object` or an interface (`Debug.Log(p)`, `object o = p;`, `string.Format("{0}", p)`) | Pass `ToString()` or the members, as in `Debug.Log(p.ToString())` |
+| `GetHashCode()`, `GetType()` | — |
+| `list.Contains(x)`, `IndexOf`, `Remove`, `Distinct` and so on inside a generic method whose type argument is an anonymous type (they would become reference comparisons), and `Contains` and so on for lists of anonymous types whose members are delegates | Call them on the list of the anonymous type directly, or compare in a lambda with `Exists`, `FindIndex`, `Any` and so on |
+| `ToDictionary` with an anonymous type as the key (`ToDictionary(e => e)`; C# compares keys by value, but here it would be a reference comparison). An anonymous type as the value is fine (`ToDictionary(e => e.Id)`) | Use a member such as a number or string as the key |
+| `ToString` or string concatenation with anonymous types whose members are plain classes, interfaces, arrays, `enum`s or delegates | Make the members numbers, strings and so on, or turn the members into strings one by one |
+| `Equals` with anonymous types whose members are delegates | — |
+| Anonymous types that use a type parameter, in places where the type argument is not decided (unused generics and so on) | — |
 
-仕組み：
+How it works:
 
-- 匿名型は、メンバーの並び（名前と型）ごとに、普通のクラスになります（`__Anon_0` など）。`new { Name = "a", Score = 1 }` は `new __Anon_0("a", 1)` になり、あとは[普通のクラス](class.md)と同じに扱います（インスタンスは `object[]`、メソッドは使う UdonSharpBehaviour にコピーされます）。クラスは、最初に使ったファイルの最後に、1 行で置きます
-- 普通のクラスは `ToString`・`Equals` を override できないので、`p.ToString()` は `p.__ToString()`、`p.Equals(q)` は `p.__Equals(q)`、`"x" + p` は `__Anon_0.__Str(p)` に書き換えます
-- 匿名型のリストの `Contains` などは、生成するクラスの static メソッドの呼び出しにします（`list.Contains(x)` → `__Anon_0.__Contains(list, x)`。中で `Equals` と同じ比べ方をします）。使っているものだけを生成します。LINQ の `Contains`・`Distinct` は、LINQ のメソッドのまま、値の比較を呼ぶ形にします
-- 匿名型は、ジェネリクスの前（`Id(new { A = 1 })` のため）と、ジェネリクスのコピーのあと（型引数を使うもの）の 2 回、書き換えます
-- 書き換え後のソースは、`Library/UdonSharpPlus/` で見られます
+- Each list of members (names and types) becomes a plain class (`__Anon_0` and so on). `new { Name = "a", Score = 1 }` becomes `new __Anon_0("a", 1)`, and from there it is handled like a [plain class](class.md) (instances are `object[]`, and methods are copied into each UdonSharpBehaviour that uses them). The class is placed on one line at the end of the first file that uses it
+- Plain classes cannot override `ToString` and `Equals`, so `p.ToString()` is rewritten to `p.__ToString()`, `p.Equals(q)` to `p.__Equals(q)`, and `"x" + p` to `__Anon_0.__Str(p)`
+- `Contains` and so on for lists of anonymous types become calls to static methods of the generated class (`list.Contains(x)` → `__Anon_0.__Contains(list, x)`, which compares the same way as `Equals`). Only the ones in use are generated. LINQ's `Contains` and `Distinct` stay LINQ methods and call the value comparison
+- Anonymous types are rewritten twice: before generics (for `Id(new { A = 1 })`) and after the generic copies are made (for ones that use type parameters)
+- The rewritten source can be seen in `Library/UdonSharpPlus/`

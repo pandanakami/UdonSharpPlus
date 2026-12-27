@@ -69,7 +69,7 @@ namespace UdonSharpPlus.Tests
                     "using System.Collections.Generic; using System.Linq; using UdonSharp;\npublic class Use : UdonSharpBehaviour { List<int> l = new List<int>(); void Start() { var q = l.Where(x => x > 0); } }"));
                 string notice = r.Logs.Single(l => l.Contains(": USP001: "));
                 Assert.That(notice, Does.Contain(": USP001: A LINQ result is kept in a variable."));
-                Assert.That(notice, Does.EndWith("(see collections.md; you can turn this off in Project Settings > Udon Sharp Plus)"));
+                Assert.That(notice, Does.EndWith("(see \"LINQ\" in collections.md; you can turn this off in Project Settings > Udon Sharp Plus)"));
                 Assert.That(Japanese.IsMatch(notice), Is.False, notice);
             }
             finally

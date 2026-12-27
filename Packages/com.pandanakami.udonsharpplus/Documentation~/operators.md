@@ -1,6 +1,8 @@
-# 演算子のオーバーロード（実験的）
+# Operator overloading (experimental)
 
-普通のクラスと UdonSharpBehaviour に、演算子（`operator +` など）と変換（`implicit operator` / `explicit operator`）を宣言して使えます（UdonSharp 自体は対応しておらず、UdonSharpBehaviour に宣言すると、それだけで内部の例外になります）。
+English | [日本語](operators.ja.md)
+
+You can declare and use operators (`operator +` and so on) and conversions (`implicit operator` / `explicit operator`) in plain classes and UdonSharpBehaviours (UdonSharp itself does not support them, and declaring one in an UdonSharpBehaviour alone causes an internal exception).
 
 ```csharp
 public class Vec
@@ -18,43 +20,43 @@ public class Vec
     public static explicit operator int(Vec v) => v.x + v.y;
 }
 
-// UdonSharpBehaviour の中
+// inside an UdonSharpBehaviour
 Vec p = new Vec(1, 2) + new Vec(3, 4);   // (4, 6)
-p += 1;                                  // 暗黙の変換で (1, 1) を足す → (5, 7)
+p += 1;                                  // adds (1, 1) through the implicit conversion → (5, 7)
 p *= 2;                                  // (10, 14)
 ++p;                                     // (11, 15)
 bool same = p == new Vec(11, 15);
 int n = (int)p;
 ```
 
-対応している書き方：
+What you can write:
 
-- 2 項の演算子（`+` `-` `*` `/` `%` `&` `|` `^` `<<` `>>` `==` `!=` `<` `>` `<=` `>=`）、単項の演算子（`+` `-` `!` `~` `++` `--`）、暗黙・明示の変換。左右の型が違うもの（`Vec * int` と `int * Vec`）、オーバーロードも使えます
-- 使う場所：式の中、引数・戻り値・初期化子（`Vec v = 3;`、`Vec[] vs = { 1, 2 };`）、三項演算子、`foreach` の変数の型への変換（`foreach (Vec v in ints)`）、複合代入（`a += b`）、前置・後置の `++`／`--`（後置は文として書いたとき）、ラムダ・LINQ（`list.Aggregate((p, q) => p + q)`）、タプルの `==`（要素の `==` に使われます）、匿名型のメンバー
-- 複合代入・`++`／`--` の代入先：ローカル変数・引数・フィールド・プロパティ（普通のクラスのものも）、配列・`List` の要素（添字が変数か定数のもの）
-- ジェネリッククラスの演算子・変換（`OpBox<T>`。型引数ごとのコピーの中で使えます）
-- UdonSharpBehaviour の演算子・変換。別の UdonSharpBehaviour からも使えます（`peer + 1`、`(int)peer`）。UdonSharpBehaviour は `new` できないので、戻り値は値か、すでにある参照になります
+- Binary operators (`+` `-` `*` `/` `%` `&` `|` `^` `<<` `>>` `==` `!=` `<` `>` `<=` `>=`), unary operators (`+` `-` `!` `~` `++` `--`), and implicit and explicit conversions. Operands of different types (`Vec * int` and `int * Vec`) and overloads work too
+- Where they can be used: inside expressions, arguments, return values and initializers (`Vec v = 3;`, `Vec[] vs = { 1, 2 };`), conditional operators, conversion to the type of a `foreach` variable (`foreach (Vec v in ints)`), compound assignment (`a += b`), prefix and postfix `++` / `--` (postfix when written as a statement), lambdas and LINQ (`list.Aggregate((p, q) => p + q)`), tuple `==` (used for the `==` of the elements), and members of anonymous types
+- Targets of compound assignment and `++` / `--`: local variables, parameters, fields and properties (including those of plain classes), and elements of arrays and `List`s (with a variable or constant index)
+- Operators and conversions of generic classes (`OpBox<T>`; they can be used inside the copy made for each type argument)
+- Operators and conversions of UdonSharpBehaviours. They can be used from other UdonSharpBehaviours too (`peer + 1`, `(int)peer`). UdonSharpBehaviours cannot be created with `new`, so the return value is a value or an existing reference
 
-未対応の書き方（コンパイルエラーになります）：
+What you cannot write (compile errors):
 
-| 書き方 | 代わりの書き方 |
+| Form | Instead |
 |---|---|
-| `true` / `false` 演算子と、それを使う `&&`／`||`（ユーザー定義の `&`／`|` と組み合わせるもの） | `bool` を返すメソッドかプロパティにしてください |
-| 後置の `++`／`--` の値を使う（`var y = x++;`） | 前置にする（`var y = ++x;`）か、文にしてください |
-| 複合代入・`++`／`--` の代入先にメソッドの呼び出しなどを書く（`arr[Next()] += v`、`Get().pos += v`） | 変数に入れてから使ってください |
-| UdonSharpBehaviour の `==`／`!=` | 比べるメソッドにしてください（UnityEngine.Object の比較（破棄したものを null とみなす）を置き換えてしまうため） |
-| UdonSharpBehaviour の型への変換（`explicit operator Peer(int v)`） | static メソッドにしてください（UdonSharpBehaviour のキャストと区別できないため） |
+| The `true` / `false` operators, and `&&` / `||` that use them (combined with user-defined `&` / `|`) | Use a method or property that returns `bool` |
+| Using the value of a postfix `++` / `--` (`var y = x++;`) | Use the prefix form (`var y = ++x;`) or write it as a statement |
+| A method call or similar as the target of compound assignment or `++` / `--` (`arr[Next()] += v`, `Get().pos += v`) | Put it in a variable first |
+| `==` / `!=` on an UdonSharpBehaviour | Use a comparison method (it would replace the UnityEngine.Object comparison, which treats destroyed objects as null) |
+| Conversions to an UdonSharpBehaviour type (`explicit operator Peer(int v)`) | Use a static method (it cannot be told apart from a cast of an UdonSharpBehaviour) |
 
-注意：
+Notes:
 
-- `==` を宣言しても、`List` の `Contains`・`IndexOf`・`Remove` は、C# と同じく `Equals` で比べます（普通のクラスの `Equals` の override は未対応なので、参照の比較になります）
-- `==` の中で `a == null` と書くと、C# と同じく、自分の `==` を呼びます。null との比較は、`(object)a == null` と書いてください
-- 書き換えたメソッドの名前（`op_Addition__Vec__Vec` など）を、同じクラスのほかのメンバーに使うとエラーになります
-- 演算子の中で出たコンパイルエラー・実行時例外は、元の演算子の宣言の位置に出ます。普通のクラスの演算子の中のコンパイルエラーには、「（クラス Vec の演算子 + の中）」のような補足が付きます
+- Even if you declare `==`, `List`'s `Contains`, `IndexOf` and `Remove` compare with `Equals`, as in C# (overriding `Equals` in plain classes is not supported, so it is a reference comparison)
+- Writing `a == null` inside `==` calls your own `==`, as in C#. Compare with null by writing `(object)a == null`
+- Using the names of the rewritten methods (`op_Addition__Vec__Vec` and so on) for other members of the same class is an error
+- Compile errors and runtime exceptions inside an operator are reported at the original operator declaration. Compile errors inside operators of plain classes get a note like " (in operator + of class Vec)"
 
-仕組み：
+How it works:
 
-- 演算子の宣言は、名前の付いた普通の static メソッドになります（`operator +(Vec a, Vec b)` → `op_Addition__Vec__Vec`、`implicit operator Vec(int v)` → `op_Implicit__int__to_Vec`）。使う側の式（`a + b`、暗黙の変換の `3` など）は、そのメソッドの呼び出し（`Vec.op_Addition__Vec__Vec(a, b)`）に、`a += b` は `a = Vec.op_Addition__Vec__Vec(a, b)` になります
-- どの演算子・変換が使われるかは、C# のコンパイラと同じ規則（Roslyn の意味解析）で決めます
-- あとは、普通のクラスなら[普通のクラス](class.md)の static メソッドと同じに（使う UdonSharpBehaviour にコピーされます）、UdonSharpBehaviour なら static メソッドの呼び出しとして扱います
-- 書き換え後のソースは、`Library/UdonSharpPlus/` で見られます
+- Operator declarations become regular static methods with names (`operator +(Vec a, Vec b)` → `op_Addition__Vec__Vec`, `implicit operator Vec(int v)` → `op_Implicit__int__to_Vec`). The expressions that use them (`a + b`, the `3` of an implicit conversion and so on) become calls to those methods (`Vec.op_Addition__Vec__Vec(a, b)`), and `a += b` becomes `a = Vec.op_Addition__Vec__Vec(a, b)`
+- Which operator or conversion is used is decided by the same rules as the C# compiler (Roslyn's semantic analysis)
+- After that, for plain classes they are handled like the static methods of [plain classes](class.md) (copied into each UdonSharpBehaviour that uses them), and for UdonSharpBehaviours as calls to static methods
+- The rewritten source can be seen in `Library/UdonSharpPlus/`

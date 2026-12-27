@@ -1,6 +1,8 @@
-# インタフェース（実験的）
+# Interfaces (experimental)
 
-UdonSharpBehaviour で、ユーザー定義のインタフェースを実装・利用できます。
+English | [日本語](interface.ja.md)
+
+You can implement and use your own interfaces in UdonSharpBehaviours.
 
 ```csharp
 public interface IDamageable
@@ -13,82 +15,82 @@ public class Enemy : UdonSharpBehaviour, IDamageable
     public int Damage(int amount, string attacker) { ... }
 }
 
-// 呼び出し側
+// caller
 if (target is IDamageable)
 {
     int remain = ((IDamageable)target).Damage(10, name);
 }
 ```
 
-対応している書き方：
+What you can write:
 
-- インタフェース型の引数、ローカル変数、配列、`foreach`
-- メソッドの呼び出し（戻り値ありとなしの両方）
-- `is`、`as`、キャスト
-- `[NetworkCallable]` の実装メソッド（ローカル呼び出しと、`SendCustomNetworkEvent` でのネットワーク越しの呼び出しの両方）
-- [普通のクラス](class.md)による実装。UdonSharpBehaviour による実装と混ぜて、同じインタフェース型の変数や配列に入れられます
-- UdonSharpBehaviour の継承との組み合わせ。abstract な基底クラスでインタフェースを実装し、派生クラスのインスタンスをインタフェース経由で呼べます。基底の virtual メソッドを派生クラスで override すると、インタフェース経由の呼び出しも override の方に届きます。ただし、UdonSharp の制限で `[NetworkCallable]` のメソッドは virtual にできません（`Network callable method 'Receive' cannot be virtual.`）
-- MonoBehaviour など、UdonSharpBehaviour と普通のクラス以外のクラスによる実装。本パッケージはそのクラスに手を入れないので、普通の Unity の C# として使えます（UdonSharpBehaviour から、そのクラスのインスタンスをインタフェース経由で呼ぶことはできません）
+- Parameters, local variables and arrays of interface types, `foreach`
+- Method calls (with and without return values)
+- `is`, `as`, casts
+- `[NetworkCallable]` implementation methods (both local calls and calls over the network with `SendCustomNetworkEvent`)
+- Implementation by [plain classes](class.md). They can be mixed with implementations by UdonSharpBehaviours in the same variable or array of the interface type
+- Combination with UdonSharpBehaviour inheritance. An abstract base class can implement the interface, and instances of derived classes can be called through the interface. When a derived class overrides a virtual method of the base, calls through the interface reach the override as well. However, because of a limitation of UdonSharp, `[NetworkCallable]` methods cannot be virtual (`Network callable method 'Receive' cannot be virtual.`)
+- Implementation by classes other than UdonSharpBehaviours and plain classes, such as MonoBehaviours. This package does not touch those classes, so they can be used as regular Unity C# (an UdonSharpBehaviour cannot call instances of such a class through the interface)
 
-インタフェース型の変数は、`object` として扱われます（中身は UdonSharpBehaviour か、普通のクラスのインスタンス）。そのため `x != null` は、普通の C# のインタフェースと同じく参照の比較になり、Unity の比較（破棄済みのオブジェクトを null とみなす）にはなりません。
+Variables of an interface type are handled as `object` (holding an UdonSharpBehaviour or an instance of a plain class). Because of this, `x != null` is a reference comparison, as with interfaces in regular C#, and not Unity's comparison (which treats destroyed objects as null).
 
-null のインタフェース型の変数でメソッドを呼ぶと、C# と同じく実行時例外で止まります（止まる前に、ほかの処理は走りません）。ただし、例外の位置（`Udon runtime exception detected!`）は呼び出した行ではなく、その UdonSharpBehaviour のクラスの閉じ括弧の行になります。呼び出しは、閉じ括弧の行に生成した振り分けのメソッドを通り、その中で止まるためです（呼び出した行にするには呼び出しのたびに確認が要るので、しません）。位置が閉じ括弧の行のときは、null のインタフェース型の変数の呼び出しを疑ってください。
+Calling a method on an interface-type variable that is null stops with a runtime exception, as in C# (nothing else runs before it stops). However, the location of the exception (`Udon runtime exception detected!`) is not the calling line but the line of the closing brace of that UdonSharpBehaviour's class. The call goes through a dispatch method generated on the line of the closing brace, and stops inside it (pointing at the calling line would need a check on every call, so this is not done). When the location is the line of a closing brace, suspect a call on a null interface-type variable.
 
-## メソッド名とオーバーロード
+## Method names and overloads
 
-インタフェース実装メソッドは、Udon 上でも元の名前（`Receive`）のままです。`SendCustomEvent` や `SendCustomNetworkEvent` には、`nameof(...)`、文字列リテラル、変数のどれで名前を渡しても届きます。受け手の型が `UdonSharpBehaviour` や `IUdonEventReceiver` でも同じです。
+Interface implementation methods keep their original name (`Receive`) in Udon. With `SendCustomEvent` and `SendCustomNetworkEvent`, the call arrives whether you pass the name with `nameof(...)`, a string literal or a variable. The same is true when the receiver's type is `UdonSharpBehaviour` or `IUdonEventReceiver`.
 
 ```csharp
-// インタフェース型から呼ぶときは UdonSharpBehaviour にキャストする
+// cast to UdonSharpBehaviour when calling from an interface type
 ((UdonSharpBehaviour)receiver).SendCustomNetworkEvent(NetworkEventTarget.All, nameof(INetworkReceiver.Receive), 1, "a");
 enemy.SendCustomNetworkEvent(NetworkEventTarget.All, "Receive", 1, "a");
 ((IUdonEventReceiver)enemy).SendCustomNetworkEvent(NetworkEventTarget.All, "Receive", 1, "a");
 ```
 
-その代わり、UdonSharp が `[NetworkCallable]` に課しているのと同じく、インタフェース実装メソッドはオーバーロードできません。次の書き方はコンパイルエラーになります。
+In return, interface implementation methods cannot be overloaded, the same restriction UdonSharp puts on `[NetworkCallable]`. The following are compile errors:
 
-- インタフェース実装メソッドと同じ名前のメソッドを、同じクラス（基底の UdonSharpBehaviour を含む）に置く。引数のないメソッドも含みます
-- インタフェースの中でメソッドをオーバーロードする（`void Fire(int)` と `void Fire(int, float)`）
-- 同じ名前で引数の違うメソッドを持つ 2 つのインタフェースを、1 つのクラスで実装する。引数まで同じなら、1 つのメソッドで両方を実装できます
+- A method with the same name as an interface implementation method in the same class (including a base UdonSharpBehaviour). This includes methods without parameters
+- Overloading a method inside an interface (`void Fire(int)` and `void Fire(int, float)`)
+- Implementing, in one class, two interfaces that have methods with the same name and different parameters. If the parameters are the same too, one method can implement both
 
-`[NetworkCallable]` のそのほかの制約（戻り値なし、など）も、インタフェース実装メソッドにそのまま掛かります。
+The other restrictions of `[NetworkCallable]` (no return value and so on) also apply to interface implementation methods as they are.
 
 <details>
-<summary>背景：UdonSharp のメソッド名の扱い</summary>
+<summary>Background: how UdonSharp handles method names</summary>
 
-- UdonSharp は、引数のあるメソッドを、オーバーロードがなくても `__0_Receive` のような名前に改名します。数字はクラスの中で同じ名前が宣言された順に振られるので、メソッドを足したり並べ替えたりすると変わります。引数も `__0_value__param` のように改名されます
-- 改名されないのは、引数のないメソッドと `[NetworkCallable]` のメソッドだけです
-- UdonSharp 同士の普通の呼び出し `obj.Receive(1, "a")` は、コンパイル時に相手の型がわかるので、`obj.SetProgramVariable("__0_value__param", 1)` … `obj.SendCustomEvent("__0_Receive")` に置き換えられます。そのため、`SendCustomEvent("Receive")` を直接呼んでも、引数のあるメソッドには届きません。`SendCustomEvent` で直接呼べるのは、引数のない public メソッドです
-- `[NetworkCallable]` のメソッドは改名されず、`SendCustomNetworkEvent(…, "Receive", p0, p1)` のように元の名前と引数で呼べます。名前を 1 つに決めるため、同じ名前のメソッドとの共存は禁止されています（`Duplicate network callable method name 'Receive'. Overloading of any kind is not supported.`）
-- インタフェース経由の呼び出しでは、相手のクラスがコンパイル時にわからないため、どの実装クラスでも同じ名前である必要があります。本パッケージは `[NetworkCallable]` と同じ考え方で、インタフェース実装メソッドの名前を元の名前に揃え、オーバーロードを禁止しています。引数と戻り値の変数名は、実装側で引数名が違っても揃うよう、位置で決めた名前（`Receive__int__string__p0`、`Receive__int__string__ret`）にします
+- UdonSharp renames methods that have parameters to names like `__0_Receive`, even when there is no overload. The number is assigned in the order methods with the same name are declared in the class, so it changes when you add or reorder methods. Parameters are renamed too, as in `__0_value__param`
+- Only methods without parameters and `[NetworkCallable]` methods are not renamed
+- A regular call between UdonSharp behaviours, `obj.Receive(1, "a")`, knows the target type at compile time, so it is replaced with `obj.SetProgramVariable("__0_value__param", 1)` … `obj.SendCustomEvent("__0_Receive")`. Because of this, calling `SendCustomEvent("Receive")` directly does not reach a method that has parameters. What `SendCustomEvent` can call directly is public methods without parameters
+- `[NetworkCallable]` methods are not renamed, and can be called with their original name and arguments, as in `SendCustomNetworkEvent(…, "Receive", p0, p1)`. To keep the name unique, methods with the same name are not allowed next to them (`Duplicate network callable method name 'Receive'. Overloading of any kind is not supported.`)
+- A call through an interface does not know the target class at compile time, so the name must be the same in every implementing class. In the same spirit as `[NetworkCallable]`, this package keeps the original names of interface implementation methods and does not allow overloads. The variable names for parameters and return values are decided by position (`Receive__int__string__p0`, `Receive__int__string__ret`), so they match even when the implementations use different parameter names
 
 </details>
 
-未対応の書き方を使うと、コンパイルエラーになります（インタフェースのプロパティとイベントだけは警告を出して無視します）。
+Using a form that is not supported is a compile error (only interface properties and events get a warning and are ignored).
 
-未対応の書き方：
+What you cannot write:
 
-- インタフェースのプロパティとイベント
-- `?.` での呼び出し
-- ref/out/in/params 引数、ジェネリックメソッド
-- 明示的インタフェース実装
-- インタフェース型（とその配列）のフィールドの、シリアライズと同期（`[SerializeField]`、`[UdonSynced]`）。「`'target' : インタフェース型のフィールドは、シリアライズ・同期できません（…）`」のエラーになります。Inspector で設定したいときは、`UdonSharpBehaviour` 型で受けてキャストしてください
+- Interface properties and events
+- Calls with `?.`
+- ref / out / in / params parameters, generic methods
+- Explicit interface implementation
+- Serializing and syncing fields of interface types (and arrays of them) (`[SerializeField]`, `[UdonSynced]`). They give the error "`'target' : Fields of an interface type cannot be serialized or synced (…)`". To set one in the Inspector, receive it as `UdonSharpBehaviour` and cast it
 
   ```csharp
-  [SerializeField] private UdonSharpBehaviour target;   // Inspector で設定する
+  [SerializeField] private UdonSharpBehaviour target;   // set in the Inspector
   IDamageable d = (IDamageable)target;
   ```
 
-  public フィールドはエラーにしませんが、シリアライズされず、Inspector にも出ません（コードで代入して使う分には使えます）。配列も、C# と同じく null で始まります
-- `GetComponent<IFoo>()` などの GetComponent 系（`GetComponents`・`GetComponentInChildren`・`GetComponentInParent` など、GameObject から呼ぶものも）。インタフェース型は `object` に書き換わるので、そのままだと実行時に例外で止まります。[普通のクラス](class.md)の型も同じです。次のように、具体的な UdonSharpBehaviour の型で取得するか、`UdonSharpBehaviour` で受けて `is`／`as` してください
+  Public fields are not an error, but they are not serialized and do not appear in the Inspector (they work when you assign them in code). Arrays start as null, as in C#
+- `GetComponent<IFoo>()` and the other GetComponent methods (including `GetComponents`, `GetComponentInChildren`, `GetComponentInParent` and so on called on a GameObject). Interface types are rewritten to `object`, so as is they stop with an exception at run time. The same goes for [plain class](class.md) types. Get the component with a concrete UdonSharpBehaviour type, or receive it as `UdonSharpBehaviour` and use `is` / `as`, as below
 
   ```csharp
-  Enemy enemy = GetComponent<Enemy>();           // 具体的な型で取得する
+  Enemy enemy = GetComponent<Enemy>();           // get it with the concrete type
   IDamageable d = enemy;
 
   foreach (UdonSharpBehaviour b in GetComponents<UdonSharpBehaviour>())
   {
-      IDamageable target = b as IDamageable;     // UdonSharpBehaviour で受けて as
+      IDamageable target = b as IDamageable;     // receive it as UdonSharpBehaviour and use as
       if (target != null)
           target.Damage(10, name);
   }

@@ -158,16 +158,17 @@ public class Use : UdonSharpBehaviour {
             Assert.That(UdonSharpPlus.Notices.Rules.Select(r => r.Id).Distinct().Count(), Is.EqualTo(UdonSharpPlus.Notices.Rules.Length));
         }
 
-        /// <summary>設定ページの「?」のリンク先（notices.md#usp001）に、各 ID の見出しがあること（#152）</summary>
-        [Test]
-        public void EveryNoticeHasAHeadingInTheDocument()
+        /// <summary>設定ページの「?」のリンク先（notices.ja.md#usp001。英語は notices.md）に、各 ID の見出しがあること（#152・#149）</summary>
+        [TestCase("notices.ja.md")]
+        [TestCase("notices.md")]
+        public void EveryNoticeHasAHeadingInTheDocument(string file)
         {
-            string path = System.IO.Path.Combine("Packages", "com.pandanakami.udonsharpplus", "Documentation~", "notices.md");
-            string text = System.IO.File.ReadAllText(path);
+            string path = System.IO.Path.Combine("Packages", "com.pandanakami.udonsharpplus", "Documentation~", file);
+            string text = System.IO.File.ReadAllText(path).Replace("\r\n", "\n");
             foreach (var rule in UdonSharpPlus.Notices.Rules)
             {
                 Assert.That(text, Does.Contain("\n### " + rule.Id + "\n"), rule.Id);
-                Assert.That(UdonSharpPlus.UdonSharpPlusSettings.NoticeDocUrl(rule.Id), Does.EndWith("/notices.md#" + rule.Id.ToLowerInvariant()));
+                Assert.That(UdonSharpPlus.UdonSharpPlusSettings.NoticeDocUrl(rule.Id), Does.EndWith("/notices" + UdonSharpPlus.Loc.T(".ja.md", ".md") + "#" + rule.Id.ToLowerInvariant()));
             }
         }
     }

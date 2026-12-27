@@ -1,8 +1,10 @@
-# UniTask の async / await（実験的）
+# UniTask async / await (experimental)
 
-UdonSharpBehaviour で、UniTask の `async` / `await` が書けます（UdonSharp 自体は対応していません）。書き換えでは、`async` のメソッドを[コルーチン](coroutines.md)にするので、待つ処理・止まる条件・動くフレームは、コルーチンと同じです。
+English | [日本語](unitask.ja.md)
 
-UniTask（Cysharp、MIT License）は VRChat SDK に同梱されているので、別にインストールする必要はありません。このパッケージには UniTask は含まれていません。`Assets` の中のスクリプトは、そのまま `using Cysharp.Threading.Tasks;` が使えます。自分で asmdef を作っている場合は、その asmdef の参照に `UniTask` を足してください（[`ToUniTask()`](#udon-の非同期の機能を待つtounitask) を使うなら `UdonSharpPlus.Runtime` も）。
+You can write UniTask `async` / `await` in UdonSharpBehaviours (UdonSharp itself does not support it). The rewrite turns `async` methods into [coroutines](coroutines.md), so waiting, the conditions under which they stop, and the frames they run in are the same as for coroutines.
+
+UniTask (Cysharp, MIT License) ships with the VRChat SDK, so you don't need to install it separately. This package does not include UniTask. Scripts in `Assets` can use `using Cysharp.Threading.Tasks;` as is. If you have your own asmdef, add `UniTask` to its references (and `UdonSharpPlus.Runtime` too if you use [`ToUniTask()`](#waiting-for-udon-async-features-tounitask)).
 
 ```csharp
 using Cysharp.Threading.Tasks;
@@ -16,7 +18,7 @@ public class Door : UdonSharpBehaviour
     public override async void Interact()
     {
         await Open(2f);
-        await UniTask.Delay(5000);      // 5 秒
+        await UniTask.Delay(5000);      // 5 seconds
         await Close();
     }
 
@@ -36,80 +38,80 @@ public class Door : UdonSharpBehaviour
 }
 ```
 
-## 使えるもの
+## What you can use
 
-UniTask は、VRChat SDK に同梱されています（`com.vrchat.base` の `Plugins/UniTask`。2.5.x）。書き換えは、型の名前（`Cysharp.Threading.Tasks.UniTask` など）で見分けます。`ToUniTask()` の宣言を置くアセンブリ（`UdonSharpPlus.Runtime`）だけが UniTask を参照しますが、UniTask は VRChat SDK に入っているので、別に入れるものはありません。UniTask を使わないスクリプトは、何も変わりません。
+UniTask ships with the VRChat SDK (`Plugins/UniTask` in `com.vrchat.base`, 2.5.x). The rewrite recognizes it by type names (`Cysharp.Threading.Tasks.UniTask`, etc.). Only the assembly that holds the `ToUniTask()` declarations (`UdonSharpPlus.Runtime`) references UniTask, and since UniTask is in the VRChat SDK, there is nothing extra to install. Scripts that don't use UniTask are unaffected.
 
-- **書ける場所**：UdonSharpBehaviour の、`async UniTask`・`async UniTaskVoid`・`async void`・値を返す `async UniTask<T>` のインスタンスメソッド。`virtual`／`override`・引数のあるメソッドも使えます。`{ }` の本体で書いてください（`=>` の式の本体は未対応です）
-- **イベント**：`Start`・`Update`・`OnEnable` などの Unity のメッセージや、`override` したイベント（`Interact`・`OnPlayerJoined` など）も `async` にできます。Udon が名前で呼ぶので、同じ名前の `void` のメソッドが、コルーチンを始めます。`public` の `async void`・`UniTaskVoid` のメソッドも同じで、UI の `Button`・`SendCustomEvent("名前")`・`SendCustomNetworkEvent`・`SendCustomEventDelayedSeconds("名前", 秒)` で名前を指定して呼べます（`UniTask` を返すメソッドは、`await` されるので、名前では呼べません。`async void` のメソッドを 1 つ書いて、その中で呼んでください）
-- **`await` の書き方**（文として書きます）：
+- **Where you can write it**: instance methods of UdonSharpBehaviours that are `async UniTask`, `async UniTaskVoid`, `async void`, or value-returning `async UniTask<T>`. `virtual`/`override` and methods with parameters work too. Write a `{ }` body (expression bodies with `=>` are not supported yet)
+- **Events**: Unity messages such as `Start`, `Update` and `OnEnable`, and overridden events (`Interact`, `OnPlayerJoined`, etc.) can be `async` too. Udon calls them by name, so a `void` method with the same name starts the coroutine. The same goes for `public` `async void` / `UniTaskVoid` methods: you can call them by name from a UI `Button`, `SendCustomEvent("name")`, `SendCustomNetworkEvent` and `SendCustomEventDelayedSeconds("name", seconds)` (methods that return `UniTask` are meant to be `await`ed and cannot be called by name; write an `async void` method and call them from it)
+- **How to write `await`** (as a statement):
 
-  | 書き方 | 待ち方 |
+  | Form | How it waits |
   |---|---|
-  | `await UniTask.Yield();`・`await UniTask.NextFrame();` | 次のフレーム |
-  | `await UniTask.Delay(ms);`・`await UniTask.Delay(TimeSpan.FromSeconds(x));` | 指定の時間（`Time.time`）。`TimeSpan` は、`FromSeconds`・`FromMilliseconds`・`FromMinutes` の形だけ |
-  | `await UniTask.Delay(ms, ignoreTimeScale: true);`・`DelayType.UnscaledDeltaTime`／`Realtime` | `Time.timeScale` に左右されない時間（`Time.realtimeSinceStartup`） |
-  | `await UniTask.DelayFrame(n);` | `n` フレーム（`0` は `Yield` と同じで 1 フレーム） |
-  | `await UniTask.WaitUntil(() => 条件);`・`WaitWhile` | 条件が成り立つ（外れる）まで。条件は、式のラムダかメソッドの名前 |
-  | `await Foo();`（`Foo` も async） | 子の `Foo` が終わるまで。終わると、同じフレームのうちに再開します |
-  | `await X.ToUniTask();`（`X` は Udon の非同期の機能。下の節） | `X` の完了のイベントが届くまで |
-  | `await h.ToUniTask();`（`h` は `VRCTweenHandle`。下の節） | tween が終わる（完了・`Kill`）まで |
-  | `var r = await this.LoadStringAsync(url);`（文字列の読み込み。下の節） | 読み込みが終わる（成功・失敗）まで |
-  | `var r = await this.RequestSerializationAsync();`（同期。下の節） | 同期が終わる（`OnPostSerialization`）まで |
+  | `await UniTask.Yield();`, `await UniTask.NextFrame();` | Next frame |
+  | `await UniTask.Delay(ms);`, `await UniTask.Delay(TimeSpan.FromSeconds(x));` | The given time (`Time.time`). `TimeSpan` only in the forms `FromSeconds`, `FromMilliseconds`, `FromMinutes` |
+  | `await UniTask.Delay(ms, ignoreTimeScale: true);`, `DelayType.UnscaledDeltaTime`/`Realtime` | Time unaffected by `Time.timeScale` (`Time.realtimeSinceStartup`) |
+  | `await UniTask.DelayFrame(n);` | `n` frames (`0` is the same as `Yield`, one frame) |
+  | `await UniTask.WaitUntil(() => condition);`, `WaitWhile` | Until the condition holds (stops holding). The condition is an expression lambda or a method name |
+  | `await Foo();` (`Foo` is also async) | Until the child `Foo` finishes. When it finishes, the caller resumes in the same frame |
+  | `await X.ToUniTask();` (`X` is an Udon async feature; section below) | Until the completion event of `X` arrives |
+  | `await h.ToUniTask();` (`h` is a `VRCTweenHandle`; section below) | Until the tween ends (completes or is `Kill`ed) |
+  | `var r = await this.LoadStringAsync(url);` (string loading; section below) | Until the load finishes (success or failure) |
+  | `var r = await this.RequestSerializationAsync();` (sync; section below) | Until the sync finishes (`OnPostSerialization`) |
 
-- **待たずに呼ぶ**：`Foo();`・`Foo().Forget();`・`_ = Foo();`（警告を消す書き方。並行して動きます。最初の `await` までは、呼んだ場所で動きます）
-- **値を返す async**（`UniTask<T>`）：`async UniTask<int> Add(int a, int b) { await UniTask.Yield(); return a + b; }` を、次の形で受け取れます。`T` は、数・文字列・クラスなど、ふつうの値です
-  - `var x = await Add(1, 2);`・`int x = await Add(1, 2);`
-  - `x = await Add(1, 2);`（左は、変数・フィールド・要素）
-  - `return await Add(1, 2);`（値を返す async の中）
-  - 値を使わない `await Add(1, 2);`・`Add(1, 2);`・`Add(1, 2).Forget();`・`_ = Add(1, 2);`・`_ = await Add(1, 2);`（値を捨てて待つ）
-  - 式の途中の `await`（`n = 1 + await Add(1, 2);`・`if (await Check())`）は、前のものの評価の順番が変わるので、未対応です。`var` に受けてから使ってください
-- **`UniTask.WhenAll`**（`async` メソッドの呼び出し・変数・`X.ToUniTask()`・`UniTask.Delay` などの待ちを並べる形）：全部を始めて、全部が終わるまで待ちます。値を返すものは、`var (a, b) = await UniTask.WhenAll(A(), B());`（タプル）で受け取れます（`UniTask` の本物と同じ。引数が 2〜15 個のとき）。値を返すものと返さないものを混ぜると、値を返さない `WhenAll` になります（`UniTask` の本物と同じ）
-- **`UniTask.WhenAny`**（`async` メソッドの呼び出し・変数・`X.ToUniTask()`・`UniTask.Delay` などの待ちを並べる形）：全部を始めて、どれかが終わるまで待ちます（残りは動き続けます）。`int i = await UniTask.WhenAny(A(), B());` は終わったものの番号、値を返すものは、`UniTask` の本物と同じ形で受け取れます：`var (i, r1, r2) = await UniTask.WhenAny(A(), B());`（2〜15 個。`i` は終わったものの番号、`r1`・`r2` は、それぞれの値。終わったもの以外は、既定の値）
-- **`WhenAll`・`WhenAny` に並べる待ち**：`UniTask.Delay(...)`・`DelayFrame(n)`・`NextFrame()`・`WaitUntil(...)`・`WaitWhile(...)`（`CancellationToken` も渡せます）を、async メソッドで包まずに、そのまま並べられます。`await UniTask.WhenAll(A(), B(), UniTask.DelayFrame(1));`（全部が終わり、少なくとも 1 フレームたつまで）・`int i = await UniTask.WhenAny(Load(), UniTask.Delay(3000));`（3 秒のタイムアウト）
-  - 動きは、文の `await` と同じです。どれも少なくとも 1 フレーム待ち、`WaitUntil` は、待ち始めに条件が成り立っていても次のフレームに終わります。フレーム数・時間の引数は、並べた順に、待ち始めに 1 回だけ計算します
-  - `WaitUntil`・`WaitWhile` の条件は、文の `await` のトークンつきと同じく、式のラムダ（`() => 条件`）かメソッドの名前で書きます。条件は毎フレーム見るので、1 フレームだけ成り立った条件も見逃しません
-  - `UniTask.Yield()`（引数なし）は、`UniTask` ではなく `YieldAwaitable` を返すので、本物の C# でも `WhenAll`・`WhenAny` に並べられません。`UniTask.NextFrame()` を使ってください（`Yield(token)` は並べられます）
-- **変数・フィールドに入れた `UniTask`**：`UniTask t = Foo();`・`var t = Foo();`・`_t = Foo();`（フィールドは `UniTask _t;` と宣言）で、その場で始めて、あとで `await t;`・`var x = await t;`（`UniTask<T>`）・`UniTask.WhenAll(t1, t2)`・`UniTask.WhenAny(t1, t2)` に渡せます。`t.Forget();` も書けます。変数に入れられるのは、`async` メソッドの呼び出しと、下の待ちです（`ToUniTask()` などは下の「Udon の非同期の機能を待つ」）。同じ `UniTask` を 2 回 `await` する書き方は、できません
-  - `UniTask.Delay(...)`・`DelayFrame(n)`・`NextFrame()`・`Yield(token)`・`WaitUntil(...)`・`WaitWhile(...)` も入れられます：`var t = UniTask.Delay(1000); await A(); await t;`・`_t = UniTask.WaitUntil(() => _ready);`。入れたときに待ち始めるので、`Delay` の時間・`DelayFrame` のフレーム数は入れたときから数え、`WaitUntil`・`WaitWhile` は入れたときから毎フレーム条件を見ます（`await` する前に 1 フレームだけ成り立った条件も見逃しません。本物の UniTask と同じ）。`CancellationToken` も渡せます。中では、待ちだけをする `async` メソッド（`__uw_` で始まる名前）を作って呼んでいます
-- **`return;`**、`if`・ループ・`switch`・`foreach` の中の `await`、`await` をまたぐローカル変数（[コルーチン](coroutines.md)と同じ）
+- **Calling without waiting**: `Foo();`, `Foo().Forget();`, `_ = Foo();` (the form that silences the warning). They run concurrently. Up to the first `await`, they run at the call site
+- **Value-returning async** (`UniTask<T>`): `async UniTask<int> Add(int a, int b) { await UniTask.Yield(); return a + b; }` can be received in these forms. `T` is an ordinary value such as a number, string or class
+  - `var x = await Add(1, 2);`, `int x = await Add(1, 2);`
+  - `x = await Add(1, 2);` (the left side is a variable, field or element)
+  - `return await Add(1, 2);` (inside a value-returning async)
+  - Not using the value: `await Add(1, 2);`, `Add(1, 2);`, `Add(1, 2).Forget();`, `_ = Add(1, 2);`, `_ = await Add(1, 2);` (wait and discard the value)
+  - `await` in the middle of an expression (`n = 1 + await Add(1, 2);`, `if (await Check())`) is not supported, because it would change the evaluation order of what comes before it. Receive it in a `var` first, then use it
+- **`UniTask.WhenAll`** (listing async method calls, variables, `X.ToUniTask()`, and waits such as `UniTask.Delay`): starts all of them and waits until all finish. Value-returning ones can be received as `var (a, b) = await UniTask.WhenAll(A(), B());` (a tuple, as in the real `UniTask`; with 2–15 arguments). Mixing value-returning and non-value-returning ones gives a `WhenAll` that returns no value (as in the real `UniTask`)
+- **`UniTask.WhenAny`** (listing async method calls, variables, `X.ToUniTask()`, and waits such as `UniTask.Delay`): starts all of them and waits until any one finishes (the rest keep running). `int i = await UniTask.WhenAny(A(), B());` gives the index of the one that finished. Value-returning ones can be received in the same form as the real `UniTask`: `var (i, r1, r2) = await UniTask.WhenAny(A(), B());` (2–15; `i` is the index of the one that finished, `r1` and `r2` are their values; those that did not finish get default values)
+- **Waits listed in `WhenAll` / `WhenAny`**: `UniTask.Delay(...)`, `DelayFrame(n)`, `NextFrame()`, `WaitUntil(...)` and `WaitWhile(...)` (a `CancellationToken` can be passed too) can be listed directly without wrapping them in async methods. `await UniTask.WhenAll(A(), B(), UniTask.DelayFrame(1));` (until all finish and at least one frame has passed), `int i = await UniTask.WhenAny(Load(), UniTask.Delay(3000));` (a 3-second timeout)
+  - They behave like statement `await`s. Each waits at least one frame, and `WaitUntil` finishes in the next frame even if its condition already holds when the wait starts. Frame-count and time arguments are evaluated once, in the listed order, when the wait starts
+  - Write `WaitUntil` / `WaitWhile` conditions as expression lambdas (`() => condition`) or method names, as for statement `await`s with a token. Conditions are checked every frame, so a condition that holds for only one frame is not missed
+  - `UniTask.Yield()` (no arguments) returns a `YieldAwaitable`, not a `UniTask`, so even in real C# it cannot be listed in `WhenAll` / `WhenAny`. Use `UniTask.NextFrame()` (`Yield(token)` can be listed)
+- **`UniTask` stored in variables and fields**: `UniTask t = Foo();`, `var t = Foo();`, `_t = Foo();` (declare the field as `UniTask _t;`) start right there, and you can later pass them to `await t;`, `var x = await t;` (`UniTask<T>`), `UniTask.WhenAll(t1, t2)` and `UniTask.WhenAny(t1, t2)`. `t.Forget();` works too. What you can store is an async method call and the waits below (for `ToUniTask()` etc., see "Waiting for Udon async features" below). Awaiting the same `UniTask` twice is not possible
+  - `UniTask.Delay(...)`, `DelayFrame(n)`, `NextFrame()`, `Yield(token)`, `WaitUntil(...)` and `WaitWhile(...)` can be stored too: `var t = UniTask.Delay(1000); await A(); await t;`, `_t = UniTask.WaitUntil(() => _ready);`. They start waiting when stored, so the `Delay` time and the `DelayFrame` frame count are counted from that point, and `WaitUntil` / `WaitWhile` check the condition every frame from that point (a condition that holds for only one frame before the `await` is not missed, as in real UniTask). A `CancellationToken` can be passed too. Internally, an `async` method that only waits (with a name starting with `__uw_`) is generated and called
+- **`return;`**, `await` inside `if`, loops, `switch` and `foreach`, and local variables that live across `await` (same as [coroutines](coroutines.md))
 
 ## CancellationToken
 
-`CancellationTokenSource.Cancel()` で、トークンつきの待ちを止められます。使えるのは、次のものだけです。
+`CancellationTokenSource.Cancel()` stops waits that were given a token. Only the following are supported.
 
-- `new CancellationTokenSource()`・`cts.Token`・`cts.Cancel()`・`cts.IsCancellationRequested`・`cts.Dispose()`（何もしません）
-- **タイムアウト**：`cts.CancelAfter(ミリ秒)`・`cts.CancelAfter(TimeSpan)`・`new CancellationTokenSource(ミリ秒)`・`new CancellationTokenSource(TimeSpan)`。時間が過ぎると、`Cancel()` したのと同じになります。時間は、本物と同じく実時間（`Time.timeScale` に左右されません）です。`CancelAfter` をもう一度呼ぶと、あとの時間で上書きします（もう止まったものは、そのまま）。`-1`（`Timeout.Infinite`）は期限なしです。`TimeSpan` は、`Delay` と同じく `TimeSpan.FromSeconds(x)`・`FromMilliseconds(x)`・`FromMinutes(x)` の形で書いてください
-- `CancellationTokenSource.CreateLinkedTokenSource(token1, token2, …)`：つないだトークンのどれかが止まると（`Cancel()`・`CancelAfter` の時間切れ）、作ったものも止まります。作ったものの `Cancel()`・`CancelAfter` は、つないだトークンに伝わりません（本物と同じ）。親の親も見ます。引数で受け取ったトークンにタイムアウトを足す書き方（`var cts = CancellationTokenSource.CreateLinkedTokenSource(token); cts.CancelAfter(5000);`）も書けます。止まらないトークン（下の `destroyCancellationToken` など）は、つないでも何もしません
-  - つないだトークンは、止まったかを見るたびに、つないだものの状態も見ます（つないだ数に比例して重くなります）。`Dispose()` は今までどおり何もしません（つないだものは、使わなくなると一緒に消えます）
-- `CancellationToken` の値：`private` のフィールド（`public`・`[SerializeField]`・`[UdonSynced]` はエラー）・ローカル変数・`async` メソッドの引数（`CancellationToken token = default` も）。`List`・配列・タプルに入れる書き方はエラーです。`token.IsCancellationRequested`・`token.ThrowIfCancellationRequested()`（`async` メソッドの中）
-- トークンを渡せる待ち：`UniTask.Delay`・`Yield`・`NextFrame`・`DelayFrame`・`WaitUntil`・`WaitWhile`（`cancellationToken: token`、または位置引数）と、`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`（下の「Udon の非同期の機能を待つ」。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります。トークンがもう止まっていたら、読み込み・同期を頼みません）
-- `destroyCancellationToken`・`GetCancellationTokenOnDestroy()`：止まらないトークンとして扱います（`GameObject` を破棄すると、Udon がコルーチンを全部止めるため）。`default`・`CancellationToken.None` も同じです。そのまま渡してください（変数に入れて渡しても止まりませんが、毎フレーム見る待ちになります）
+- `new CancellationTokenSource()`, `cts.Token`, `cts.Cancel()`, `cts.IsCancellationRequested`, `cts.Dispose()` (does nothing)
+- **Timeouts**: `cts.CancelAfter(milliseconds)`, `cts.CancelAfter(TimeSpan)`, `new CancellationTokenSource(milliseconds)`, `new CancellationTokenSource(TimeSpan)`. When the time passes, it is the same as calling `Cancel()`. As in the real thing, the time is real time (unaffected by `Time.timeScale`). Calling `CancelAfter` again overwrites the time with the later call (one that has already stopped stays stopped). `-1` (`Timeout.Infinite`) means no deadline. Write `TimeSpan` as `TimeSpan.FromSeconds(x)`, `FromMilliseconds(x)` or `FromMinutes(x)`, as for `Delay`
+- `CancellationTokenSource.CreateLinkedTokenSource(token1, token2, …)`: when any of the linked tokens stops (`Cancel()` or a `CancelAfter` timeout), the created one stops too. `Cancel()` and `CancelAfter` on the created one do not propagate to the linked tokens (as in the real thing). Parents of parents are checked as well. You can also add a timeout to a token received as an argument (`var cts = CancellationTokenSource.CreateLinkedTokenSource(token); cts.CancelAfter(5000);`). Tokens that never cancel (such as `destroyCancellationToken` below) do nothing when linked
+  - A linked token checks the states of what it is linked to every time it checks whether it has stopped (the cost grows with the number of links). `Dispose()` still does nothing (linked sources go away together once no longer used)
+- `CancellationToken` values: `private` fields (`public`, `[SerializeField]` and `[UdonSynced]` are errors), local variables, and parameters of `async` methods (including `CancellationToken token = default`). Putting them in a `List`, array or tuple is an error. `token.IsCancellationRequested`, `token.ThrowIfCancellationRequested()` (inside `async` methods)
+- Waits that accept a token: `UniTask.Delay`, `Yield`, `NextFrame`, `DelayFrame`, `WaitUntil`, `WaitWhile` (`cancellationToken: token` or positional), plus `X.ToUniTask(token)`, `this.LoadStringAsync(url, token)` and `this.RequestSerializationAsync(token)` (see "Waiting for Udon async features" below. With a token, they become waits that check every frame whether they finished or were stopped, instead of waiting for the completion event. If the token has already stopped, the load or sync is not requested)
+- `destroyCancellationToken`, `GetCancellationTokenOnDestroy()`: treated as tokens that never cancel (because Udon stops all coroutines when the `GameObject` is destroyed). `default` and `CancellationToken.None` are the same. Pass them directly (passing them through a variable still never cancels, but it becomes a wait that checks every frame)
 
 ```csharp
 private CancellationTokenSource _cts = new CancellationTokenSource();
 
 public override void Interact()
 {
-    _cts.Cancel();                                  // 動いている Run を止める
+    _cts.Cancel();                                  // stop the running Run
     _cts = new CancellationTokenSource();
     Run(_cts.Token);
 }
 
 private async UniTask Run(CancellationToken token)
 {
-    await UniTask.Delay(5000, cancellationToken: token);   // キャンセルされたら、ここで止まる
-    await Step(token);                                      // Step の中でキャンセルされたら、Run も止まる
-    // ここから先は、キャンセルされなかったときだけ動く
+    await UniTask.Delay(5000, cancellationToken: token);   // stops here when canceled
+    await Step(token);                                      // if canceled inside Step, Run stops too
+    // from here on, runs only when not canceled
 }
 
 private async UniTask Step(CancellationToken token) { await UniTask.Yield(token); }
 ```
 
-キャンセルされた待ちは、そこで止まり、続きは動きません（例外は出ません）。その待ちを `await` している `async` メソッドも止まります（止まったかを受け取るには、下の `SuppressCancellationThrow()` か `try` / `catch`）。止まるのは、`Cancel()` の次のフレームです（`CancelAfter` は、時間が過ぎた次のフレーム）。
-上の一覧にないもの（`Register`・`CancelAsync` など）は、コンパイルエラーです。
+A canceled wait stops there and the rest does not run (no exception is thrown). `async` methods that `await` that wait stop too (to find out whether it stopped, use `SuppressCancellationThrow()` or `try` / `catch` below). It stops in the frame after `Cancel()` (for `CancelAfter`, the frame after the time passes).
+Anything not listed above (`Register`, `CancelAsync`, etc.) is a compile error.
 
-破棄とタイムアウトを組み合わせる例（完了が届かないかもしれない読み込みを、10 秒であきらめる）：
+Example combining destruction and a timeout (giving up after 10 seconds on a load whose completion may never arrive):
 
 ```csharp
 public VRCUrl url;
@@ -119,14 +121,14 @@ private async UniTask LoadWithTimeout()
 {
     var cts = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
     cts.CancelAfter(TimeSpan.FromSeconds(10));
-    var d = await this.LoadStringAsync(url, cts.Token);   // 10 秒で終わらなければ、ここで止まる
+    var d = await this.LoadStringAsync(url, cts.Token);   // stops here if not finished in 10 seconds
     text = d.Result;
 }
 ```
 
-### キャンセルされたかを受け取る（SuppressCancellationThrow）
+### Receiving whether it was canceled (SuppressCancellationThrow)
 
-止まった待ちは、続きが動かないので、呼んだ側は、終わったのか止まったのかを見分けられません。`await` する待ちに `.SuppressCancellationThrow()` を付けると、止まっても続きが動き、止まったかを値で受け取れます（UniTask と同じ書き方です。本物の UniTask では `OperationCanceledException` を投げないようにするものです）。
+A stopped wait does not run what follows, so the caller cannot tell whether it finished or was stopped. Adding `.SuppressCancellationThrow()` to an awaited wait makes the rest run even when it stops, and gives you whether it stopped as a value (the same form as UniTask; in real UniTask it prevents `OperationCanceledException` from being thrown).
 
 ```csharp
 private async UniTask LoadWithTimeout()
@@ -141,14 +143,14 @@ private async UniTask LoadWithTimeout()
 }
 ```
 
-- **値**：値を返さない待ち（`UniTask.Delay` など・VRCTween の `ToUniTask()`・値を返さない async メソッド）は `bool`（止まったら `true`）。値を返すもの（`LoadStringAsync`・GPU の読み出しの `ToUniTask()`・`UniTask<T>` の async メソッドなど）は `(bool IsCanceled, T Result)` で、止まったときの `Result` は既定の値（`null`・`0` など）です。`var (canceled, d) = ...`・`var r = ...; r.IsCanceled; r.Result` のどちらでも受け取れます
-- **付けられるもの**：トークンを渡せる待ち（`UniTask.Delay`・`Yield`・`NextFrame`・`DelayFrame`・`WaitUntil`・`WaitWhile`・`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`）と、async メソッドの呼び出し（`await Foo(token).SuppressCancellationThrow()`）。async メソッドの中のどこで止まっても（孫の中でも）、その子は止まり、受け止めた親は `true` を受け取って続きます
-- 文の `await` の形（`bool c = await ...;`・`c = await ...;`・`var (c, r) = await ...;`・`await ...;`）だけで書けます。`UniTask` の変数・フィールドと、`WhenAll`・`WhenAny` に付ける書き方は、まだ未対応です（コンパイルエラー）
-- 受け止めるのは、その `await` 1 回だけです。そのあとの、付けていない待ちが止まると、今までどおり続きは動きません
+- **Value**: waits that return no value (`UniTask.Delay` etc., VRCTween `ToUniTask()`, async methods that return no value) give a `bool` (`true` if stopped). Value-returning ones (`LoadStringAsync`, GPU readback `ToUniTask()`, `UniTask<T>` async methods, etc.) give `(bool IsCanceled, T Result)`, and `Result` is the default value (`null`, `0`, etc.) when stopped. You can receive it either as `var (canceled, d) = ...` or as `var r = ...; r.IsCanceled; r.Result`
+- **What it can be added to**: waits that accept a token (`UniTask.Delay`, `Yield`, `NextFrame`, `DelayFrame`, `WaitUntil`, `WaitWhile`, `X.ToUniTask(token)`, `this.LoadStringAsync(url, token)`, `this.RequestSerializationAsync(token)`) and async method calls (`await Foo(token).SuppressCancellationThrow()`). Wherever the async method stops (even inside a grandchild), that child stops, and the parent that catches it receives `true` and continues
+- It can only be written in statement `await` forms (`bool c = await ...;`, `c = await ...;`, `var (c, r) = await ...;`, `await ...;`). Adding it to `UniTask` variables and fields, or inside `WhenAll` / `WhenAny`, is not supported yet (compile error)
+- It catches only that one `await`. If a later wait without it stops, the rest does not run, as before
 
-### キャンセルを catch で受け止める（try / catch）
+### Catching cancellation (try / catch)
 
-async メソッドの中では、C# と同じく、`try { } catch (OperationCanceledException) { }` でキャンセルを受け止められます。`try` の中の待ちが止まると、その場で `catch` に移り、`catch` のあとの続きが動きます。
+Inside async methods, you can catch cancellation with `try { } catch (OperationCanceledException) { }`, as in C#. When a wait inside the `try` stops, control moves to the `catch` immediately, and what follows the `catch` runs.
 
 ```csharp
 private async UniTask LoadWithTimeout()
@@ -167,21 +169,21 @@ private async UniTask LoadWithTimeout()
 }
 ```
 
-- **受け止めるもの**：`try` の中の、トークンを渡した待ち・async メソッドの呼び出し（その中のどこで、孫の中で止まっても）・`token.ThrowIfCancellationRequested()`。入れ子のループの奥で止まっても、ループを抜けて `catch` に移ります
-- `catch` の中の `throw;` は、外の `try` の `catch` に移ります。外に `try` がなければ、ほかのキャンセルと同じく、そこで止まります（その async メソッドを `await` している親にも伝わり、親の `try` で受け止められます）
-- `catch` の中でも `await` できます
-- 書けるのは `catch (OperationCanceledException)` 1 つだけです。Udon には例外がなく、起きるのはキャンセルだけなので、`catch (Exception)`・型のない `catch`・ほかの例外の型・`when`・`finally` はコンパイルエラーです。`catch (OperationCanceledException e)` の `e` も、使うとコンパイルエラーです（例外のオブジェクトは作れません）
-- async でないメソッドの中の `try` / `catch` は使えません（そこではキャンセルが起きません）
-- `try` の中で、`UniTask` の変数・`WhenAll`・`WhenAny` を `await` するのは、まだ未対応です（コンパイルエラー）
+- **What it catches**: waits given a token inside the `try`, async method calls (wherever they stop inside, even in a grandchild), and `token.ThrowIfCancellationRequested()`. Even if it stops deep inside nested loops, control leaves the loops and moves to the `catch`
+- `throw;` inside the `catch` moves to the `catch` of an outer `try`. With no outer `try`, it stops there like any other cancellation (and propagates to the parent that `await`s that async method, where the parent's `try` can catch it)
+- You can `await` inside the `catch` too
+- Only a single `catch (OperationCanceledException)` can be written. Udon has no exceptions and the only thing that can happen is cancellation, so `catch (Exception)`, a `catch` without a type, other exception types, `when` and `finally` are compile errors. Using the `e` in `catch (OperationCanceledException e)` is also a compile error (no exception object can be created)
+- `try` / `catch` inside non-async methods cannot be used (cancellation does not happen there)
+- Awaiting `UniTask` variables, `WhenAll` or `WhenAny` inside a `try` is not supported yet (compile error)
 
-## Udon の非同期の機能を待つ（ToUniTask）
+## Waiting for Udon async features (ToUniTask)
 
-完了がイベントで届く Udon の機能は、戻り値に `ToUniTask()` を付けて `await` できます。完了のイベントが届くと、そのフレームのうちに続きが動きます。値は、待ったものそのもの（同じ要求）です。
+Udon features whose completion arrives as an event can be `await`ed by adding `ToUniTask()` to their return value. When the completion event arrives, the rest runs within that frame. The value is the awaited thing itself (the same request).
 
-| 書き方 | 完了のイベント | 値 |
+| Form | Completion event | Value |
 |---|---|---|
-| `await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();` | `OnAsyncGpuReadbackComplete` | `VRCAsyncGPUReadbackRequest`（失敗は `hasError` で分かります。例外にはなりません） |
-| `await loader.DownloadImage(url, material, this, textureInfo).ToUniTask();` | `OnImageLoadSuccess`・`OnImageLoadError` | `IVRCImageDownload`（成功は `State == VRCImageDownloadState.Complete`、失敗は `Error`・`ErrorMessage` で分かります。例外にはなりません） |
+| `await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();` | `OnAsyncGpuReadbackComplete` | `VRCAsyncGPUReadbackRequest` (failure is indicated by `hasError`; not an exception) |
+| `await loader.DownloadImage(url, material, this, textureInfo).ToUniTask();` | `OnImageLoadSuccess`, `OnImageLoadError` | `IVRCImageDownload` (success is `State == VRCImageDownloadState.Complete`, failure is indicated by `Error` / `ErrorMessage`; not an exception) |
 
 ```csharp
 public Texture source;
@@ -196,26 +198,26 @@ private async UniTask<Color32> ReadFirstPixel()
 }
 ```
 
-- **完了の知らせを受けるビヘイビアには、`this` を渡してください。** ほかのビヘイビアに知らせると、完了のイベントがそちらに届くので、この `await` は再開しません（その場で呼んだ `Request(..., other)`・`DownloadImage(url, material, other, textureInfo)` は、エラーにします。変数に入れたものは確かめられません）。`ToUniTask()` を付けない今までの書き方は、これまでどおり、ほかのビヘイビアに知らせてかまいません
-- 画像の読み込み（`VRCImageDownloader`）は、成功と失敗のどちらのイベントでも再開します。待っている途中で `Dispose()` した読み込みは、次のフレームに届く失敗のイベントで再開します。読み込みは VRChat の決まりで順番待ちがある（実機でも ClientSim でも、前の読み込みを始めてから 5 秒ごとに 1 つ。頼んだ順とは限りません）ので、完了までかなりかかることがあります。ローダー（`VRCImageDownloader`）をいつ `Dispose()` するか（読み込んだテクスチャも消えます）は、これまでどおり使う側で決めてください
-- 画像の読み込みの `ToUniTask(token)` のトークンが止まると、待ちが止まるだけでなく、まだ読み込み中なら、その読み込み（`IVRCImageDownload`）を `Dispose()` して、読み込みもやめます（UniTask の `UnityWebRequest` の待ちが、キャンセルで `Abort()` するのと同じ）。待ち始めにトークンがもう止まっていたときも、`DownloadImage` で頼んだ直後に `Dispose()` します。`WhenAll`・`WhenAny` では、トークンが止まった子の読み込みを全部 `Dispose()` し、トークンを渡していない子は止めません
-  - **`Dispose()` した読み込みも、次のフレームに、自分で書いた `OnImageLoadError` に届きます**（`result.State` が `VRCImageDownloadState.Unloaded`）。本当の失敗と分けたいときは、`State` を見てください。テクスチャはマテリアルに入りません
-  - 順番待ちのまま `Dispose()` した読み込みは、順番から外れ、ほかの読み込みが早く始まります。もう始まった読み込みは、`Dispose()` しても 5 秒の決まりに数えられたままで、次の読み込みは早くなりません（実機で確かめました）
-- 自分で完了のイベント（`OnAsyncGpuReadbackComplete` など）を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します
-- もう終わったもの（変数に入れて、あとで `await` する形）は、待たずに続きます。`null` も待たずに続きます
-- 書けるのは、文の `await`（`await X.ToUniTask();`・`var r = await X.ToUniTask();`・`r = await X.ToUniTask();`）と、`UniTask.WhenAll`・`WhenAny` の引数です：
-  - `var (ra, rb) = await UniTask.WhenAll(qa.ToUniTask(), qb.ToUniTask());`：順に、まだ終わっていなければ完了のイベントで再開します。`async` メソッドと混ぜて並べられます
-  - `var (i, ra, rb) = await UniTask.WhenAny(qa.ToUniTask(), qb.ToUniTask());`：ほかの `WhenAny` と同じく、終わったかを 1 フレームごとに見ます（完了のイベントでは起きません）。終わったもの以外の値は `null` です
-- 変数・フィールドにも入れられます：`var t = q.ToUniTask();`・`UniTask<VRCAsyncGPUReadbackRequest> _t;` に `_t = q.ToUniTask();`。あとで `await t`・`WhenAll(t, …)` で待ち、`t.Forget()` は何もしません。中身は要求そのもの（`X`）なので、同じ変数を何度 `await` してもかまいません（本物の UniTask は 2 回目が例外です）
-  - 1 つの変数に入れられるのは、同じ種類の `ToUniTask()` だけです（`async` メソッドの呼び出しと混ぜるのはコンパイルエラー）
-- 引数に渡す・戻す・`X.ToUniTask().Forget()` は未対応です（コンパイルエラー）
-- `CancellationToken` を渡せます：`X.ToUniTask(token)`・`this.LoadStringAsync(url, token)`・`this.RequestSerializationAsync(token)`（上の「CancellationToken」の節。タイムアウトは `CancelAfter`）。止まると、続きは動きません。止まるのは待ちだけで、GPU の読み出し・文字列の読み込み・同期は止まりません（VRCTween は tween も `Kill()` し、画像の読み込みは読み込みも `Dispose()` します。上の画像の読み込みの項と、下の「VRCTween を待つ」）。トークンを渡すと、完了のイベントではなく、終わったか・止まったかを毎フレーム見る待ちになります（`WhenAll`・`WhenAny`・変数に入れた形も同じ。`WhenAll`・`WhenAny` は、まだ終わっていない子のトークンが止まったら、ほかを待たずに止まります）。`destroyCancellationToken`・`CancellationToken.None` などの止まらないトークンは、渡さないのと同じです。止まったかは、まだ終わっていないときだけ見ます。終わったのと止まったのが同じフレームなら、終わったほうが先で、続きが動きます。変数に入れて、もう終わったものは、あとでトークンが止まっても、`await` で続きます（UniTask と同じ）
-- 待っている途中で `GameObject` を非アクティブにすると、ほかの `await` と同じく止まり、あとで完了しても、もう一度アクティブにしても再開しません（もう一度 `await` すれば、最後まで動きます）。ビヘイビアを無効にしただけなら止まらず、完了で続きます。待っているビヘイビアを破棄しても、ほかのビヘイビアの待ちは、そのまま続きます
-- `using Cysharp.Threading.Tasks;` だけで使えます（宣言は `UdonSharpPlus.Runtime` の `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions`）。Udon の外の普通の C# で呼ぶと、完了まで毎フレーム確かめて待ちます
+- **Pass `this` as the behaviour that receives the completion.** If you notify another behaviour, the completion event goes there, and this `await` never resumes (`Request(..., other)` and `DownloadImage(url, material, other, textureInfo)` called in place are errors; values stored in variables cannot be checked). The existing forms without `ToUniTask()` can still notify other behaviours, as before
+- Image loading (`VRCImageDownloader`) resumes on either the success or the failure event. A load `Dispose()`d while waiting resumes on the failure event that arrives in the next frame. VRChat queues loads (both on the client and in ClientSim, one every 5 seconds from the start of the previous load; not necessarily in request order), so completion can take quite a while. When to `Dispose()` the loader (`VRCImageDownloader`) (which also destroys the loaded textures) is still up to you
+- When the token of an image load's `ToUniTask(token)` stops, not only does the wait stop, but if the load is still in progress, the load (`IVRCImageDownload`) is `Dispose()`d to stop it as well (as UniTask's `UnityWebRequest` wait does `Abort()` on cancellation). If the token has already stopped when the wait starts, it is `Dispose()`d right after `DownloadImage` requests it. In `WhenAll` / `WhenAny`, all children whose token stopped have their loads `Dispose()`d, and children without a token are not stopped
+  - **A `Dispose()`d load also reaches your own `OnImageLoadError` in the next frame** (`result.State` is `VRCImageDownloadState.Unloaded`). Check `State` if you want to tell it apart from a real failure. The texture is not set on the material
+  - A load `Dispose()`d while still queued leaves the queue, so other loads start sooner. A load that has already started still counts toward the 5-second rule even if `Dispose()`d, and the next load does not start sooner (verified on a real client)
+- It works even if you write your own completion event (`OnAsyncGpuReadbackComplete`, etc.). At the top of that event, the waiters resume, and then your own code runs. If you don't write it, the event is added
+- Something that has already finished (stored in a variable and `await`ed later) continues without waiting. `null` also continues without waiting
+- It can be written as a statement `await` (`await X.ToUniTask();`, `var r = await X.ToUniTask();`, `r = await X.ToUniTask();`) and as arguments of `UniTask.WhenAll` / `WhenAny`:
+  - `var (ra, rb) = await UniTask.WhenAll(qa.ToUniTask(), qb.ToUniTask());`: in order, if not finished yet, resumes on the completion event. Can be mixed with `async` methods
+  - `var (i, ra, rb) = await UniTask.WhenAny(qa.ToUniTask(), qb.ToUniTask());`: like other `WhenAny`s, checks every frame whether one has finished (it is not woken by the completion event). Values of those that did not finish are `null`
+- It can be stored in variables and fields too: `var t = q.ToUniTask();`, `_t = q.ToUniTask();` into `UniTask<VRCAsyncGPUReadbackRequest> _t;`. Wait on it later with `await t` or `WhenAll(t, …)`; `t.Forget()` does nothing. The content is the request itself (`X`), so you can `await` the same variable any number of times (real UniTask throws on the second time)
+  - A single variable can only hold `ToUniTask()` of the same kind (mixing it with async method calls is a compile error)
+- Passing it as an argument, returning it, and `X.ToUniTask().Forget()` are not supported (compile error)
+- You can pass a `CancellationToken`: `X.ToUniTask(token)`, `this.LoadStringAsync(url, token)`, `this.RequestSerializationAsync(token)` (see the "CancellationToken" section above; use `CancelAfter` for timeouts). When it stops, the rest does not run. Only the wait stops; the GPU readback, string load and sync do not (VRCTween also `Kill()`s the tween, and image loading also `Dispose()`s the load; see the image loading item above and "Waiting for VRCTween" below). With a token, it becomes a wait that checks every frame whether it finished or was stopped, instead of waiting for the completion event (the same for `WhenAll`, `WhenAny` and stored forms; `WhenAll` / `WhenAny` stop without waiting for the others when the token of an unfinished child stops). Tokens that never cancel, such as `destroyCancellationToken` and `CancellationToken.None`, are the same as passing none. Whether it stopped is checked only while it has not finished yet. If it finishes and stops in the same frame, finishing wins and the rest runs. Something stored in a variable that has already finished continues on `await` even if the token stops later (as in UniTask)
+- If the `GameObject` is deactivated while waiting, it stops like any other `await`, and it does not resume even if it completes later or the object is reactivated (`await` it again to run it to the end). Merely disabling the behaviour does not stop it; it continues on completion. Destroying a waiting behaviour does not affect the waits of other behaviours
+- `using Cysharp.Threading.Tasks;` is all you need (the declarations are in `Cysharp.Threading.Tasks.UdonSharpPlusUniTaskExtensions` in `UdonSharpPlus.Runtime`). When called from ordinary C# outside Udon, it waits by checking every frame until completion
 
-### VRCTween を待つ
+### Waiting for VRCTween
 
-`VRCTween` の tween（`VRCTweenHandle`）も、`ToUniTask()` を付けて `await` できます。tween が終わる（最後まで進む・`Complete()`・`Kill()`）と、続きが動きます。値は返しません（`UniTask`）。
+`VRCTween` tweens (`VRCTweenHandle`) can also be `await`ed with `ToUniTask()`. When the tween ends (runs to the end, `Complete()`, `Kill()`), the rest runs. It returns no value (`UniTask`).
 
 ```csharp
 public GameObject door;
@@ -227,19 +229,19 @@ private async UniTask OpenDoor()
 }
 ```
 
-- **毎フレームは確かめません。** 終わるはずの時刻（`Duration - Elapsed` 秒後）に 1 回確かめ、まだ動いていれば（`SetDelay` の遅れ・一時停止・あとから足したループなど）、その時刻で確かめ直します。一時停止中は、0.25 秒より短い間隔では確かめません
-- **再開するのは、tween が終わった次のフレームです**（普通の `Update` の tween は、`Update` のあとに終わるため。`OnComplete` のイベントより 1 フレーム遅くなります）
-- **`OnComplete` には触りません。** 自分で付けた `OnComplete` も、そのまま届きます（`VRCTween` の `OnComplete` は 1 つの tween に 1 つしか付けられず、引数もないので、待つのには使いません）
-- **このクラス（と、継承でつながったクラス）の中で** tween を止めたとき（`h.Kill()`・`h.Complete()`・`VRCTween.KillAll()`・`VRCTween.KillAllTweens(x)`・`x.KillAllTweens()`）は、終わるはずの時刻を待たずに、次のフレームに再開します。**ほかのビヘイビアが止めたときは、終わるはずの時刻に気づいて再開します**（それまで待ちます）
-- もう終わった tween は、待たずに続きます（終わった tween は、`Restart()` しても動き出しません）
-- **無限ループ（`SetLoops(-1)`）の tween は終わらないので、`await` も終わりません**（`Kill()` すれば続きます）
-- **`h.ToUniTask(token)` のトークンが止まると、待ちが止まるだけでなく、tween も `Kill()` します**（まだ動いていれば。その位置で止まり、最後までは進みません）。待ち始めにトークンがもう止まっていたときも、その場で `Kill()` します。`catch (OperationCanceledException)` で位置を戻すなど、止めたあとに tween に上書きされずに済みます。`WhenAll`・`WhenAny` では、トークンが止まった子の tween を全部 `Kill()` し、トークンを渡していない子は止めません
-  - UniTask の DOTween の `ToUniTask` も、既定（`TweenCancelBehaviour.Kill`）で tween を Kill します。ただし UniTask の既定では、待ちの途中で止まったとき、`await` は例外にならずに続きが動き、次のトークンつきの待ちで初めて止まります。UdonSharp Plus は、ほかの待ちと同じく、その `await` で止まります（UniTask の `TweenCancelBehaviour.KillAndCancelAwait` と同じ）。キャンセルしたときの扱いを選ぶ引数（`TweenCancelBehaviour`）は未対応です
-- `WhenAll`・`WhenAny` の引数（`await UniTask.WhenAll(a.ToUniTask(), b.ToUniTask());`・`int i = await UniTask.WhenAny(...)`）、`UniTask` の変数・フィールド（`UniTask t = h.ToUniTask();`）にも、GPU の読み出しと同じく使えます。`WhenAny` に並べたものは、ほかの `WhenAny` と同じく 1 フレームごとに `IsActive` を見ます
+- **It does not check every frame.** It checks once at the time the tween should end (`Duration - Elapsed` seconds later), and if it is still running (a `SetDelay` delay, a pause, loops added later, etc.), checks again at that new time. While paused, it does not check more often than every 0.25 seconds
+- **It resumes in the frame after the tween ends** (ordinary `Update` tweens end after `Update`, so this is one frame later than the `OnComplete` event)
+- **It does not touch `OnComplete`.** An `OnComplete` you attached yourself still arrives as is (`VRCTween` allows only one `OnComplete` per tween and it takes no arguments, so it is not used for waiting)
+- **When the tween is stopped inside this class (and classes related by inheritance)** (`h.Kill()`, `h.Complete()`, `VRCTween.KillAll()`, `VRCTween.KillAllTweens(x)`, `x.KillAllTweens()`), it resumes in the next frame without waiting for the expected end time. **When another behaviour stops it, it notices at the expected end time and resumes** (it waits until then)
+- A tween that has already ended continues without waiting (an ended tween does not start moving again even with `Restart()`)
+- **A tween with infinite loops (`SetLoops(-1)`) never ends, so the `await` never ends either** (it continues if you `Kill()` it)
+- **When the token of `h.ToUniTask(token)` stops, not only does the wait stop, but the tween is also `Kill()`ed** (if still running; it stops where it is and does not run to the end). If the token has already stopped when the wait starts, it is `Kill()`ed right there. This way, things like restoring the position in `catch (OperationCanceledException)` are not overwritten by the tween afterwards. In `WhenAll` / `WhenAny`, all children whose token stopped have their tweens `Kill()`ed, and children without a token are not stopped
+  - UniTask's DOTween `ToUniTask` also kills the tween by default (`TweenCancelBehaviour.Kill`). However, with UniTask's default, when stopped mid-wait, the `await` does not throw and the rest runs, stopping only at the next wait with a token. UdonSharp Plus stops at that `await`, like other waits (the same as UniTask's `TweenCancelBehaviour.KillAndCancelAwait`). The argument that chooses the behaviour on cancellation (`TweenCancelBehaviour`) is not supported
+- It can also be used as an argument of `WhenAll` / `WhenAny` (`await UniTask.WhenAll(a.ToUniTask(), b.ToUniTask());`, `int i = await UniTask.WhenAny(...)`) and in `UniTask` variables and fields (`UniTask t = h.ToUniTask();`), like GPU readback. Those listed in `WhenAny` check `IsActive` every frame, like other `WhenAny`s
 
-### 文字列を読み込む（LoadStringAsync）
+### Loading strings (LoadStringAsync)
 
-文字列の読み込み（`VRCStringDownloader.LoadUrl`）は、戻り値がないので `ToUniTask()` は付けられません。代わりに `this.LoadStringAsync(url)` を `await` します。読み込みが終わる（成功・失敗）と続きが動き、値は読み込みそのもの（`IVRCStringDownload`）です。
+String loading (`VRCStringDownloader.LoadUrl`) has no return value, so `ToUniTask()` cannot be added. Instead, `await` `this.LoadStringAsync(url)`. When the load finishes (success or failure), the rest runs, and the value is the load itself (`IVRCStringDownload`).
 
 ```csharp
 public VRCUrl url;
@@ -251,17 +253,17 @@ private async UniTask<string> LoadText()
 }
 ```
 
-- **`this.` を付けて書いてください**（`LoadStringAsync` は `UdonSharpBehaviour` の拡張メソッドで、完了は `this` に届きます）。ほかのビヘイビアの `other.LoadStringAsync(url)` はコンパイルエラーです
-- 失敗は、例外にならず、`Error`・`ErrorCode`（HTTP の状態。ないファイルは `404`）で分かります（成功のときは `Error` が `null`、失敗のときは `Result` が `null`）。成功と失敗のどちらのイベントでも再開します
-- **どの読み込みが終わったかは、`Url` で見分けます。** 読み込みは VRChat の決まりで順番待ちがあり（実機でも ClientSim でも 5 秒ごとに 1 つ）、**頼んだ順に終わるとは限りません**。渡した `VRCUrl` そのものを先に探し、なければ同じ文字列の URL の読み込みを、頼んだ順に再開します。同じ URL をいくつか並べて待つと、どれがどの値を受け取るかは決まりません（中身は同じです）
-- 自分で `OnStringLoadSuccess`・`OnStringLoadError` を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します
-- `ToUniTask()` と同じく、`WhenAll`・`WhenAny` の引数（`var (a, b) = await UniTask.WhenAll(this.LoadStringAsync(u1), this.LoadStringAsync(u2));`）、`UniTask<IVRCStringDownload>` の変数・フィールドへの代入にも使えます。`LoadStringAsync` を呼んだ時点で読み込みは始まります（`await` しなくても）
-- `this.LoadStringAsync(url).Forget()`・引数に渡す・戻す書き方はコンパイルエラーです。待たずに読み込むときは、今までどおり `VRCStringDownloader.LoadUrl(url, this)` を使ってください
-- 自分のクラスに `LoadStringAsync` という名前のメソッドがあれば、そちらを呼びます（書き換えません）
+- **Write it with `this.`** (`LoadStringAsync` is an extension method on `UdonSharpBehaviour`, and completion arrives at `this`). `other.LoadStringAsync(url)` on another behaviour is a compile error
+- Failure is not an exception; it is indicated by `Error` and `ErrorCode` (the HTTP status; `404` for a missing file) (`Error` is `null` on success, and `Result` is `null` on failure). It resumes on either the success or the failure event
+- **Which load finished is determined by `Url`.** VRChat queues loads (one every 5 seconds, both on the client and in ClientSim), and **they do not necessarily finish in request order**. It first looks for the very `VRCUrl` you passed, and otherwise resumes loads with the same URL string in request order. If you wait on several loads of the same URL, which one receives which value is not determined (the contents are the same)
+- It works even if you write your own `OnStringLoadSuccess` / `OnStringLoadError`. At the top of that event, the waiters resume, and then your own code runs. If you don't write them, the events are added
+- Like `ToUniTask()`, it can be used as an argument of `WhenAll` / `WhenAny` (`var (a, b) = await UniTask.WhenAll(this.LoadStringAsync(u1), this.LoadStringAsync(u2));`) and assigned to `UniTask<IVRCStringDownload>` variables and fields. The load starts when `LoadStringAsync` is called (even without `await`)
+- `this.LoadStringAsync(url).Forget()`, passing it as an argument and returning it are compile errors. To load without waiting, use `VRCStringDownloader.LoadUrl(url, this)` as before
+- If your class has its own method named `LoadStringAsync`, that one is called (no rewrite)
 
-### 同期を待つ（RequestSerializationAsync）
+### Waiting for sync (RequestSerializationAsync)
 
-`RequestSerialization()` も戻り値がないので、`this.RequestSerializationAsync()` を `await` します。同期を頼み、同期が終わる（`OnPostSerialization` が届く）と続きが動きます。値は同期の結果（`SerializationResult`。`success`・`byteCount`）です。
+`RequestSerialization()` has no return value either, so `await` `this.RequestSerializationAsync()`. It requests a sync, and when the sync finishes (`OnPostSerialization` arrives), the rest runs. The value is the sync result (`SerializationResult`: `success`, `byteCount`).
 
 ```csharp
 [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
@@ -279,49 +281,49 @@ public class Score : UdonSharpBehaviour
 }
 ```
 
-- **`[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]` のクラス（または基底クラスが Manual）だけで使えます**（Continuous は勝手に同期し、None は同期しないので、コンパイルエラーにします）。`this.` を付けて書いてください
-- **オーナーでないときは、同期は起きないので、待たずに続き、`success` が `false`（`byteCount` は `0`）の結果を返します**（`RequestSerialization()` は呼びません）。`WhenAll`・`WhenAny` に並べても、同じフレームのうちに終わります。自分で書いた `OnPreSerialization`・`OnPostSerialization` も呼ばれません。先に `Networking.SetOwner` してください
-- **同じフレームに何回か頼んだものは、1 回の同期にまとまり、一緒に再開します**（VRChat の `RequestSerialization` と同じです。`OnPostSerialization` には、どの頼みの結果かが分からないので、そのとき待っているものを全部再開します）。再開した続きの中でもう一度 `await this.RequestSerializationAsync()` すると、次の同期を待ちます
-- **ClientSim（エディタの Play）では、再開しません。** ClientSim は、プレイヤーオブジェクトでない UdonBehaviour の `OnPreSerialization`・`OnPostSerialization` を呼ばないためです（[ClientSim の説明](https://creators.vrchat.com/worlds/clientsim/)。`RequestSerialization` しても同期のイベントが来ません）。エディタで確かめるときは、Play の間だけ、`RequestSerialization` が呼ばれたら（`UdonBehaviour.RequestSerializationHook`）次のフレームに `UdonBehaviour.OnPreSerialization()`・`OnPostSerialization(new SerializationResult(true, n))` を呼ぶエディタのスクリプトを書いてください（このリポジトリの `Assets/FeatureTests/Editor/SerializationSim.cs` が例です。`EditorOnly` のタグの GameObject は、Play に入るときに消えるので、シーンには置けません）
-- 自分で `OnPostSerialization` を書いていても使えます。そのイベントの先頭で、待っているものが再開し、そのあとで自分の処理が動きます。書いていなければ、イベントを足します。`OnPreSerialization` には触りません
-- `ToUniTask()` と同じく、`WhenAll`・`WhenAny` の引数、`UniTask<SerializationResult>` の変数・フィールドへの代入にも使えます。呼んだ時点で同期を頼みます（`await` しなくても）
-- `this.RequestSerializationAsync().Forget()`・引数に渡す・戻す書き方はコンパイルエラーです。待たないときは、今までどおり `RequestSerialization()` を使ってください
+- **It can only be used in `[UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]` classes (or classes whose base class is Manual)** (Continuous syncs on its own and None never syncs, so they are compile errors). Write it with `this.`
+- **When you are not the owner, no sync happens, so it continues without waiting and returns a result with `success` `false` (`byteCount` `0`)** (`RequestSerialization()` is not called). Even in `WhenAll` / `WhenAny`, it finishes within the same frame. Your own `OnPreSerialization` / `OnPostSerialization` are not called either. Call `Networking.SetOwner` first
+- **Several requests in the same frame are merged into one sync and resume together** (the same as VRChat's `RequestSerialization`; `OnPostSerialization` does not tell which request the result is for, so it resumes everything waiting at that time). Calling `await this.RequestSerializationAsync()` again in the resumed code waits for the next sync
+- **In ClientSim (Play in the editor), it does not resume.** ClientSim does not call `OnPreSerialization` / `OnPostSerialization` on UdonBehaviours that are not player objects ([ClientSim documentation](https://creators.vrchat.com/worlds/clientsim/); `RequestSerialization` produces no sync events). To check it in the editor, write an editor script that, only during Play, calls `UdonBehaviour.OnPreSerialization()` and `OnPostSerialization(new SerializationResult(true, n))` in the next frame when `RequestSerialization` is called (`UdonBehaviour.RequestSerializationHook`) (`Assets/FeatureTests/Editor/SerializationSim.cs` in this repository is an example; GameObjects tagged `EditorOnly` are removed when entering Play, so it cannot be placed in the scene)
+- It works even if you write your own `OnPostSerialization`. At the top of that event, the waiters resume, and then your own code runs. If you don't write it, the event is added. `OnPreSerialization` is not touched
+- Like `ToUniTask()`, it can be used as an argument of `WhenAll` / `WhenAny` and assigned to `UniTask<SerializationResult>` variables and fields. The sync is requested when it is called (even without `await`)
+- `this.RequestSerializationAsync().Forget()`, passing it as an argument and returning it are compile errors. If you don't need to wait, use `RequestSerialization()` as before
 
-## UniTask との違い
+## Differences from UniTask
 
-- **`UniTask.Yield()` は、次のフレームに再開します。** UniTask は、`Update` より前（`Start` など）で呼ぶと、同じフレームのうちに再開することがあります（`NextFrame()` は必ず次のフレーム）。ここでは、どちらも次のフレームです
-- **待つ時間・フレーム数が負のとき（`DelayFrame(-1)`・`Delay(-5)`）は、例外にならず、1 フレーム待ちます。** UniTask は `ArgumentOutOfRangeException` を投げます（Udon では、例外でビヘイビアが止まります）。`DelayFrame(0)` は 1 フレーム待ちます（UniTask と同じ）
-- **`PlayerLoopTiming` は無視します。** 再開するのは、Udon の遅れのイベントが届くときです（コルーチンと同じ）
-- **`WhenAll`**：子を全部始めてから、順に待ちます。同期的に終わる（`await` がない）子を待つと、次のフレームに再開します（コルーチンの「終わったものを待つ」と同じ）。UniTask は、その場で続きます。`UniTask.Delay` などの待ちを並べたものは、全部が終わるまで 1 フレームごとに見ます（待ちの子はコルーチンにならないため）
-- **`WhenAny`**：どれかが終わったかを、1 フレームごとに見ます。終わったフレームのうちには再開せず、次の見るときに続きます（UniTask は、終わったらすぐ続きます）。同じフレームに複数が終わったときは、並べた順で先のものを、終わったものとします
-- **例外**：`await` のあとで例外が起きると、そのビヘイビアが止まります（Udon は例外でビヘイビアが止まります）。例外を投げる・`try` / `catch` で受けることはできません（キャンセルだけは `catch (OperationCanceledException)` で受け止められます）
-- **止め方**：`async` のメソッドには、`StopCoroutine` に渡す値がありません。GameObject を非アクティブにすると、すべて止まります（コルーチンと同じ。Udon の `Start` が済む前に非アクティブにしたときは止まらないのも同じ）。ビヘイビアを無効にしても止まりません
-- **同時に動かせる数**：同じメソッドを、何度でも並行して始められます（コルーチンと同じ）。ただし、動いている途中の async メソッドが、自分自身を `await` なしで呼ぶ（`Foo();`）形は、コルーチンと同じく、コンパイルエラー（コンパイル時にたどれないものは、実行時に止めます）です。`await Foo();` の形なら呼べます
+- **`UniTask.Yield()` resumes in the next frame.** In UniTask, calling it before `Update` (in `Start`, etc.) can resume within the same frame (`NextFrame()` is always the next frame). Here, both resume in the next frame
+- **When the wait time or frame count is negative (`DelayFrame(-1)`, `Delay(-5)`), it does not throw and waits one frame.** UniTask throws `ArgumentOutOfRangeException` (in Udon, an exception halts the behaviour). `DelayFrame(0)` waits one frame (same as UniTask)
+- **`PlayerLoopTiming` is ignored.** Resumption happens when Udon's delayed events arrive (same as coroutines)
+- **`WhenAll`**: starts all children, then waits on them in order. Waiting on a child that finishes synchronously (has no `await`) resumes in the next frame (same as "waiting on something that has finished" for coroutines). UniTask continues immediately. When waits such as `UniTask.Delay` are listed, it checks every frame until all finish (wait children are not coroutines)
+- **`WhenAny`**: checks every frame whether any one has finished. It does not resume within the frame in which one finished; it continues at the next check (UniTask continues as soon as one finishes). When several finish in the same frame, the one listed first counts as the one that finished
+- **Exceptions**: if an exception occurs after an `await`, the behaviour halts (Udon halts behaviours on exceptions). You cannot throw exceptions or catch them with `try` / `catch` (only cancellation can be caught with `catch (OperationCanceledException)`)
+- **Stopping**: `async` methods have no value to pass to `StopCoroutine`. Deactivating the GameObject stops all of them (same as coroutines; also the same in that deactivating before Udon's `Start` has run does not stop them). Disabling the behaviour does not stop them
+- **How many can run at once**: the same method can be started concurrently any number of times (same as coroutines). However, a running async method calling itself without `await` (`Foo();`) is a compile error, as with coroutines (what cannot be traced at compile time is stopped at run time). The `await Foo();` form can be called
 
-## 未対応の書き方（コンパイルエラー）
+## Unsupported forms (compile errors)
 
-エラーは、`await`・メソッドの宣言の行に出ます。
+Errors are reported on the `await` line or the method declaration line.
 
-- `ToUniTask()`・`this.LoadStringAsync(url)`・`this.RequestSerializationAsync()` を、文の `await`・`WhenAll`・`WhenAny` の引数・`UniTask` の変数への代入以外で使う書き方（引数に渡す・戻す・`X.ToUniTask().Forget()`）
-- 配列・List に入れた `UniTask` を渡す `WhenAll`・`WhenAny`、`Run`・`SwitchToThreadPool`・`WaitUntilValueChanged`・`UniTaskCompletionSource` など、上の表にない `await`
-- `UniTask` の値を、引数・戻り値・配列・List に入れる書き方（変数・フィールドに入れるのは使えます）、`UniTask.CompletedTask` を変数に入れる書き方
-- 式の途中の `await`（`n += await Foo();` のような複合代入も同じです。`+=` は、`await` の前に左の値を読むので、`var d = await Foo(); n += d;` と書いてください）
-- `catch (OperationCanceledException)` 以外の `try`（`finally`・ほかの例外・`when`）の中の `await`、`using`・`lock` の中の `await`
-- `CancellationToken` のうち、上の「CancellationToken」の節にないもの（`CancelAsync`・`Register`・配列を渡す `CreateLinkedTokenSource`・別のビヘイビアとトークンを共有する書き方・UniTask の `Timeout`・`TimeoutWithoutException` など）
-- `static` の async メソッド、ジェネリックの async メソッド（`async UniTask Foo<T>()`）、`abstract` の async メソッド（`abstract UniTask Foo();` のように、`async` を付けない `UniTask` を返す宣言）、`Task`・`ValueTask` を返す async メソッド、ref・out・in の引数がある async メソッド
-- ほかのビヘイビアの async メソッドを呼ぶ（`other.Foo();`）。そのビヘイビアに、async を始める public メソッドを作って呼んでください
-- `async` のラムダ・匿名メソッド・ローカル関数（`async () => { ... }`・`async delegate { ... }`・`UniTask.Void(async () => { ... })`）。`async` のメソッドを書いて、`Foo();` で呼んでください
-- UdonSharpBehaviour でないクラスの async メソッド・async のラムダ・async のローカル関数
+- Using `ToUniTask()`, `this.LoadStringAsync(url)` or `this.RequestSerializationAsync()` anywhere other than a statement `await`, an argument of `WhenAll` / `WhenAny`, or an assignment to a `UniTask` variable (passing as an argument, returning, `X.ToUniTask().Forget()`)
+- `WhenAll` / `WhenAny` given `UniTask`s in an array or List, and `await`s not in the table above, such as `Run`, `SwitchToThreadPool`, `WaitUntilValueChanged` and `UniTaskCompletionSource`
+- Putting `UniTask` values in arguments, return values, arrays or Lists (storing them in variables and fields is supported), and storing `UniTask.CompletedTask` in a variable
+- `await` in the middle of an expression (the same applies to compound assignments like `n += await Foo();`. `+=` reads the left value before the `await`, so write `var d = await Foo(); n += d;`)
+- `await` inside a `try` other than `catch (OperationCanceledException)` (`finally`, other exceptions, `when`), and `await` inside `using` / `lock`
+- `CancellationToken` features not in the "CancellationToken" section above (`CancelAsync`, `Register`, `CreateLinkedTokenSource` given an array, sharing tokens with another behaviour, UniTask's `Timeout` / `TimeoutWithoutException`, etc.)
+- `static` async methods, generic async methods (`async UniTask Foo<T>()`), `abstract` async methods (declarations returning `UniTask` without `async`, like `abstract UniTask Foo();`), async methods returning `Task` / `ValueTask`, and async methods with ref, out or in parameters
+- Calling another behaviour's async method (`other.Foo();`). Create a public method on that behaviour that starts the async, and call that
+- `async` lambdas, anonymous methods and local functions (`async () => { ... }`, `async delegate { ... }`, `UniTask.Void(async () => { ... })`). Write an `async` method and call it with `Foo();`
+- async methods, async lambdas and async local functions in classes that are not UdonSharpBehaviours
 
-## 負荷
+## Cost
 
-`async` の呼び出し・`await` の負荷は、同じことをコルーチンで書いたときと同じです（[負荷の目安](cost.md)の「コルーチン」）。値を返す async（`UniTask<T>`）は、呼ぶたびに戻り値の置き場の `object[]`（要素 1 つ）を 1 つ作り、値の型（`int` など）の戻り値は、ボックス化で 1 回確保します。
+The cost of `async` calls and `await` is the same as writing the same thing with coroutines ("Coroutines" in the [cost guide](cost.md)). A value-returning async (`UniTask<T>`) creates one `object[]` (with one element) for the return value on every call, and a value-type (`int`, etc.) return value is boxed, allocating once.
 
-`await X.ToUniTask()` は、待っているあいだは何も動きません（毎フレーム確かめません）。VRCTween は、終わるはずの時刻に確かめるイベントが、1 つの tween で普通 1〜2 回届きます（一時停止中は 0.25 秒より短い間隔では確かめません）。`WhenAny` に並べたものだけは、ほかの `WhenAny` と同じく 1 フレームごとに `done` を見ます。待っているものの一覧は、ビヘイビアごとに 1 つ（最初は 4 つ分）で、満杯になると、止めたものを詰めてから、足りなければ 2 倍に広げます。
+`await X.ToUniTask()` does nothing while waiting (it does not check every frame). For VRCTween, the event that checks at the expected end time usually arrives 1–2 times per tween (while paused, it does not check more often than every 0.25 seconds). Only those listed in `WhenAny` check `done` every frame, like other `WhenAny`s. There is one list of waiters per behaviour (initially 4 slots); when it is full, stopped entries are compacted first, and if still not enough, it is doubled.
 
-## 仕組み
+## How it works
 
-書き換えの段（`AsyncLowering`）が、コルーチンの段より前に、`async` のメソッドを `IEnumerator` を返すメソッドにします。
+A rewrite stage (`AsyncLowering`) runs before the coroutine stage and turns `async` methods into methods that return `IEnumerator`.
 
 ```csharp
 async UniTask Foo(int n) { A(); await UniTask.Delay(500); B(); }
@@ -330,7 +332,7 @@ IEnumerator Foo(int n) { A(); yield return new WaitForSeconds((500) / 1000f); B(
 Foo(3);   // → StartCoroutine(Foo(3));
 ```
 
-値を返す async は、戻り値の置き場を、呼ぶ側が開始ごとに作って、最後の引数で渡します（コルーチンの状態は、終わると使い回されるので、状態の中には置きません。並行して同じメソッドを動かしても、値は混ざりません）。
+For value-returning async methods, the caller creates the return-value slot for each start and passes it as the last argument (coroutine state is reused once finished, so the value is not kept in the state; running the same method concurrently does not mix up values).
 
 ```csharp
 async UniTask<int> Add(int a, int b) { await UniTask.Yield(); return a + b; }
@@ -340,36 +342,36 @@ IEnumerator Add(int a, int b, object[] __ar) { yield return null; { __ar[0] = (o
 object[] __ar0 = new object[1]; yield return Add(1, 2, __ar: __ar0); var x = ((int)__ar0[0]);
 ```
 
-`await X.ToUniTask()` は、まだ終わっていなければコルーチンを止め、待っているものの一覧に（`X`, コルーチンの番号）を入れます。完了のイベントの先頭で、一覧から同じ `X` を待っているものを探して、待ち始めた順に再開します。
+`await X.ToUniTask()` stops the coroutine if `X` has not finished yet and adds (`X`, coroutine number) to the list of waiters. At the top of the completion event, it looks up the waiters for the same `X` in the list and resumes them in the order they started waiting.
 
 ```csharp
 var r = await VRCAsyncGPUReadback.Request(tex, 0, this).ToUniTask();
 // →
 VRCAsyncGPUReadbackRequest __xw0 = VRCAsyncGPUReadback.Request(tex, 0, this);
-if (__xw0 != null && !__xw0.done) /* 止めて、一覧に入れる */;
+if (__xw0 != null && !__xw0.done) /* stop and add to the list */;
 var r = __xw0;
-public override void OnAsyncGpuReadbackComplete(VRCAsyncGPUReadbackRequest request) { /* request を待っているものを再開 */ }
+public override void OnAsyncGpuReadbackComplete(VRCAsyncGPUReadbackRequest request) { /* resume those waiting for request */ }
 ```
 
-`this.LoadStringAsync(url)` は、受け取り券（`object[]`。URL と、届いた読み込み）を作って、まだ届いていない券の一覧に入れ、`LoadUrl(url, this)` を呼びます。完了のイベントの先頭で、届いた読み込みの `Url` と同じ券（同じ `VRCUrl` を先に、なければ同じ文字列のもの）を一覧から外して読み込みを入れ、その券を待っているものを再開します。
+`this.LoadStringAsync(url)` creates a ticket (`object[]`: the URL and the arrived load), adds it to the list of tickets not yet delivered, and calls `LoadUrl(url, this)`. At the top of the completion event, it removes the ticket matching the arrived load's `Url` (the same `VRCUrl` first, otherwise one with the same string) from the list, stores the load in it, and resumes those waiting on that ticket.
 
 ```csharp
 var r = await this.LoadStringAsync(url);
 // →
-object[] __xw0 = __co_sl(url);   // 券を作って LoadUrl(url, this)
-if (__xw0[1] == null) /* 止めて、一覧に入れる */;
+object[] __xw0 = __co_sl(url);   // create the ticket and LoadUrl(url, this)
+if (__xw0[1] == null) /* stop and add to the list */;
 var r = (IVRCStringDownload)__xw0[1];
 ```
 
-`this.RequestSerializationAsync()` も同じく受け取り券を作り（オーナーなら一覧に入れて `RequestSerialization()` を呼び、オーナーでなければ失敗の結果を入れてすぐ返す）、`OnPostSerialization` の先頭で、そのとき一覧にある券の全部に結果を入れて再開します。
+`this.RequestSerializationAsync()` likewise creates a ticket (if owner, adds it to the list and calls `RequestSerialization()`; if not owner, stores a failure result and returns immediately), and at the top of `OnPostSerialization`, stores the result in every ticket in the list at that time and resumes them.
 
-VRCTween は、完了のイベントの代わりに、終わるはずの時刻に届く遅れのイベント（`SendCustomEventDelayedSeconds`）で確かめます。待っているものの一覧（tween, コルーチンの番号, 確かめる時刻）を見て、`IsActive` が `false` のものを待ち始めた順に再開し、確かめる時刻を過ぎてまだ動いているものは、残りの時間で予約し直します。このクラスの中の `h.Kill()` などは、`h.Kill()` のあとに次のフレームの確かめを予約するメソッド（`__co_twkill(h)` など）の呼び出しにします。
+VRCTween checks with a delayed event (`SendCustomEventDelayedSeconds`) that arrives at the expected end time, instead of a completion event. It looks at the list of waiters (tween, coroutine number, check time), resumes those whose `IsActive` is `false` in the order they started waiting, and reschedules those still running past their check time for the remaining time. Calls such as `h.Kill()` inside this class are rewritten into calls to methods (`__co_twkill(h)`, etc.) that schedule a check for the next frame after `h.Kill()`.
 
 ```csharp
 await h.ToUniTask();
 // →
 VRCTweenHandle __xw0 = h;
-if (__xw0.IsActive) /* 止めて、一覧に入れ、Duration - Elapsed 秒後の確かめを予約する */;
+if (__xw0.IsActive) /* stop, add to the list, and schedule a check Duration - Elapsed seconds later */;
 ```
 
-行は増やしません。コルーチンの状態機械・デバッグ情報（実行時例外の位置）も、コルーチンと同じです。
+No lines are added. The coroutine state machine and debug information (positions of run-time exceptions) are the same as for coroutines.

@@ -1,10 +1,12 @@
-# List / Dictionary・ラムダ・LINQ（実験的）
+# List / Dictionary, lambdas and LINQ (experimental)
 
-`List<T>`・`Dictionary<TKey, TValue>` と、それを使うラムダ・LINQ です。
+English | [日本語](collections.ja.md)
+
+`List<T>` and `Dictionary<TKey, TValue>`, and the lambdas and LINQ that use them.
 
 ## List / Dictionary
 
-`List<T>` と `Dictionary<TKey, TValue>` を書くと、内部では Udon の `DataList` / `DataDictionary` で動きます。要素は、宣言した型で `DataToken` と変換されます。
+When you write `List<T>` and `Dictionary<TKey, TValue>`, they run on Udon's `DataList` / `DataDictionary` internally. Elements are converted to and from `DataToken` with the declared type.
 
 ```csharp
 private List<int> _scores = new List<int> { 1, 2, 3 };
@@ -19,38 +21,38 @@ if (_bullets.TryGetValue("a", out Bullet b)) { ... }
 foreach (var kv in _bullets) Debug.Log(kv.Key + kv.Value.damage);
 ```
 
-対応している書き方：
+What you can write:
 
-- 要素の型：数値型、`bool`、`string`、enum、`Vector3` などの値型、UnityEngine.Object、普通のクラス、インタフェース、入れ子の List / Dictionary
-- 作成：`new List<T>()`、コレクション初期化子（`{ 1, 2 }`、`{ { "a", 1 } }`、`{ ["a"] = 1 }`）、List・配列からのコピー、Dictionary からのコピー（`new Dictionary<K, V>(other)`）。容量の指定（`new List<int>(10)`）は書けますが、無視します。比較子の指定（`StringComparer.Ordinal` など）は未対応です
-- List：添字（読み書き、`+=`、`++`）、`Count`、`Add`、`Insert`、`Remove`、`RemoveAt`、`RemoveRange`、`Contains`、`IndexOf`、`LastIndexOf`、`Clear`、`Sort()`、`Reverse()`、`AddRange`、`InsertRange`、`GetRange`、`ToArray`
-- Dictionary：添字（読み書き、`+=`、`++`）、`Count`、`Add`、`Remove`、`ContainsKey`、`ContainsValue`、`TryGetValue`、`Clear`
-- `foreach`：List、Dictionary（`kv.Key`／`kv.Value`）、`dict.Keys`、`dict.Values`。`kv` は変数に入れる、メソッドに渡す、ラムダの中で使う、などもできます（下の「KeyValuePair」）
-- `KeyValuePair<K, V>`（変数・引数・戻り値・List の要素、`new KeyValuePair<K, V>(k, v)`、`.Key`／`.Value`）
-- フィールドの初期化子、メソッドの引数・戻り値（インタフェースのメソッドを含む）
-- `using` の別名（`using IntList = List<int>;` と書いて `IntList xs = new IntList();`）
-- ラムダを受け取る List のメソッド：`Find`、`FindLast`、`FindIndex`、`FindLastIndex`（どちらも開始・個数の指定を含む）、`FindAll`、`ConvertAll`、`Exists`、`TrueForAll`、`RemoveAll`、`ForEach`、`Sort(Comparison)`（下の「ラムダ」）
+- Element types: numeric types, `bool`, `string`, enums, value types such as `Vector3`, UnityEngine.Object, plain classes, interfaces, nested Lists / Dictionaries
+- Creating them: `new List<T>()`, collection initializers (`{ 1, 2 }`, `{ { "a", 1 } }`, `{ ["a"] = 1 }`), copies from a List or array, copies from a Dictionary (`new Dictionary<K, V>(other)`). A capacity (`new List<int>(10)`) can be written but is ignored. Comparers (`StringComparer.Ordinal` and so on) are not supported
+- List: the indexer (reading and writing, `+=`, `++`), `Count`, `Add`, `Insert`, `Remove`, `RemoveAt`, `RemoveRange`, `Contains`, `IndexOf`, `LastIndexOf`, `Clear`, `Sort()`, `Reverse()`, `AddRange`, `InsertRange`, `GetRange`, `ToArray`
+- Dictionary: the indexer (reading and writing, `+=`, `++`), `Count`, `Add`, `Remove`, `ContainsKey`, `ContainsValue`, `TryGetValue`, `Clear`
+- `foreach`: over a List, a Dictionary (`kv.Key` / `kv.Value`), `dict.Keys` and `dict.Values`. `kv` can also be put in a variable, passed to a method, used inside a lambda and so on ("KeyValuePair" below)
+- `KeyValuePair<K, V>` (variables, parameters, return values, List elements, `new KeyValuePair<K, V>(k, v)`, `.Key` / `.Value`)
+- Field initializers, and method parameters and return values (including interface methods)
+- `using` aliases (write `using IntList = List<int>;` and then `IntList xs = new IntList();`)
+- List methods that take lambdas: `Find`, `FindLast`, `FindIndex`, `FindLastIndex` (both including the forms with a start and count), `FindAll`, `ConvertAll`, `Exists`, `TrueForAll`, `RemoveAll`, `ForEach`, `Sort(Comparison)` ("Lambdas" below)
 
-未対応の書き方（コンパイルエラーになります）：
+What you cannot write (compile errors):
 
-- List / Dictionary 型のフィールドのシリアライズと同期（public、`[SerializeField]`、`[UdonSynced]`）。private にしてください
-- 未対応の LINQ のメソッド（下の「LINQ」）
-- `IEnumerable<T>` などとして扱うこと（`IEnumerable<int> a = list;` など。下の「IEnumerable」）、`GetEnumerator()`、`?.`
-- `foreach (var (k, v) in dict)` の分解（`KeyValuePair` の分解は未対応のため。[タプル](tuples.md)の分解は使えます。`kv.Key`／`kv.Value` を使ってください）
-- `Keys`／`Values` を `foreach`、`.Count`、LINQ 以外で使うこと
-- 要素への代入の値を式として使うこと（`x = list[0] = 1`）。複合代入とインクリメントの代入先・添字に、変数・フィールド・定数以外を書くこと（`Get()[0] += 1`、入れ子の `nested[0][1] += 1`）。いったん変数に入れてください（`List<int> row = nested[0]; row[1] += 1;`）。入れ子の要素への普通の代入（`nested[0][1] = 1`）は書けます
-- `TryGetValue` をループの条件の中で使うこと
+- Serializing and syncing fields of List / Dictionary types (public, `[SerializeField]`, `[UdonSynced]`). Make them private
+- LINQ methods that are not supported ("LINQ" below)
+- Treating them as `IEnumerable<T>` and so on (`IEnumerable<int> a = list;` and so on; "IEnumerable" below), `GetEnumerator()`, `?.`
+- Deconstruction in `foreach (var (k, v) in dict)` (deconstructing `KeyValuePair` is not supported. Deconstructing [tuples](tuples.md) works. Use `kv.Key` / `kv.Value`)
+- Using `Keys` / `Values` for anything other than `foreach`, `.Count` and LINQ
+- Using the value of an assignment to an element as an expression (`x = list[0] = 1`). Writing anything other than a variable, field or constant as the target or index of compound assignment and increment (`Get()[0] += 1`, nested `nested[0][1] += 1`). Put it in a variable first (`List<int> row = nested[0]; row[1] += 1;`). A plain assignment to a nested element (`nested[0][1] = 1`) can be written
+- Using `TryGetValue` in the condition of a loop
 
-注意：
+Notes:
 
-- `DataList` / `DataDictionary` を直接書いた場合は、UdonSharp のままです（`foreach` は使えません）
-- `foreach` の途中で List / Dictionary を書き換えないでください（C# では `InvalidOperationException` になる書き方です）。Udon では検出されず、回る回数は最初の要素数のままです。List に Add した要素は回らず、Remove / Clear すると範囲外を読んで Udon の実行時例外になります
-- 存在しないキーを添字で読んだときは、C# の `KeyNotFoundException` ではなく、Udon の実行時例外になります
-- `Dictionary` の `foreach` と LINQ の順番は、`DataDictionary` の `GetKeys()` の順番です（C# の `Dictionary` と同じとは限りません）
+- When you write `DataList` / `DataDictionary` directly, they stay as UdonSharp handles them (`foreach` cannot be used)
+- Do not change a List / Dictionary in the middle of a `foreach` over it (in C# this throws `InvalidOperationException`). Udon does not detect it, and the loop runs as many times as there were elements at the start. Elements added to a List are not visited, and Remove / Clear reads out of range and causes an Udon runtime exception
+- Reading a key that does not exist with the indexer causes an Udon runtime exception, not C#'s `KeyNotFoundException`
+- The order of `foreach` and LINQ over a `Dictionary` is the order of `DataDictionary`'s `GetKeys()` (it is not always the same as a C# `Dictionary`)
 
-### ラムダ
+### Lambdas
 
-上記の List のメソッドと LINQ の引数に、ラムダを直接書けます。ループとラムダの本体は、呼び出しごとに生成するメソッドの中に入ります。ラムダを `Func`・`Predicate` などの変数に入れてから渡すこともできます（[デリゲート](delegates.md)）。
+You can write lambdas directly as arguments of the List methods above and of LINQ. The loop and the body of the lambda go into a method generated for each call. You can also put a lambda in a variable of `Func`, `Predicate` and so on first and pass that ([Delegates](delegates.md)).
 
 ```csharp
 int limit = 4;
@@ -60,116 +62,116 @@ _scores.ForEach(s => total += s);
 _scores.Sort((a, b) => b - a);
 ```
 
-- ラムダの中から、ローカル変数・引数を読み書きできます（ラムダが外側の変数を使うことを、キャプチャといいます）。書き込みも C# と同じく、呼び出しの直後からキャプチャした変数に反映されます。フィールドもそのまま読み書きできます
-- 本体は式（`x => x > 0`）とブロック（`x => { ... }`）のどちらでも書けます。メソッド名を渡すこともできます（`_scores.Exists(IsOdd)`）
-- `Func`・`Predicate`・`Comparison`・`Action` の変数・フィールド・引数も渡せます（`_scores.Exists(isOdd)`、`_scores.Sort(compare)`。[デリゲート](delegates.md)）
-- 戻り値のないラムダ（`ForEach` など）の式の本体には、普通のクラスのフィールド・プロパティや、List / Dictionary の要素への代入・インクリメントも書けます（`_enemies.ForEach(e => e.hp -= 1)`、`_names.ForEach(n => _counts[n]++)`）
-- `Sort(Comparison)` は安定な並べ替え（マージソート）です（C# の `List.Sort` は安定とは限りません）。作業用の配列は、呼び出し箇所ごとのフィールドを使い回します（初めは 16 個分で、足りないときだけ大きく作り直します）。普通のクラスのメソッドの中（UdonSharp は static フィールドを使えないため）では、毎回作ります
-- `FindIndex(start, count, match)` などで範囲外を指定したときは、C# の `ArgumentOutOfRangeException` ではなく、Udon の実行時例外か、見つからない結果（-1）になります
-- ラムダの中で起きたコンパイルエラーと実行時例外は、元のラムダの位置に表示されます
+- Lambdas can read and write local variables and parameters (a lambda using a variable from outside is called capturing). As in C#, writes are visible in the captured variable right after the call. Fields can be read and written as they are
+- The body can be an expression (`x => x > 0`) or a block (`x => { ... }`). You can also pass a method name (`_scores.Exists(IsOdd)`)
+- Variables, fields and parameters of `Func`, `Predicate`, `Comparison` and `Action` can be passed too (`_scores.Exists(isOdd)`, `_scores.Sort(compare)`; [Delegates](delegates.md))
+- The expression body of a lambda with no return value (`ForEach` and so on) can assign to or increment fields and properties of plain classes and elements of Lists / Dictionaries (`_enemies.ForEach(e => e.hp -= 1)`, `_names.ForEach(n => _counts[n]++)`)
+- `Sort(Comparison)` is a stable sort (merge sort) (C#'s `List.Sort` is not guaranteed to be stable). The working array is a field for each call site that is reused (16 elements at first, made larger only when it is not enough). Inside methods of plain classes (UdonSharp cannot use static fields), it is created each time
+- An out-of-range argument to `FindIndex(start, count, match)` and so on causes an Udon runtime exception or a not-found result (-1), not C#'s `ArgumentOutOfRangeException`
+- Compile errors and runtime exceptions inside a lambda are shown at the location of the original lambda
 
-未対応の書き方（コンパイルエラーになります）：
+What you cannot write (compile errors):
 
-- ほかの .NET のメソッドの引数のラムダ（`Array.Exists(arr, x => x > 0)` など）
-- `ConvertAll` に `Converter` の変数を渡すこと（ラムダかメソッド名を直接書いてください）
-- フィールドの初期化子の中で、ラムダを渡す List のメソッドを呼ぶこと
-- `[RecursiveMethod]` を付けたメソッドの中で、ローカル変数・引数をキャプチャして書き込むラムダ。キャプチャした変数は `ref` 引数で生成メソッドに渡しますが、UdonSharp は `[RecursiveMethod]` の中での `ref` 引数のメソッドの呼び出しに対応していないため、UdonSharp のエラー（`U# does not yet support calling user methods with ref/out parameters from methods marked with RecursiveMethod`）になります。読むだけのラムダは使えます
+- Lambdas as arguments of other .NET methods (`Array.Exists(arr, x => x > 0)` and so on)
+- Passing a `Converter` variable to `ConvertAll` (write a lambda or method name directly)
+- Calling List methods that take lambdas inside field initializers
+- Lambdas that capture and write local variables and parameters inside a method marked `[RecursiveMethod]`. Captured variables are passed to the generated method as `ref` parameters, but UdonSharp does not support calling methods with `ref` parameters inside `[RecursiveMethod]`, so this is an UdonSharp error (`U# does not yet support calling user methods with ref/out parameters from methods marked with RecursiveMethod`). Lambdas that only read work
 
 ### KeyValuePair
 
-`KeyValuePair<K, V>` は、普通のクラスと同じ形の `object[]`（先頭に型名、続けてキーと値）になります。`Key`／`Value` は読み取り専用なので、値型の `KeyValuePair` と同じように使えます。
+`KeyValuePair<K, V>` becomes an `object[]` in the same shape as a plain class (the type name first, then the key and value). `Key` / `Value` are read-only, so it can be used the same way as the value-type `KeyValuePair`.
 
 ```csharp
 foreach (var kv in _scoreTable)  // Dictionary<string, int>
 {
-    if (IsHigh(kv))            // KeyValuePair<string, int> を受け取るメソッドに渡す
-        _picked.Add(kv);       // List<KeyValuePair<string, int>> に入れる
+    if (IsHigh(kv))            // pass it to a method that takes a KeyValuePair<string, int>
+        _picked.Add(kv);       // put it in a List<KeyValuePair<string, int>>
 }
-var best = _scoreTable.OrderByDescending(kv => kv.Value).First();   // LINQ から取り出す
+var best = _scoreTable.OrderByDescending(kv => kv.Value).First();   // take it out of LINQ
 Debug.Log(best.Key + best.Value);
 ```
 
-- `foreach (var kv in dict)` と LINQ の中では、`kv.Key`／`kv.Value` だけを使う間は `object[]` を作りません（キーと `dict[キー]` に書き換えます）。変数に入れる、メソッドに渡すなど、`kv` そのものを使うところでだけ作ります
-- `kv` そのものを使うたびに新しい `object[]` を作るので、`Equals` で比べると同じインスタンスかどうかの比較になります（`.Key`／`.Value` で比べてください）
+- In `foreach (var kv in dict)` and in LINQ, no `object[]` is created as long as only `kv.Key` / `kv.Value` are used (they are rewritten to the key and `dict[key]`). It is created only where `kv` itself is used, such as putting it in a variable or passing it to a method
+- Each use of `kv` itself creates a new `object[]`, so comparing with `Equals` compares whether they are the same instance (compare with `.Key` / `.Value`)
 
 ## LINQ
 
-List・配列・Dictionary（`dict.Keys`／`dict.Values` も）に、LINQ のメソッドを使えます（`using System.Linq;`）。つないだ呼び出しは、1 つのループの生成メソッドにまとめます。
+You can use LINQ methods on Lists, arrays and Dictionaries (including `dict.Keys` / `dict.Values`) (`using System.Linq;`). A chain of calls is merged into one generated method with a single loop.
 
 ```csharp
 List<string> alive = _enemies.Where(e => e.hp > 0).Select(e => e.name).ToList();
 int total = _scores.Sum();
 bool any = _items.Any(i => i.price > limit);
-var big = _scores.Where(s => s >= 50);   // var で受けると DataList（中身は結果のリスト）
+var big = _scores.Where(s => s >= 50);   // received with var, it is a DataList (holding the resulting list)
 foreach (int s in big) { ... }
 ```
 
-対応している書き方：
+What you can write:
 
-- `Where`、`Select`、`SelectMany`、`OrderBy`／`OrderByDescending`／`ThenBy`／`ThenByDescending`、`Distinct`、`Skip`、`Take`、`SkipWhile`、`TakeWhile`、`Reverse`、`Concat`、`Append`、`Prepend`（つないで使えます）
-- `ToList`、`ToArray`、`ToDictionary`、`Any`、`All`、`Count`、`First`、`FirstOrDefault`、`Last`、`LastOrDefault`、`Single`、`SingleOrDefault`、`ElementAt`、`ElementAtOrDefault`、`Contains`
-- `Sum`、`Min`、`Max`、`Average`（`int`、`long`、`float`、`double`）、`Aggregate`（`Aggregate((a, b) => ...)` と、最初の値を渡す `Aggregate(seed, (a, x) => ...)`）
-- 添字付きのラムダ（`Select((x, i) => ...)`、`Where((x, i) => ...)`、`SelectMany`・`TakeWhile`・`SkipWhile` も）。添字は、そのメソッドに来た要素の順番です
-- `SelectMany`：集まりを返すラムダは、List・配列・LINQ の結果を返します（`SelectMany(b => b.items)`、`SelectMany(b => b.items.Where(...))`、メソッド名）。結果を作るラムダつきの形（`SelectMany(b => b.items, (b, i) => ...)`）も使えます
-- `Enumerable.Range(start, count)`・`Enumerable.Repeat(value, count)`・`Enumerable.Empty<T>()` から始めること（`var` で受ける・`foreach` で回すこともできます）
-- List・LINQ の結果を、外部のメソッドの `IEnumerable<T>` の引数にそのまま渡すこと（`string.Join(",", list.Select(...))`、`string.Join(",", list)`、`string.Concat(...)`）。内部で配列にして渡します。`string.Join`・`string.Concat` の要素は、string と、数値などの値型（`enum` は除く）が使えます。数値などの配列も渡せます（`string.Join(",", intArray)`）。null の List を渡すと、C# と同じく、渡した行で実行時例外になります
-- 条件・変換は、ラムダかメソッド名で渡せます（`Any(x => x > 0)`、`Where(IsOdd)`）。ラムダの中から、キャプチャした変数を読み書きできます（上の「ラムダ」と同じ）
-- 結果を `var` で受けて、`foreach` やほかの LINQ につなげること
-- Dictionary の要素（`KeyValuePair`）：ラムダの中で `kv.Key`／`kv.Value` を使えます。`First()` や `ToList()` で `KeyValuePair` を取り出すこともできます（上の「KeyValuePair」）。`ToDictionary(kv => kv.Key, kv => kv.Value)` で Dictionary に戻せます
-- `Enumerable.Where(list, f)` の static の形
-- `GroupBy(x => キー)`・`GroupBy(x => キー, x => 要素)`：グループの `g.Key`、グループを元にする LINQ（`g.Count()`・`g.Sum(...)`・`g.Select(...)`・`g.ToList()` など）、`foreach (var x in g)`、`string.Join(",", g)`、`SelectMany(g => g)` が使えます。グループの順番とグループの中の順番は、C# と同じく最初に出た順です。匿名型で集計を受けられます（`list.GroupBy(x => x.team).Select(g => new { g.Key, N = g.Count(), Total = g.Sum(x => x.score) })`）。キーは、数値・string（null も）・bool・char・enum と、クラスの参照（C# と同じく、同じインスタンスかどうかで比べます）が使えます。float・double のキーも C# と同じく、NaN は 1 つのグループに、+0 と -0 は同じグループになります。`IGrouping<K, T>` と型を書いて、変数・引数・戻り値・フィールドに入れることもできます。`First()` などで取り出したグループに、続けて LINQ を書けます（`list.GroupBy(x => x % 2).First().Sum()`）。グループがつなぎの外に出ないとき（`Select` で集計して、グループでない値にするときなど）は、グループの入れ物を呼び出し箇所ごとのフィールドに置いて使い回します（普通のクラスのメソッドの中では毎回作ります。どの形で使い回すかは [cost.md](cost.md)）
+- `Where`, `Select`, `SelectMany`, `OrderBy` / `OrderByDescending` / `ThenBy` / `ThenByDescending`, `Distinct`, `Skip`, `Take`, `SkipWhile`, `TakeWhile`, `Reverse`, `Concat`, `Append`, `Prepend` (they can be chained)
+- `ToList`, `ToArray`, `ToDictionary`, `Any`, `All`, `Count`, `First`, `FirstOrDefault`, `Last`, `LastOrDefault`, `Single`, `SingleOrDefault`, `ElementAt`, `ElementAtOrDefault`, `Contains`
+- `Sum`, `Min`, `Max`, `Average` (`int`, `long`, `float`, `double`), `Aggregate` (`Aggregate((a, b) => ...)` and the form with a seed, `Aggregate(seed, (a, x) => ...)`)
+- Lambdas with an index (`Select((x, i) => ...)`, `Where((x, i) => ...)`, and `SelectMany`, `TakeWhile` and `SkipWhile` too). The index is the position of the element as it arrives at that method
+- `SelectMany`: the lambda that returns a collection returns a List, an array or a LINQ result (`SelectMany(b => b.items)`, `SelectMany(b => b.items.Where(...))`, a method name). The form with a lambda that builds the result (`SelectMany(b => b.items, (b, i) => ...)`) works too
+- Starting from `Enumerable.Range(start, count)`, `Enumerable.Repeat(value, count)` and `Enumerable.Empty<T>()` (they can also be received with `var` and iterated with `foreach`)
+- Passing Lists and LINQ results directly to `IEnumerable<T>` parameters of external methods (`string.Join(",", list.Select(...))`, `string.Join(",", list)`, `string.Concat(...)`). They are turned into an array internally before being passed. The elements of `string.Join` and `string.Concat` can be strings and value types such as numbers (not `enum`s). Arrays of numbers and so on can be passed too (`string.Join(",", intArray)`). Passing a null List causes a runtime exception at the line where it is passed, as in C#
+- Conditions and conversions can be passed as lambdas or method names (`Any(x => x > 0)`, `Where(IsOdd)`). Lambdas can read and write captured variables (the same as "Lambdas" above)
+- Receiving the result with `var`, and continuing it with `foreach` or more LINQ
+- Elements of a Dictionary (`KeyValuePair`): lambdas can use `kv.Key` / `kv.Value`. A `KeyValuePair` can also be taken out with `First()` or `ToList()` ("KeyValuePair" above). `ToDictionary(kv => kv.Key, kv => kv.Value)` turns them back into a Dictionary
+- The static form `Enumerable.Where(list, f)`
+- `GroupBy(x => key)` and `GroupBy(x => key, x => element)`: a group supports `g.Key`, LINQ on the group (`g.Count()`, `g.Sum(...)`, `g.Select(...)`, `g.ToList()` and so on), `foreach (var x in g)`, `string.Join(",", g)`, and `SelectMany(g => g)`. The order of the groups and the order within a group are the order of first appearance, as in C#. Aggregates can be received in anonymous types (`list.GroupBy(x => x.team).Select(g => new { g.Key, N = g.Count(), Total = g.Sum(x => x.score) })`). Keys can be numbers, strings (including null), bool, char, enums, and class references (compared by whether they are the same instance, as in C#). For float and double keys, as in C#, NaN forms one group and +0 and -0 are the same group. You can also write the type `IGrouping<K, T>` and put groups in variables, parameters, return values and fields. LINQ can follow a group taken out with `First()` and so on (`list.GroupBy(x => x % 2).First().Sum()`). When the groups do not leave the chain (for example, when `Select` aggregates them into values that are not groups), the containers for the groups are fields for each call site that are reused (inside methods of plain classes they are created each time; which forms reuse them is in [cost.md](cost.md))
 
-遅延評価にはしません。呼んだ時点で結果を作ります：
+LINQ is not deferred. The result is built when it is called:
 
-- `Where` / `Select` / `Distinct` / `Skip` / `Take` は要素を 1 つずつ次に渡すので、途中のリストは作りません。`First`／`Any`／`Take` などは、C# と同じく必要な分を取った時点で止まり、ラムダを呼ぶ回数も C# と同じです
-- `Reverse`・`Concat`・`Append`・`Prepend` は、そこまでの値をためてから、次に渡します。C# と結果が変わるのは、そのあとを途中で止める書き方（`list.Select(f).Concat(other).First()` など）で、ラムダを呼ぶ回数だけです（C# は必要な分だけ、ここでは前のメソッドを全部呼びます）
-- `OrderBy` は、そこまでの値とキーをためてから並べ替えます。ためる場所（`Distinct` の見たことのある値も）は、呼び出し箇所ごとのフィールドを使い回します。普通のクラスのメソッドの中（UdonSharp は static フィールドを使えないため）では、毎回作ります
-- 並べ替えは安定です（C# の `OrderBy` と同じ）。キーは要素ごとに 1 回だけ計算します。string のキーは `string.Compare`（C# の既定と同じく、カルチャに従う比較）で比べます
-- 結果を `var` で受けたとき、`ToList()`、`ToArray()` は、毎回新しいリスト・配列を作ります
-- C# と結果が変わるのは、クエリを変数に入れておき、後で使う書き方だけです。1 つの式で書いてすぐ使うなら違いは出ません
-  - 変数に入れてから使うまでの間に元の List を変えても、変更は結果に入りません（C# では入ります）
-  - 同じクエリを 2 回使ったとき、2 回目も最初の結果のままです（C# では使うたびに計算し直します）
+- `Where` / `Select` / `Distinct` / `Skip` / `Take` pass elements one at a time to the next step, so no intermediate lists are created. `First` / `Any` / `Take` and so on stop as soon as they have what they need, as in C#, and lambdas are called the same number of times as in C#
+- `Reverse`, `Concat`, `Append` and `Prepend` collect the values so far before passing them on. What differs from C# is only how many times lambdas are called, in forms that stop early after them (`list.Select(f).Concat(other).First()` and so on): C# calls only as many as needed, and here the earlier methods are called for every element
+- `OrderBy` collects the values so far and their keys, then sorts. The place where they are collected (and the values `Distinct` has seen) is a field for each call site that is reused. Inside methods of plain classes (UdonSharp cannot use static fields), it is created each time
+- Sorting is stable (as with C#'s `OrderBy`). Keys are computed once per element. String keys are compared with `string.Compare` (a culture-sensitive comparison, the same as C#'s default)
+- When the result is received with `var`, `ToList()` and `ToArray()` create a new list or array every time
+- Results differ from C# only when you keep a query in a variable and use it later. If you write it in one expression and use it right away, there is no difference
+  - Changes made to the source List between putting the query in a variable and using it are not included in the result (in C# they are)
+  - When the same query is used twice, the second use still gives the first result (in C# it is computed again each time it is used)
 
 ```csharp
 var big = list.Where(x => x > 1);
 list.Add(10);
-int n = big.Count();   // C# では 10 も数える。ここでは Where を呼んだ時点の結果を数える
+int n = big.Count();   // C# counts the 10 too. Here it counts the result from when Where was called
 ```
 
-未対応の書き方（コンパイルエラーになります）：
+What you cannot write (compile errors):
 
-- `Join`、`Zip`、`Union`／`Except`／`Intersect`、`ToLookup` など、上記以外のメソッド
-- `GroupBy` の、結果を作るラムダつきの形（`GroupBy(x => k, (k, xs) => ...)`）・比較子を渡す形。匿名型・タプル・構造体（`Vector3` など）をキーにすること（C# はキーを値で比べますが、ここでは参照の比較になるため）。数値などのメンバーをキーにしてください。グループを `IEnumerable<T>` などの型として扱うこと、グループの `GetEnumerator()`・`ToString()` などのメソッド（`Key`・`foreach`・LINQ・`ToList()` を使ってください）
-- クエリ構文（`from x in list where x > 0 select x`）。メソッドの形（`list.Where(x => x > 0)`）で書いてください
-- 比較子（`IComparer`／`IEqualityComparer`）を渡す形、数値・string・bool・char・enum 以外のキーでの並べ替え
-- `Contains` の比較子の指定、数値以外の `Sum`／`Min`／`Max`／`Average`、結果を変換するラムダつきの `Aggregate`（引数 3 つ）
-- `SelectMany` の集まりが string・外部の `IEnumerable`、`{ ... }` の本体のラムダが配列を返す形。Dictionary の要素（`KeyValuePair`）への `Concat`・`Append`・`Prepend`
-- Dictionary の要素（`KeyValuePair`）の `Contains`（`ContainsKey` などを使ってください）
-- LINQ の結果を `IEnumerable<T>` 型の変数・フィールド・引数・戻り値に入れること、自分で書いたメソッドの `IEnumerable<T>` の引数にそのまま渡すこと。`var` で受けるか、`ToList()`／`ToArray()` にしてください（下の「IEnumerable」）
-- フィールドの初期化子の中の LINQ
+- Methods other than the ones above, such as `Join`, `Zip`, `Union` / `Except` / `Intersect` and `ToLookup`
+- The forms of `GroupBy` with a lambda that builds the result (`GroupBy(x => k, (k, xs) => ...)`) or with a comparer. Anonymous types, tuples and structs (`Vector3` and so on) as keys (C# compares keys by value, but here it would be a reference comparison); use a member such as a number as the key. Treating a group as a type such as `IEnumerable<T>`, and methods of groups such as `GetEnumerator()` and `ToString()` (use `Key`, `foreach`, LINQ and `ToList()`)
+- Query syntax (`from x in list where x > 0 select x`). Write it in method form (`list.Where(x => x > 0)`)
+- Forms that take a comparer (`IComparer` / `IEqualityComparer`), and sorting by keys other than numbers, strings, bool, char and enums
+- A comparer for `Contains`, `Sum` / `Min` / `Max` / `Average` on anything other than numbers, and `Aggregate` with a lambda that converts the result (3 arguments)
+- `SelectMany` where the collection is a string or an external `IEnumerable`, or where a lambda with a `{ ... }` body returns an array. `Concat`, `Append` and `Prepend` on elements of a Dictionary (`KeyValuePair`)
+- `Contains` on elements of a Dictionary (`KeyValuePair`) (use `ContainsKey` and so on)
+- Putting LINQ results in variables, fields, parameters and return values of type `IEnumerable<T>`, and passing them directly to `IEnumerable<T>` parameters of methods you wrote. Receive them with `var`, or use `ToList()` / `ToArray()` ("IEnumerable" below)
+- LINQ inside field initializers
 
-注意：
+Notes:
 
-- 要素がないときの `First`／`Last`／`Single`／`Min`／`Max`／`Average`／`Aggregate`（最初の値なし）、要素が 2 つ以上あるときの `Single`／`SingleOrDefault`、範囲の外の `ElementAt`、回数が負の `Enumerable.Range`／`Repeat`、最後の値が `int` の範囲を超える `Enumerable.Range`、`ToDictionary` で同じキーがあったときは、C# の例外の代わりに、エラーのログを出して Udon の実行時例外になります
-- `Distinct` は、普通のクラスなどの参照は同じインスタンスかどうかで比べます（C# の既定と同じ）。Dictionary の要素はキーが重ならないので、何もしません
-- `Contains` は `==` で比べます
+- `First` / `Last` / `Single` / `Min` / `Max` / `Average` / `Aggregate` (without a seed) with no elements, `Single` / `SingleOrDefault` with two or more elements, `ElementAt` out of range, `Enumerable.Range` / `Repeat` with a negative count, `Enumerable.Range` whose last value exceeds the range of `int`, and `ToDictionary` with duplicate keys log an error instead of the C# exception, and cause an Udon runtime exception
+- `Distinct` compares references such as plain classes by whether they are the same instance (the same as C#'s default). For elements of a Dictionary, the keys never overlap, so it does nothing
+- `Contains` compares with `==`
 
 ## IEnumerable
 
-`IEnumerable<T>` には対応しません。Udon には `IEnumerable` の中を回す手段（`GetEnumerator`／`MoveNext`／`Current`）がなく、List・Dictionary は内部では `DataList`／`DataDictionary` になるためです。`IEnumerator`（ジェネリックでないもの）は、[コルーチン](coroutines.md)にだけ使えます。
+`IEnumerable<T>` is not supported. Udon has no way to iterate an `IEnumerable` (`GetEnumerator` / `MoveNext` / `Current`), and Lists and Dictionaries become `DataList` / `DataDictionary` internally. `IEnumerator` (the non-generic one) can only be used for [coroutines](coroutines.md).
 
-- List・Dictionary・LINQ の結果を `IEnumerable<T>` などのインタフェース型として扱うと、コンパイルエラーになります（変数・フィールドの初期化、代入、引数、戻り値）。`var` で受けるか、`ToList()`／`ToArray()` にしてください
+- Treating Lists, Dictionaries and LINQ results as interface types such as `IEnumerable<T>` is a compile error (initializing variables and fields, assignments, arguments, return values). Receive them with `var`, or use `ToList()` / `ToArray()`
 
   ```csharp
-  IEnumerable<int> a = new List<int>();          // エラー
-  IEnumerable<int> b = list.Where(x => x > 0);   // エラー（var b = ... なら使える）
+  IEnumerable<int> a = new List<int>();          // error
+  IEnumerable<int> b = list.Where(x => x > 0);   // error (var b = ... works)
   void Show(IEnumerable<int> xs) { ... }
-  Show(list);                                    // エラー（自分で書いたメソッドの IEnumerable<T> の引数）
+  Show(list);                                    // error (an IEnumerable<T> parameter of a method you wrote)
   ```
 
-- Udon にない `IEnumerable<T>`（`IEnumerable<int>` など）の型の変数・フィールド・引数・戻り値は、使わなくても、宣言しただけで「`'IEnumerable<int>' : この IEnumerable<T> は Udon にない型なので、変数・フィールド・引数・戻り値の型には使えません。List・配列にするか、LINQ の結果は var で受けてください`」のエラーになります（UdonSharp のままだと、宣言の場所が分からない `TypeResolverException` になるため）。上の `Show` も、宣言しただけでこのエラーになります。同じメソッド・フィールドに上のエラーなどがもう出ていれば、そちらだけを出します。Udon にある `IEnumerable<string>`・`IEnumerable<Toggle>` などは、下のとおり宣言できます
+- Variables, fields, parameters and return values of an `IEnumerable<T>` type that Udon does not have (`IEnumerable<int>` and so on) give the error "`'IEnumerable<int>' : This IEnumerable<T> is not a type in Udon, so it cannot be the type of a variable, field, parameter or return value. Use a List or an array, or receive the result of LINQ with var`" as soon as they are declared, even when they are not used (left to UdonSharp, it is a `TypeResolverException` that does not say where the declaration is). `Show` above gives this error just by being declared. If one of the errors above is already reported for the same method or field, only that one is reported. `IEnumerable<string>`, `IEnumerable<Toggle>` and others that Udon has can be declared, as described below
 
-- 外部（.NET・Unity）のメソッドの `IEnumerable<T>` の引数には、List・LINQ の結果をそのまま渡せます（`string.Join(",", list)`、`string.Join(",", list.Select(...))`）。内部で配列にして渡します
+- Lists and LINQ results can be passed directly to `IEnumerable<T>` parameters of external (.NET and Unity) methods (`string.Join(",", list)`, `string.Join(",", list.Select(...))`). They are turned into an array internally before being passed
 
-- List・Dictionary の `GetEnumerator()` は、コンパイルエラーになります
-- 外部の関数が返す `IEnumerable`（`PlayerData.GetKeys()`、`ToggleGroup.ActiveToggles()` など）は、UdonSharp と同じく、変数・フィールド・引数・戻り値として受け渡しし、`string.Join`／`string.Concat` に渡せます。`foreach` や LINQ には使えず、コンパイルエラーになります（「外部の関数が返す IEnumerable は、Udon では中を回せません」）
+- `GetEnumerator()` on a List or Dictionary is a compile error
+- An `IEnumerable` returned by an external function (`PlayerData.GetKeys()`, `ToggleGroup.ActiveToggles()` and so on) can be passed around as variables, fields, parameters and return values, and passed to `string.Join` / `string.Concat`, as in UdonSharp. It cannot be used with `foreach` or LINQ; that is a compile error ("An IEnumerable returned by an external function cannot be iterated in Udon")

@@ -126,10 +126,13 @@ namespace UdonSharpPlus
                 keywords = new HashSet<string>(new[] { "UdonSharp", "Language", "言語", "Notice", "注意" }.Concat(Notices.Rules.Select(r => r.Id))),
             };
 
-        /// <summary>注意の説明ページ（GitHub）。公開後は、リリースのタグ（0.1.5 など）に張り替えられる（#152）</summary>
-        internal const string NoticesDocUrl = "https://github.com/pandanakami/UdonSharpPlus/blob/main/Packages/com.pandanakami.udonsharpplus/Documentation~/notices.md";
+        /// <summary>注意の説明ページ（GitHub。拡張子の前まで）。公開後は、リリースのタグ（0.1.5 など）に張り替えられる（#152）</summary>
+        internal const string NoticesDocUrl = "https://github.com/pandanakami/UdonSharpPlus/blob/main/Packages/com.pandanakami.udonsharpplus/Documentation~/notices";
 
-        internal static string NoticeDocUrl(string id) => NoticesDocUrl + "#" + id.ToLowerInvariant();
+        /// <summary>設定の言語のページ（日本語は notices.ja.md、英語は notices.md。#149）</summary>
+        internal static string NoticesPageUrl => NoticesDocUrl + Loc.T(".ja.md", ".md");
+
+        internal static string NoticeDocUrl(string id) => NoticesPageUrl + "#" + id.ToLowerInvariant();
 
         private static readonly string[] LanguageNames = { "English", "日本語" };
         private static Vector2 _scroll;
@@ -180,7 +183,7 @@ namespace UdonSharpPlus
                 MessageType.None);
 
             if (EditorGUILayout.LinkButton(Loc.T("各注意の説明（GitHub）", "Description of each notice (GitHub)")))
-                Application.OpenURL(NoticesDocUrl);
+                Application.OpenURL(NoticesPageUrl);
             bool all = EditorGUILayout.ToggleLeft(Loc.T("注意を出す", "Show notices"), data.noticesEnabled);
             var enabled = new HashSet<string>(data.enabledNotices);
             var disabled = new HashSet<string>(data.disabledNotices);

@@ -1,231 +1,233 @@
-# 負荷の目安
+# Cost guide
 
-UdonSharp Plus の機能を使ったとき、書き換えたコードが、**実行するたびに** Udon で重いとされている処理（`new`、`SendCustomEvent`・`GetProgramVariable`・`SetProgramVariable`）をするかの一覧です。速度の計測ではありません。毎フレーム呼ぶところで使ってよいかを考える材料にしてください。
+English | [日本語](cost.ja.md)
 
-数えているもの：
+This page lists, for each UdonSharp Plus feature, whether the rewritten code performs operations that are considered expensive in Udon (`new`, `SendCustomEvent`, `GetProgramVariable`, `SetProgramVariable`) **every time it runs**. It is not a speed benchmark. Use it to decide whether a feature is fine in code that runs every frame.
 
-- **Send**：`SendCustomEvent`
-- **Get**：`GetProgramVariable`
-- **Set**：`SetProgramVariable`
-- **new**：GC の対象になるメモリを確保する命令。`object[]`（普通のクラス・タプル・匿名型・キャプチャ配列・デリゲート）、`DataList`・`DataDictionary`、そのほかの配列（`DataToken[]`・`int[]` など）、string の連結
+What is counted:
 
-キャプチャ配列は、ラムダが外側の変数を使うこと（キャプチャ）のために、その変数を入れる `object[]` です。`DataToken` は構造体なので、作っても確保にはなりません（数えていません）。
+- **Send**: `SendCustomEvent`
+- **Get**: `GetProgramVariable`
+- **Set**: `SetProgramVariable`
+- **new**: instructions that allocate GC-managed memory. `object[]` (plain classes, tuples, anonymous types, capture arrays, delegates), `DataList` and `DataDictionary`, other arrays (`DataToken[]`, `int[]`, etc.), and string concatenation
 
-数え方：書き換え後の UASM（Udon のアセンブリ）で、操作を書いたメソッドの入口から、実行のときに通る命令（呼び出すメソッドの中も）をたどって数えました。初期化（フィールドの初期化子）や、`+=`／`-=` の補助メソッドのように、操作のたびには通らないところは数えていません。「グループごと」は、ループの中にあって、その回数だけくり返すものです。
+A capture array is the `object[]` that holds the outer variables a lambda uses (captures). `DataToken` is a struct, so creating one is not an allocation (not counted).
 
-「実際の確保」は、エディタのプレイモードで 1 回動かしたときの、GC の確保の回数とバイト数を測った目安です（VRChat のクライアントで測った値ではありません。要素やグループの数で変わるものがあります）。ボックス化（値の型を `object` として扱うときに、箱に入れること）のように、`new` の命令に現れない確保も入っています。
+How it was counted: in the rewritten UASM (Udon assembly), starting at the entry of the method that contains the operation, we followed the instructions executed at run time (including those inside called methods). Code that does not run on every operation, such as initialization (field initializers) and the helper methods for `+=`/`-=`, is not counted. "Per group" means something inside a loop that repeats that many times.
 
-## UdonSharp で書いた場合との比べ
+"Actual allocations" is a rough measurement of the number of GC allocations and bytes for one run in the editor's Play mode (not measured in the VRChat client; some values change with the number of elements or groups). It includes allocations that do not appear as `new` instructions, such as boxing (putting a value type into a box so it can be treated as `object`).
 
-UdonSharp Plus の機能は、書き換えたあと、UdonSharp で書けるコードになります。各機能が UdonSharp で書くと何に当たるかの目安です。細かい数は、下の「一覧」にあります。
+## Compared with plain UdonSharp
 
-| 機能 | UdonSharp でいうと |
+UdonSharp Plus features are rewritten into code you could have written in UdonSharp. This is a rough guide to what each feature corresponds to in UdonSharp. Detailed numbers are in "Tables" below.
+
+| Feature | In UdonSharp terms |
 |---|---|
-| 普通のクラスのメソッド呼び出し・フィールドを読む | 同じ UdonSharpBehaviour のメソッドの呼び出し・`object[]` の要素を読むのと同じ（軽い） |
-| 普通のクラスの `new`、タプル・匿名型を作る | `new object[]` 1 つと、値の型のフィールドのボックス化 |
-| インタフェース経由・デリゲートの呼び出し（相手が UdonSharpBehaviour） | **ほかの UdonSharpBehaviour の引数付きメソッドを 1 回呼ぶのと同じ**（相手が自分自身でも） |
-| インタフェース経由の呼び出し（相手が普通のクラス） | 型を比べて、同じ UdonSharpBehaviour のメソッドを呼ぶのと同じ |
-| ラムダを作る | `new object[]` 1 つ（外の変数をキャプチャするなら 3 つ） |
-| List・Dictionary | `DataList`・`DataDictionary` を直接使うのと同じ（要素は `DataToken` で包むだけ） |
-| LINQ・List のメソッドに直接書いたラムダ | 手で書いた `for` ループと同じ（`ToList()` なら、結果の `DataList` 1 つ） |
-| `GroupBy` | 上に加えて、グループごとにキーのボックス化（グループをつなぎの外に出すときは、グループごとに `new object[]` と `new DataList()` も） |
-| 演算子のオーバーロード・ジェネリックメソッド | 同じ UdonSharpBehaviour の static メソッドの呼び出しと同じ |
-| UniTask の async / await | コルーチンと同じ（`async` のメソッドを、コルーチンに書き換えます。[UniTask](unitask.md)）。値を返す `UniTask<T>` は、呼ぶたびに戻り値の置き場の `object[]` を作り、確保が増えます。`WhenAny`・`DelayFrame` は、待っている間も 1 フレームごとに確保します（下の「UniTask の async / await」） |
-| コルーチン | 次のフレームを待つものがあるビヘイビアごとに 1 フレーム 1 回、`WaitForSeconds` で待つたびに 1 回の、遅れのイベントの予約。状態は使い回すので、同時に動く数が増えたときだけ `object[]`（下の「コルーチン」） |
+| Calling a plain class method, reading a field | Same as calling a method on the same UdonSharpBehaviour, or reading an element of an `object[]` (cheap) |
+| `new` of a plain class, creating a tuple or anonymous type | One `new object[]`, plus boxing of value-type fields |
+| Calling through an interface or a delegate (target is an UdonSharpBehaviour) | **Same as calling a method with arguments on another UdonSharpBehaviour once** (even when the target is itself) |
+| Calling through an interface (target is a plain class) | A type comparison, then a call to a method on the same UdonSharpBehaviour |
+| Creating a lambda | One `new object[]` (three if it captures outer variables) |
+| List, Dictionary | Same as using `DataList` / `DataDictionary` directly (elements are just wrapped in `DataToken`) |
+| LINQ, lambdas written directly in List methods | Same as a hand-written `for` loop (`ToList()` adds one `DataList` for the result) |
+| `GroupBy` | The above, plus boxing of the key per group (when a group leaves the chain, also a `new object[]` and a `new DataList()` per group) |
+| Operator overloads, generic methods | Same as calling a static method on the same UdonSharpBehaviour |
+| UniTask async / await | Same as coroutines (`async` methods are rewritten into coroutines; see [UniTask](unitask.md)). A `UniTask<T>` that returns a value creates an `object[]` for the return value on every call, which adds allocations. `WhenAny` and `DelayFrame` allocate every frame while waiting (see "UniTask async / await" below) |
+| Coroutines | One delayed-event schedule per frame per behaviour that has something waiting for the next frame, and one per `WaitForSeconds` wait. State is reused, so an `object[]` is created only when the number running at the same time grows (see "Coroutines" below) |
 
-ほかの UdonSharpBehaviour のメソッドを呼ぶ重さについては、下の「ボックス化と、ほかの UdonSharpBehaviour とのやり取り」を見てください。
+For the cost of calling methods on other UdonSharpBehaviours, see "Boxing and communication with other UdonSharpBehaviours" below.
 
-## 一覧
+## Tables
 
-「—」は「しない」という意味です。Send・Get・Set は、この順に「1・1・引数ごと」のように書いています。実際の確保は、要素の型が `int`、List の要素が 10 個のときの値です。
+"—" means "does not". Send, Get and Set are written in this order, e.g. "1, 1, per argument". Actual allocations are for element type `int` and a List with 10 elements.
 
-### 普通のクラス・インタフェース
+### Plain classes, interfaces
 
-| 操作 | Send・Get・Set | new | 実際の確保 |
+| Operation | Send, Get, Set | new | Actual allocations |
 |---|---|---|---|
-| 普通のクラスの `new` | — | `object[]` 1 | 4 回・116 B ※1 |
-| 普通のクラスのメソッド呼び出し・フィールドの読み書き | — | — | — ※1 |
-| インタフェース経由の呼び出し（相手が UdonSharpBehaviour） | 1・0〜1・引数ごと ※2 | — | 1 回・20 B ※2 |
-| インタフェース経由の呼び出し（相手が普通のクラス） | — | — | — |
+| `new` of a plain class | — | `object[]` 1 | 4 allocs, 116 B *1 |
+| Calling a plain class method, reading or writing a field | — | — | — *1 |
+| Calling through an interface (target is an UdonSharpBehaviour) | 1, 0–1, per argument *2 | — | 1 alloc, 20 B *2 |
+| Calling through an interface (target is a plain class) | — | — | — |
 
-### ラムダ・デリゲート
+### Lambdas, delegates
 
-| 操作 | Send・Get・Set | new | 実際の確保 |
+| Operation | Send, Get, Set | new | Actual allocations |
 |---|---|---|---|
-| ラムダを作る | — | `object[]` 1 | 1 回・56 B |
-| ラムダを作る（キャプチャあり） | — | `object[]` 3 | 4 回・156 B |
-| デリゲートを呼ぶ | 1・1・引数ごと ※3 | — | 2 回・40 B ※3 |
+| Creating a lambda | — | `object[]` 1 | 1 alloc, 56 B |
+| Creating a lambda (with captures) | — | `object[]` 3 | 4 allocs, 156 B |
+| Calling a delegate | 1, 1, per argument *3 | — | 2 allocs, 40 B *3 |
 
-### タプル・匿名型
+### Tuples, anonymous types
 
-| 操作 | Send・Get・Set | new | 実際の確保 |
+| Operation | Send, Get, Set | new | Actual allocations |
 |---|---|---|---|
-| タプルを作る | — | `object[]` 1 | 6 回・164 B ※1 |
-| 匿名型を作る | — | `object[]` 1 | 4 回・116 B ※1 |
+| Creating a tuple | — | `object[]` 1 | 6 allocs, 164 B *1 |
+| Creating an anonymous type | — | `object[]` 1 | 4 allocs, 116 B *1 |
 
-### List・Dictionary
+### List, Dictionary
 
-| 操作 | Send・Get・Set | new | 実際の確保 |
+| Operation | Send, Get, Set | new | Actual allocations |
 |---|---|---|---|
-| `new List<T>()` | — | `DataList` 1 | 2 回・72 B |
-| List の初期化子（`{ 1, 2, 3 }`） | — | `DataList` 1・配列 1 | 4 回・280 B |
-| Dictionary の初期化子（`{ { k, v } }`） | — | `DataDictionary` 1・配列 2 | 6 回・484 B |
-| List・Dictionary の読み書き、List の `foreach` | — | — | — |
-| タプルのリストの `foreach`（分解も） | — | — | — |
-| `List.Sort((a, b) => ...)` | — | — ※4 | — ※4 |
-| `ToArray()` | — | 配列 1 ※4 | 1 回・72 B |
-| List を `string.Join` などに渡す | — | 配列 1・string 1 ※4 | 12 回・413 B ※5 |
+| `new List<T>()` | — | `DataList` 1 | 2 allocs, 72 B |
+| List initializer (`{ 1, 2, 3 }`) | — | `DataList` 1, array 1 | 4 allocs, 280 B |
+| Dictionary initializer (`{ { k, v } }`) | — | `DataDictionary` 1, arrays 2 | 6 allocs, 484 B |
+| Reading and writing List / Dictionary, `foreach` over a List | — | — | — |
+| `foreach` over a list of tuples (with deconstruction too) | — | — | — |
+| `List.Sort((a, b) => ...)` | — | — *4 | — *4 |
+| `ToArray()` | — | array 1 *4 | 1 alloc, 72 B |
+| Passing a List to `string.Join` etc. | — | array 1, string 1 *4 | 12 allocs, 413 B *5 |
 
-### LINQ・そのほか
+### LINQ, others
 
-| 操作 | Send・Get・Set | new | 実際の確保 |
+| Operation | Send, Get, Set | new | Actual allocations |
 |---|---|---|---|
-| LINQ `Where(...).ToList()` | — | `DataList` 1 ※6 | 4 回・424 B |
+| LINQ `Where(...).ToList()` | — | `DataList` 1 *6 | 4 allocs, 424 B |
 | LINQ `Select(...).Sum()` | — | — | — |
-| LINQ `OrderBy(...).ToList()` | — | `DataList` 1 ※6 | 5 回・840 B |
+| LINQ `OrderBy(...).ToList()` | — | `DataList` 1 *6 | 5 allocs, 840 B |
 | LINQ `OrderBy(...).First()` | — | — | — |
-| LINQ `GroupBy(...).Count()` | — | — ※7 | 3 回・59 B ※7 |
-| 演算子のオーバーロード | — | — ※8 | — ※8 |
-| ジェネリックメソッド | — | — | — |
-| string の連結（`"a" + n`） | — | string 1 | 3 回・77 B ※9 |
+| LINQ `GroupBy(...).Count()` | — | — *7 | 3 allocs, 59 B *7 |
+| Operator overloads | — | — *8 | — *8 |
+| Generic methods | — | — | — |
+| String concatenation (`"a" + n`) | — | string 1 | 3 allocs, 77 B *9 |
 
-### 注
+### Notes
 
-- ※1 普通のクラス・タプル・匿名型は、値の型（`int` など）のフィールドを、作るときと書くたびにボックス化します（値を `object[]` に入れる作りのため）。値の型のフィールドに書くと、1 回・20 B です。読むこと・メソッドを呼ぶことは、確保しません
-- ※2 Get は、戻り値があるときだけです。確保は、値の型の引数・戻り値 1 つにつき 1 回です（測ったのは、引数なし・`int` を返すメソッド）
-- ※3 Set は、ラムダがキャプチャしていると 1 つ増えます。確保は、引数と戻り値の受け渡しのボックス化です（下の「デリゲートの呼び出し」）。`+=` でつないだデリゲートは、Send・Get・Set をつないだメソッドごとにくり返しますが、確保は呼び出し 1 回あたり 5 回ほどです（下の「デリゲートの呼び出し」）
-- ※4 配列は、要素数の大きさです（`ToArray()` は `int[]` など、`string.Join` は `string[]`）。`List.Sort` の作業用の配列（`DataToken[]` 2 個）は、呼び出し箇所ごとに使い回します。初めは 16 個分で、それより多い要素を並べ替えたときだけ、倍の大きさで作り直します。普通のクラスのメソッドの中（UdonSharp は static フィールドを使えないため）では、呼ぶたびに要素数の大きさで 2 個作ります（要素 10 個で 2 回・544 B）
-- ※5 要素を 1 つずつ文字列にする分を含みます
-- ※6 結果の List です。並べ替えなどの作業用の `DataList` は使い回すので、呼ぶたびには作りません。実際の確保には、結果の List が大きくなる分を含みます
-- ※7 グループが 3 つのときです。確保は、値の型（`int` など）のキーのボックス化で、グループの数だけ増えます。グループの入れ物（`object[]` と要素の `DataList`）は、グループがつなぎの外に出ないとき（集計だけするとき）は、呼び出し箇所ごとに使い回します。グループを外に出すとき（`ToList()`・`First()`・`foreach` でグループを受け取る、ラムダの中でグループを変数に入れる・ほかのメソッドに渡す、など）と、普通のクラスのメソッドの中では、呼ぶたびにグループごとに作ります（グループが 3 つで 30 回・1268 B）
-- ※8 演算子のメソッドが `new` するとき（`a + b` がクラスの値を新しく作るなど）は、その分（普通のクラスの `new` と同じ）が増えます
-- ※9 `n` のボックス化を含みます
+- *1 Plain classes, tuples and anonymous types box value-type fields (`int`, etc.) when created and every time they are written (because values are stored in an `object[]`). Writing a value-type field costs 1 alloc, 20 B. Reading fields and calling methods do not allocate
+- *2 Get only when there is a return value. One allocation per value-type argument or return value (measured with a method that takes no arguments and returns `int`)
+- *3 Set increases by one when the lambda captures. Allocations are boxing for passing arguments and the return value (see "Calling delegates" below). A delegate combined with `+=` repeats Send, Get and Set for each combined method, but allocates about 5 times per call (see "Calling delegates" below)
+- *4 The array has the size of the element count (`int[]` etc. for `ToArray()`, `string[]` for `string.Join`). The work arrays of `List.Sort` (two `DataToken[]`) are reused per call site. They start with 16 slots and are recreated at double size only when more elements are sorted. Inside a plain class method (UdonSharp cannot use static fields), two arrays of the element count are created on every call (2 allocs, 544 B for 10 elements)
+- *5 Includes turning each element into a string
+- *6 The result List. Work `DataList`s for sorting etc. are reused, so they are not created on every call. Actual allocations include the growth of the result List
+- *7 With 3 groups. Allocations are boxing of value-type (`int`, etc.) keys and grow with the number of groups. The group containers (`object[]` and the element `DataList`) are reused per call site when groups do not leave the chain (when they are only aggregated). When groups leave the chain (`ToList()`, `First()`, receiving groups in `foreach`, storing a group in a variable or passing it to another method inside a lambda, etc.) and inside plain class methods, they are created per group on every call (30 allocs, 1268 B with 3 groups)
+- *8 When the operator method does `new` (e.g. `a + b` creates a new class value), that cost (same as `new` of a plain class) is added
+- *9 Includes boxing of `n`
 
-## 軽くしているところ
+## What is already optimized
 
-使う側が何もしなくても、次のところは軽くなるように書き換えています。LINQ やラムダを、必要以上にためらわなくて大丈夫です。
+The following are rewritten to be cheap without anything on your side. You don't need to avoid LINQ or lambdas more than necessary.
 
-- **LINQ や List のメソッドに直接書いたラムダは、デリゲートにしません。** `Where(x => ...)`・`Select`・`Any`・`Count`・`First`・`List.ForEach`・`List.Exists` などに書いたラムダは、書き換えたメソッドの中のループに、そのまま埋め込みます。デリゲートの値も、`SendCustomEvent` も使いません。ブロックのラムダ（`{ ... return ...; }`）と、メソッド名を渡す形（`Where(IsBig)`）も同じです（Send・Get・Set は 0、確保も増えません）。
-- **LINQ のラムダが変数をキャプチャしても、キャプチャ配列（`object[]`）は作りません。** キャプチャした変数は、書き換えたメソッドの引数（書き換えるものは `ref`）で受け取ります。デリゲートのラムダが変数をキャプチャすると `object[]` を 3 個作りますが、LINQ に書いたラムダなら 0 個です。
-- **LINQ のつなぎは、1 つのループにまとめます。** `Where(...).Select(...).ToList()` は、メソッドごとに途中の List を作らず、結果の List 1 個（と DataToken）だけです。
-- **値を 1 つにまとめる LINQ は、確保しません。** `Any`・`Count`・`First`・`Sum` は、List も DataToken も作りません（テストで確かめたもの）。
-- **List の `foreach` は、列挙子を作りません。** 添字のループにします。タプルのリストを回すとき（`foreach (var (a, b) in list)` の分解も）も、要素を読むだけで、確保はありません（タプルは、作るときに `object[]` を 1 個作ります）。
-- **`List.Sort` に直接書いたラムダも、デリゲートにしません。** 生成する並べ替え（安定なマージソート）の比較のところに埋め込むので、比較 1 回ごとの確保はありません（ラムダの本体が何かを作らなければ）。
-- **インタフェース経由の呼び出しで、実装する普通のクラスが 4 個以上のときは、型番号の `switch`（ジャンプテーブル。番号から飛び先を直接引く表）で振り分けます。** 型名を 1 つずつ比べないので、クラスの数が増えても、呼び出しの重さは変わりません。
-- **普通のクラスのメソッド呼び出し・フィールドの読み書き、演算子、ジェネリクスは、`SendCustomEvent` も動的確保も使いません。**
+- **Lambdas written directly in LINQ or List methods are not turned into delegates.** Lambdas written in `Where(x => ...)`, `Select`, `Any`, `Count`, `First`, `List.ForEach`, `List.Exists`, etc. are embedded as-is in the loop of the rewritten method. No delegate value and no `SendCustomEvent`. The same holds for block lambdas (`{ ... return ...; }`) and passing a method name (`Where(IsBig)`) (Send, Get and Set are 0, and no extra allocations).
+- **Even when a LINQ lambda captures variables, no capture array (`object[]`) is created.** Captured variables are received as arguments of the rewritten method (`ref` for those that are written). A delegate lambda that captures creates three `object[]`, but a lambda written in LINQ creates none.
+- **LINQ chains are merged into one loop.** `Where(...).Select(...).ToList()` does not create intermediate Lists per method; there is only the single result List (and DataTokens).
+- **LINQ that reduces to a single value does not allocate.** `Any`, `Count`, `First` and `Sum` create neither Lists nor DataTokens (verified by tests).
+- **`foreach` over a List does not create an enumerator.** It becomes an index loop. Iterating a list of tuples (including deconstruction with `foreach (var (a, b) in list)`) only reads elements and does not allocate (a tuple creates one `object[]` when it is created).
+- **Lambdas written directly in `List.Sort` are not turned into delegates either.** They are embedded in the comparison of the generated sort (a stable merge sort), so there are no allocations per comparison (unless the lambda body creates something).
+- **Calls through an interface with 4 or more implementing plain classes are dispatched with a `switch` on the type number (a jump table, which looks up the target directly from the number).** Type names are not compared one by one, so the call cost does not grow with the number of classes.
+- **Plain class method calls, field reads and writes, operators and generics use neither `SendCustomEvent` nor dynamic allocation.**
 
-### 重くなる書き方と、軽くする書き方
+### Expensive patterns and cheaper alternatives
 
-- **`Func` などのデリゲートの変数を LINQ に渡す（`Select(f)`）と、デリゲートの呼び出しになります。** Send 1・Get 1・Set 2 で、実際の確保は 1 回あたり 2 回・40 B です（下の「実際の確保」の「デリゲートの呼び出し」）。これは、変数を渡した時点で、`x => デリゲートを呼ぶ(x)` というラムダに書き換えて、そのラムダをループに埋め込むためです。**ループの要素ごとに、デリゲートの呼び出しをします。** この行の数は 1 回呼んだときの数なので、要素が 100 個なら、100 回分（Send・Get・Set が各 100〜200 回）になります。ラムダかメソッド名を、LINQ の引数に直接書くと、デリゲートの呼び出しがなくなり、軽くなります。
-- **デリゲートのラムダが変数をキャプチャすると、`object[]` を 3 個作ります。** 毎フレーム呼ぶところでは、引数で渡す形にすると軽くなります。
-- **`List.Sort` の並べ替えの作業用の配列は、使い回しています。** `UdonSharpBehaviour` のメソッドの中では、呼ぶたびの確保はありません。普通のクラスのメソッドの中では、呼ぶたびに要素数の大きさの配列（`DataToken[]`）を 2 個作ります。
-- **`List.Sort` に `Comparison` の変数を渡す（`list.Sort(cmp)`）と、比較のたびにデリゲートの呼び出しになります。** 1 回あたり Send 1・Get 1・Set 3 と、デリゲートの呼び出しと同じくらいの確保で、比較は要素数を n として n log n 回くらいあります。ラムダかメソッド名を直接書くと、デリゲートの呼び出しがなくなります。
-- **`GroupBy` は、グループを外に出すと、呼ぶたびにグループごとに `object[]` と `DataList` を作ります。** グループの入れ物です。`list.GroupBy(...).Select(g => new { g.Key, N = g.Count() })` のように、グループを集計だけして、結果をグループでない値にすると、入れ物を使い回すので軽くなります。ラムダの中では、グループを `g.Key`・`g` の LINQ（`g.Count()`・`g.Sum(...)`・`g.ToList()` など）・`string.Join` の引数だけに使ってください。`OrderBy` の並べ替えの作業用の `DataList` は使い回しているので、`OrderBy` で増えるのは、`ToList()` の結果の List だけです。
+- **Passing a delegate variable such as a `Func` to LINQ (`Select(f)`) becomes a delegate call.** Send 1, Get 1, Set 2, with 2 allocs, 40 B per call (see "Calling delegates" under "Actual allocations" below). This is because a passed variable is rewritten into a lambda `x => call the delegate(x)`, and that lambda is embedded in the loop. **A delegate call happens for every element of the loop.** The numbers are for one call, so 100 elements mean 100 times that (100–200 each of Send, Get and Set). Writing a lambda or a method name directly as the LINQ argument removes the delegate call and makes it cheap.
+- **A delegate lambda that captures variables creates three `object[]`.** In code that runs every frame, passing the values as arguments is cheaper.
+- **The work arrays for `List.Sort` are reused.** Inside `UdonSharpBehaviour` methods there are no per-call allocations. Inside plain class methods, two arrays (`DataToken[]`) of the element count are created on every call.
+- **Passing a `Comparison` variable to `List.Sort` (`list.Sort(cmp)`) makes every comparison a delegate call.** Each costs Send 1, Get 1, Set 3 and about the same allocations as a delegate call, and there are about n log n comparisons for n elements. Writing a lambda or a method name directly removes the delegate calls.
+- **`GroupBy` creates an `object[]` and a `DataList` per group on every call when groups leave the chain.** These are the group containers. If you only aggregate groups and turn the result into non-group values, as in `list.GroupBy(...).Select(g => new { g.Key, N = g.Count() })`, the containers are reused and it is cheaper. Inside the lambda, use the group only for `g.Key`, LINQ on `g` (`g.Count()`, `g.Sum(...)`, `g.ToList()`, etc.) and arguments of `string.Join`. The work `DataList` for `OrderBy` sorting is reused, so `OrderBy` adds only the result List of `ToList()`.
 
-## 実際の確保
+## Actual allocations
 
-### ボックス化と、ほかの UdonSharpBehaviour とのやり取り
+### Boxing and communication with other UdonSharpBehaviours
 
-`int`・`float`・`bool`・`Vector3` などの値の型を `object` として扱うと、ヒープに値 1 つ分の入れ物（箱）を作って値をコピーします（ボックス化）。この箱は使い終わるとすぐに不要になり、GC の対象になります。`string`・配列・`object[]`（普通のクラス・タプル・匿名型）・`DataList` などの参照の型は、`object` として扱っても同じものを指すだけなので、確保はありません。
+Treating a value type such as `int`, `float`, `bool` or `Vector3` as `object` creates a container (box) on the heap for one value and copies the value into it (boxing). The box becomes garbage as soon as it is no longer used. Reference types such as `string`, arrays, `object[]` (plain classes, tuples, anonymous types) and `DataList` just point at the same thing when treated as `object`, so there is no allocation.
 
-ほかの UdonSharpBehaviour の変数を読み書きする `SetProgramVariable`・`GetProgramVariable` は、値を `object` で受け渡す形しかありません。そのため、値の型を渡すたび・受け取るたびに、1 回ずつボックス化します。
+`SetProgramVariable` and `GetProgramVariable`, which read and write variables of other UdonSharpBehaviours, can only pass values as `object`. So every value-type value passed or received is boxed once.
 
-- **これは UdonSharp Plus に限らず、UdonSharp でも同じです。** UdonSharp で、ほかの UdonSharpBehaviour の引数付きのメソッドを呼ぶ（`other.Add(5)`）と、引数を 1 つずつ `SetProgramVariable` で渡し、`SendCustomEvent` で呼び、戻り値を `GetProgramVariable` で読みます。`int Add(int)` なら、1 回呼ぶたびに 2 回確保します
-- `SendCustomEvent` そのものは、確保しません
-- 同じ UdonSharpBehaviour の中のメソッドの呼び出しは、変数に直接コピーするので、ボックス化しません
-- UdonSharp Plus のインタフェース経由の呼び出し・デリゲートの呼び出しも、相手が UdonSharpBehaviour のときは、この受け渡しをします（下の「デリゲートの呼び出し」）
+- **This is not specific to UdonSharp Plus; UdonSharp is the same.** When UdonSharp calls a method with arguments on another UdonSharpBehaviour (`other.Add(5)`), it passes each argument with `SetProgramVariable`, calls with `SendCustomEvent`, and reads the return value with `GetProgramVariable`. For `int Add(int)`, each call allocates twice
+- `SendCustomEvent` itself does not allocate
+- Method calls within the same UdonSharpBehaviour copy directly into variables, so no boxing
+- UdonSharp Plus calls through interfaces and delegate calls do this passing too when the target is an UdonSharpBehaviour (see "Calling delegates" below)
 
-### 分かっていること
+### Known facts
 
-- **`DataToken` を作ることは、確保になりません。** LINQ が要素ごとに `DataToken` を作っても、確保は増えません（`OrderBy(...).First()` は 0）
-- **LINQ の作業用の `DataList`（`OrderBy` の並べ替え・`GroupBy` のグループの一覧）は、呼ぶたびに作らず、使い回しています。** 確保が残るのは、結果の List（`ToList()`）と、`GroupBy` のキーのボックス化、グループを外に出すときのグループごとの入れ物です
-- **普通のクラス・タプル・匿名型は、値の型（`int` など）のフィールドを、作るときと書くたびにボックス化します。** 値を `object[]` に入れる作りのためです。フィールドを読むこと・メソッドを呼ぶことは、確保 0 です
+- **Creating a `DataToken` is not an allocation.** Even though LINQ creates a `DataToken` per element, allocations do not increase (`OrderBy(...).First()` is 0)
+- **LINQ work `DataList`s (sorting for `OrderBy`, the group list for `GroupBy`) are reused rather than created on every call.** What remains is the result List (`ToList()`), boxing of `GroupBy` keys, and per-group containers when groups leave the chain
+- **Plain classes, tuples and anonymous types box value-type (`int`, etc.) fields when created and every time they are written.** This is because values are stored in an `object[]`. Reading fields and calling methods allocate 0
 
-### デリゲートの呼び出し
+### Calling delegates
 
-デリゲートを 1 回呼ぶと、`new` の命令は通りませんが、2 回・40 B を確保します。引数と戻り値の受け渡し（`SetProgramVariable`・`GetProgramVariable`）のボックス化です。
+Calling a delegate once does not pass through any `new` instruction, but allocates 2 times, 40 B. This is boxing for passing arguments and the return value (`SetProgramVariable`, `GetProgramVariable`).
 
-- コールバックの中から同じ型のデリゲートを呼んでも（入れ子の呼び出し）壊れないよう、呼び出しの補助メソッドの一部に `[RecursiveMethod]` を付けています。UdonSharp は、そのメソッドからほかのメソッドを呼ぶたびに、ローカル変数を退避用の `object[]` に積み、値の型をボックス化します。呼ぶ相手が 1 つのとき（ふつうはこれ）は、退避するのが参照だけになるように書き換えているので、この確保はありません。入れ子が深くなって退避用の `object[]` が足りなくなったときは、作り直します（`new object[]`）
-- 普通のクラスの中で作ったラムダ・普通のクラスのメソッドのデリゲートは、Send・Get・Set を使わず、振り分けて直接呼びます。確保はありません（`Func<int, int>` で 0 回）
-- 複数のメソッドを `+=` でつないだデリゲートは、つないだメソッドごとに Send・Set をくり返します（Get は最後のメソッドの戻り値だけ）。確保は、つないだメソッドの数によらず、呼び出し 1 回あたり 5 回・171 B でした（`Func<int, int>`。戻り値がなければ 4 回）。引数とループの番号を、入れ子の呼び出しで壊れないよう、呼び出しごとに 1 回だけ `object[]`・`int[]` にまとめる分です
+- So that calling a delegate of the same type from inside a callback (a nested call) does not break, some of the call helper methods have `[RecursiveMethod]`. Each time such a method calls another method, UdonSharp pushes local variables onto an `object[]` for saving, boxing value types. When there is one target (the usual case), the code is rewritten so that only references are saved, so there is no such allocation. When nesting gets deep and the save `object[]` runs out, it is recreated (`new object[]`)
+- Lambdas created inside plain classes and delegates to plain class methods are dispatched and called directly without Send, Get or Set. No allocations (0 for `Func<int, int>`)
+- A delegate that combines several methods with `+=` repeats Send and Set for each combined method (Get only for the return value of the last method). Allocations were 5 times, 171 B per call regardless of the number of combined methods (`Func<int, int>`; 4 times without a return value). This is for bundling the arguments and the loop index into an `object[]` and an `int[]` once per call, so that nested calls do not break them
 
-毎フレーム呼ぶところでは、ラムダかメソッド名を LINQ・`List` のメソッドに直接書く（デリゲートにしない）と、デリゲートの呼び出しがなくなります。
+In code that runs every frame, writing a lambda or a method name directly in LINQ or `List` methods (not making it a delegate) removes the delegate calls.
 
-### コルーチン
+### Coroutines
 
-コルーチン（[コルーチン](coroutines.md)）の操作です。Send・Get・Set は使いません（待つ処理は、遅れのイベントの予約です）。実際の確保は、上と同じ測り方で、状態の表・待ち行列が足りている（同じ操作を一度動かしたあと）ときの値です。
+Operations on coroutines (see [Coroutines](coroutines.md)). Send, Get and Set are not used (waiting is done by scheduling delayed events). Actual allocations are measured the same way as above, with the state table and wait queues already large enough (after running the same operation once).
 
-| 操作 | new | 実際の確保 |
+| Operation | new | Actual allocations |
 |---|---|---|
-| 開始して、最初の `yield return` の前に終わる（引数なし） | — | — |
-| 同じ（`int` の引数 2 つ） | — | 2 回・40 B（引数のボックス化） |
-| `yield return null` で待つ開始 | — | —（下の「次のフレームの予約」だけ） |
-| その再開 | — | — |
-| `yield return` をまたぐ `int` の変数がある（`int` の引数 1 つも） | — | 2 回・40 B（引数・変数のボックス化） |
-| `WaitForSeconds` で待つ開始 | — | 1 回・72 B（遅れのイベントの予約） |
-| `WaitUntil` で待つ開始・条件を調べ直すフレーム | — | —（下の「次のフレームの予約」だけ） |
-| 子のコルーチンを待つ開始（子が `yield return null`） | — | —（同じ） |
-| **次のフレームの予約**：次のフレームを待つもの（`yield return null`・`WaitUntil`・`WaitWhile` など）が、ビヘイビアに 1 つ以上ある | — | ビヘイビアごとに 1 フレーム 1 回・72 B（待っているコルーチンの数によらない） |
-| 戻り値を使う開始（`c = StartCoroutine(...)`） | — | 使わない開始と同じ |
-| `StopCoroutine`・`StopCoroutine(Foo())` | — | — |
-| 使い回せる状態がないときの開始（そのメソッドが同時に動いている数が、それまでより増えたとき） | `object[]`・`int[]` 各 1 | 上より 2 回・146 B 多い |
+| Starting one that finishes before the first `yield return` (no arguments) | — | — |
+| Same (two `int` arguments) | — | 2 allocs, 40 B (boxing of arguments) |
+| Starting one that waits with `yield return null` | — | — (only the "next-frame schedule" below) |
+| Its resumption | — | — |
+| Has an `int` variable that lives across `yield return` (and one `int` argument) | — | 2 allocs, 40 B (boxing of argument and variable) |
+| Starting a `WaitForSeconds` wait | — | 1 alloc, 72 B (delayed-event schedule) |
+| Starting a `WaitUntil` wait, frames that recheck the condition | — | — (only the "next-frame schedule" below) |
+| Starting a wait on a child coroutine (the child does `yield return null`) | — | — (same) |
+| **Next-frame schedule**: the behaviour has one or more things waiting for the next frame (`yield return null`, `WaitUntil`, `WaitWhile`, etc.) | — | Once per frame per behaviour, 72 B (regardless of the number of waiting coroutines) |
+| Start that uses the return value (`c = StartCoroutine(...)`) | — | Same as a start that doesn't use it |
+| `StopCoroutine`, `StopCoroutine(Foo())` | — | — |
+| Start with no reusable state (when more instances of that method run at the same time than ever before) | `object[]`, `int[]` 1 each | 2 allocs, 146 B more than above |
 
-- **遅れのイベントの予約**（`SendCustomEventDelayedFrames`・`SendCustomEventDelayedSeconds`）は、Udon が予約するたびに 1 回確保します。次のフレームの予約は、ビヘイビアごとに 1 フレーム 1 回にまとめています（その代わり、ビヘイビアをまたいだ再開の順番は Unity と違うことがあります。[コルーチン](coroutines.md) の「注意」）。秒の予約は、`WaitForSeconds` で待つたびに 1 回です
-- **全部の状態をなめる止め方**：`StopAllCoroutines()`・`StopCoroutine("名前")`（文字列）・`GameObject` が非アクティブになったときの停止は、そのビヘイビアが同時に動かしたことのある最大数の状態を、全部なめます（状態の表は縮まないため、動かし終わったあとも、その数のままです）。確保はありません。1 回の呼び出しの時間は、その最大数に比例します（Unity エディタの再生中に測定。1 回あたり：10 個で 約 10 µs、100 個で 約 0.1 ms、1000 個で 約 1 ms。`StopCoroutine("名前")` は約 1 割多い）。同時に動かす数が数十個までなら、問題になる大きさではありません。1 つのビヘイビアで、数百個以上を同時に動かすなら、止める呼び出しの回数に気をつけてください
-- `object[]` から値の型を取り出すこと（再開したときに引数・変数を読み戻すこと）は、確保になりません。入れるほう（ボックス化）は、`int` 1 つにつき 1 回・20 B です
-- 状態の表・待ち行列の配列は、足りなくなったときだけ 2 倍に広げます
+- **Scheduling delayed events** (`SendCustomEventDelayedFrames`, `SendCustomEventDelayedSeconds`) allocates once per schedule in Udon. The next-frame schedule is merged into once per frame per behaviour (in exchange, the resume order across behaviours can differ from Unity; see "Caveats" in [Coroutines](coroutines.md)). Seconds are scheduled once per `WaitForSeconds` wait
+- **Stops that scan all states**: `StopAllCoroutines()`, `StopCoroutine("name")` (string) and stopping when the `GameObject` becomes inactive scan all states up to the maximum number that behaviour has ever run at once (the state table never shrinks, so it stays at that size after they finish). No allocations. The time per call is proportional to that maximum (measured in Play mode in the Unity editor; per call: about 10 µs for 10, about 0.1 ms for 100, about 1 ms for 1000; `StopCoroutine("name")` is about 10% more). Up to a few dozen running at once, it is not a problem. If one behaviour runs hundreds or more at once, watch how often you call these stops
+- Reading value types back out of an `object[]` (restoring arguments and variables on resume) does not allocate. Putting them in (boxing) costs 1 alloc, 20 B per `int`
+- The state table and wait queue arrays are doubled only when they run out
 
-### UniTask の async / await
+### UniTask async / await
 
-[UniTask](unitask.md) の操作です。コルーチンに書き換えるので、上の「コルーチン」と同じ測り方（同じ操作を一度動かしたあとの値、1000 回の合計を 1 回あたりに直したもの）です。待つ側の再開は次のフレームなので、確保は「呼んだフレーム」と「再開のフレーム」に分かれます。
+Operations on [UniTask](unitask.md). These are rewritten into coroutines, so they are measured the same way as "Coroutines" above (values after running the same operation once, the total of 1000 runs converted to per run). The waiting side resumes in the next frame, so allocations are split between "the calling frame" and "the resume frame".
 
-| 操作 | 実際の確保 |
+| Operation | Actual allocations |
 |---|---|
-| 値を返さない `async` を呼ぶ（`Foo();`）・`await Foo();`・`await UniTask.Yield();` | —（コルーチンと同じ。上の「次のフレームの予約」だけ） |
-| `int v = await Zero();`（`UniTask<int>`・引数なし）・`await Zero();`（値を捨てる） | 全体で 2〜3 回・約 90 B（戻り値の置き場の `object[1]`・戻り値のボックス化） |
-| `int v = await Add(1, 2);`（`UniTask<int>`・`int` の引数 2 つ） | 全体で 4 回・約 105 B（上に引数のボックス化 2 回・40 B が足される） |
-| `await UniTask.WhenAll(A(), B());`（子が `Yield` を 1 回待つ） | 全体で 3 回・約 65 B（子の開始・再開を含む） |
-| **待っている間の毎フレーム**：`UniTask.DelayFrame(n)`・`UniTask.Delay(...)` | 待っているものごとに 1 回・約 20 B（数え直す変数のボックス化） |
-| **待っている間の毎フレーム**：`UniTask.WhenAny(A(), B())` | 待っている `WhenAny` ごとに 2 回・約 40 B（子を見張る番号のボックス化。上の `DelayFrame` などの子の分は別） |
-| **`CancellationToken`**：`new CancellationTokenSource()`・`new CancellationTokenSource(時間)` | 2 回（自分の状態の `int[2]`（キャンセルの印と、`CancelAfter` の期限）と、それを入れる `int[][]`（つないだときに親の状態を並べる））。`int[1]` 1 つだったときは約 32 B。`Cancel()`・`CancelAfter()` は確保なし |
-| **`CancellationToken`**：`CreateLinkedTokenSource(…)` | 上の 2 回に、自分で作ったトークンを 1 つつなぐごとに 1 回（並べ直す `int[][]`）。止まらないトークン（`destroyCancellationToken` など）は確保なし。止まったかを見るたびに、つないだものの状態も見る（補助メソッドの呼び出し 1 回と、つないだ数のループ） |
-| **待っている間の毎フレーム**：トークンつきの `Delay`・`Yield`・`DelayFrame`・`WaitUntil`・`WaitWhile` | 待っているものごとに 約 1 回・約 26 B（毎フレーム、キャンセルを見るため。1000 個で、1 フレームに 約 1100 回・約 26 KB。トークンなしの `Delay` は、毎フレームの確保なし） |
-| **待っている間の毎フレーム**：トークンつきの `X.ToUniTask(token)`・`LoadStringAsync(url, token)`・`RequestSerializationAsync(token)` | トークンつきの `Yield` と同じ形（毎フレーム、終わったかとキャンセルを見るため）。トークンなし・止まらないトークンは、完了のイベントで再開するので、毎フレームの確保なし |
+| Calling an `async` that returns no value (`Foo();`), `await Foo();`, `await UniTask.Yield();` | — (same as coroutines; only the "next-frame schedule" above) |
+| `int v = await Zero();` (`UniTask<int>`, no arguments), `await Zero();` (discarding the value) | 2–3 allocs in total, about 90 B (the return-value slot `object[1]`, boxing of the return value) |
+| `int v = await Add(1, 2);` (`UniTask<int>`, two `int` arguments) | 4 allocs in total, about 105 B (the above plus 2 allocs, 40 B for boxing the arguments) |
+| `await UniTask.WhenAll(A(), B());` (children wait once on `Yield`) | 3 allocs in total, about 65 B (including starting and resuming the children) |
+| **Every frame while waiting**: `UniTask.DelayFrame(n)`, `UniTask.Delay(...)` | 1 alloc, about 20 B per waiter (boxing of the countdown variable) |
+| **Every frame while waiting**: `UniTask.WhenAny(A(), B())` | 2 allocs, about 40 B per waiting `WhenAny` (boxing of the index that watches the children; children such as `DelayFrame` above are counted separately) |
+| **`CancellationToken`**: `new CancellationTokenSource()`, `new CancellationTokenSource(time)` | 2 allocs (its own state `int[2]` (the cancel flag and the `CancelAfter` deadline) and the `int[][]` holding it (lists parent states when linked)). About 32 B back when it was a single `int[1]`. `Cancel()` and `CancelAfter()` do not allocate |
+| **`CancellationToken`**: `CreateLinkedTokenSource(…)` | The 2 allocs above, plus 1 for each token you created that is linked (a re-built `int[][]`). Tokens that never cancel (`destroyCancellationToken`, etc.) cost nothing. Each check for cancellation also looks at the linked states (one helper call and a loop over the linked count) |
+| **Every frame while waiting**: `Delay`, `Yield`, `DelayFrame`, `WaitUntil`, `WaitWhile` with a token | About 1 alloc, about 26 B per waiter (to check for cancellation every frame; with 1000, about 1100 allocs, about 26 KB per frame. `Delay` without a token has no per-frame allocations) |
+| **Every frame while waiting**: `X.ToUniTask(token)`, `LoadStringAsync(url, token)`, `RequestSerializationAsync(token)` with a token | Same shape as `Yield` with a token (checks completion and cancellation every frame). Without a token, or with a token that never cancels, they resume on the completion event, so no per-frame allocations |
 
-- `UniTask<T>` の確保は、戻り値の置き場の `object[1]`・戻り値と引数のボックス化だけです（書き換え後の UASM の `new`・ボックス化と一致します）。Udon の変数のコピー（`UdonHeap.CopyHeapVariable`）は、元が `object`・`object[]` などのとき、コピー先の変数が持つ箱の型が元と違うと、リフレクションで新しい箱を作って確保します（1 回で 2 回・約 64 B）。戻り値の置き場の変数は、`new object[]` の結果（`object[]` の箱）と、キャストの結果（`object` の箱）が交互に入ると、毎回確保するので、置き場を作る補助メソッド（`__co_h`）が、キャストを通した値（`object` の箱）に揃えて返します。コルーチンの先頭で、配列のローカルを `default(T)` でなく `null` で初期化するのも、同じ理由です。1 秒に数百回以上 `UniTask<T>` を呼ぶところでは、値を返さない `async` に変えて、結果をフィールドに入れるほうが軽くなります
-- 待っている間の毎フレームの確保は、待っているものの数に比例します（1000 個で、1 フレームに `DelayFrame` が約 1000 回・20 KB、`WhenAny` が約 2000 回・40 KB）。`Delay` は、予約の 1 回（約 76 B）だけです
-- **秒の待ちの再開の順と、重いフレームの確保**：秒の待ち（`WaitForSeconds`・`Delay`）は、期限の順（同じ期限は開始した順）の二分ヒープで持つので、再開 1 回の命令数は待っている数の対数に比例します（#222。以前は、待っている数に比例して配列を探して詰め直していたため、1000 個を同時に待たせると、再開のフレームが約 690 ms かかり、約 5300 回・約 330 KB の確保も出ていました。今は約 37 ms で、この確保も出ません。300 個は約 80 ms → 約 20 ms）。なお、1 フレームに動かす Udon の処理が大きいと、約 5000〜5300 回・約 300〜330 KB の確保が、ときどき 1 フレームに出ます（Unity エディタの再生中に測定）。測ったのは、配列の読み書きのループを、毎フレーム k 回ずつ動かす形です（k = 1000 回が約 0.7 ms）。k が 1000 回以下（100・10・1 も）なら、3000 フレーム続けても出ません（総量は最大 300 万回）。2000 回で 1600 フレームに 1 回、3000 回で 3 回、5000 回で 7 回、7000 回で 10 回、1 万回で約 79 フレームごとに出ます。総量ではなく、1 フレームの量が決めます。1 フレームの量が同じなら、重い処理を `await UniTask.Yield()` で区切っても同じです（1 回に 100 万回を動かしても、1 万回ずつ 100 回に分けても、1 フレームが 1 万回なら出ます）。1 フレームの量を、約 1000 回（約 1 ms）以下にすれば出ません。UdonSharp Plus の機能を使わない、ふつうの UdonSharp のコード（`SendCustomEventDelayedSeconds`・`SendCustomEventDelayedFrames` で自分を呼び直して、毎回同じループを動かす）でも、同じ量・同じ間隔で出ます（1 万回で約 80 フレームごと）。原因は分かっていません（UdonSharp Plus のコードとは関係なく、Udon・エディタ側と見ています。VRChat のクライアントでは未確認）
+- The allocations of `UniTask<T>` are only the return-value slot `object[1]` and boxing of the return value and arguments (they match the `new` and boxing in the rewritten UASM). Udon's variable copy (`UdonHeap.CopyHeapVariable`), when the source is `object`, `object[]`, etc., allocates a new box via reflection if the box type held by the destination variable differs from the source (2 allocs, about 64 B each time). If the variable for the return-value slot alternately receives the result of `new object[]` (an `object[]` box) and the result of a cast (an `object` box), it allocates every time, so the helper that creates the slot (`__co_h`) returns the value passed through a cast (an `object` box) to keep them the same. Initializing array locals at the top of a coroutine with `null` instead of `default(T)` is for the same reason. In code that calls a `UniTask<T>` hundreds of times per second or more, changing it to an `async` that returns no value and storing the result in a field is cheaper
+- Per-frame allocations while waiting are proportional to the number of waiters (with 1000, about 1000 allocs, 20 KB per frame for `DelayFrame` and about 2000 allocs, 40 KB for `WhenAny`). `Delay` costs only the one schedule (about 76 B)
+- **Resume order of seconds-waits, and allocations in heavy frames**: seconds-waits (`WaitForSeconds`, `Delay`) are kept in a binary heap ordered by deadline (equal deadlines in start order), so the instructions per resume are proportional to the logarithm of the number of waiters (#222. Previously the array was searched and compacted in proportion to the number of waiters, so with 1000 waiting at once the resume frame took about 690 ms and also allocated about 5300 times, about 330 KB. Now it takes about 37 ms and those allocations are gone. 300 went from about 80 ms to about 20 ms). Separately, when a frame runs a lot of Udon work, about 5000–5300 allocs, about 300–330 KB occasionally appear in one frame (measured in Play mode in the Unity editor). The measurement ran a loop of array reads and writes k times every frame (k = 1000 takes about 0.7 ms). With k of 1000 or less (100, 10 and 1 too), it never appeared over 3000 frames (up to 3 million in total). With 2000 it appeared once in 1600 frames, 3 times with 3000, 7 times with 5000, 10 times with 7000, and about every 79 frames with 10000. What matters is the amount per frame, not the total. With the same amount per frame, splitting heavy work with `await UniTask.Yield()` makes no difference (running 1 million at once and running 10000 at a time 100 times both trigger it if a frame does 10000). Keeping the amount per frame at about 1000 (about 1 ms) or less avoids it. Plain UdonSharp code without UdonSharp Plus features (calling itself again with `SendCustomEventDelayedSeconds` / `SendCustomEventDelayedFrames` and running the same loop each time) shows it at the same amount and interval (about every 80 frames with 10000). The cause is unknown (we believe it is on the Udon or editor side, unrelated to UdonSharp Plus code; not checked in the VRChat client)
 
-#### GC 要因の Udon 命令の数
+#### Number of Udon instructions that cause GC
 
-書き換え後の UASM（Udon のアセンブリ）を、操作ごとに調べて、GC の確保の要因になる命令を数えました。「実測」は、上の表と同じ測り方（エディタのプレイモード、1000 回の 2 回目の、1 回あたり）です。
+We inspected the rewritten UASM (Udon assembly) for each operation and counted the instructions that cause GC allocations. "Measured" uses the same method as the table above (Play mode in the editor, the second batch of 1000, per run).
 
-数えた命令：
+Counted instructions:
 
-- **new**：`new object[]`・`new int[]` など（EXTERN の `__ctor__`）
-- **ボックス化**：`int` などの値の型を `object[]` に入れること（待つ・再開する間に値を持ち越すためのもの）
-- **イベントの予約**：`SendCustomEventDelayedFrames`・`SendCustomEventDelayedSeconds`（Udon が予約のたびに確保）
-- **箱の入れ替わり**：Udon の変数コピーで、コピー先の箱の型が元と違うために確保するもの（上の説明）
-- `GetProgramVariable`・`SetProgramVariable`・`SendCustomEvent`（自分自身への呼び出し）は、どの操作でも使いません（0）。型つきの null 定数からのコピーも、ありません（テストで確認しています）
+- **new**: `new object[]`, `new int[]`, etc. (EXTERN `__ctor__`)
+- **Boxing**: putting value types such as `int` into an `object[]` (to carry values across waits and resumes)
+- **Event schedules**: `SendCustomEventDelayedFrames`, `SendCustomEventDelayedSeconds` (Udon allocates per schedule)
+- **Box swaps**: allocations in Udon's variable copy because the destination box type differs from the source (explained above)
+- `GetProgramVariable`, `SetProgramVariable` and `SendCustomEvent` (calls to itself) are not used by any operation (0). There are no copies from typed null constants either (verified by tests)
 
-| 操作 | new | ボックス化 | イベントの予約 | 実測 |
+| Operation | new | Boxing | Event schedules | Measured |
 |---|---|---|---|---|
-| `await UniTask.Yield()`・`NextFrame()`・`WaitUntil`・`WaitWhile` | — | — | 待つフレームごとに、ビヘイビアで共有の「次のフレームの予約」 | 待っている間の確保なし（`WaitUntil` を 1000 個待たせて、毎フレーム 0 回） |
-| `await UniTask.DelayFrame(n)` | — | **待つ 1 フレームごとに 1**（数え直す変数） | 同上 | 待っている間、1 フレームごとに 1 回・約 20 B（待っているものごと） |
-| `await UniTask.Delay(ミリ秒)`・`Delay(TimeSpan)` | — | — | 待つたびに `SendCustomEventDelayedSeconds` 1 回 | 予約 1 回・約 76 B。再開（`__co_sec` の実行）に、待っているものごとの確保はありません（1000 個を同時に待たせても。下の注） |
-| `await UniTask.WhenAll(A(), B())`（値なし 2 つ） | — | 3（開始で 2・再開で 1） | 子の待ちごとに、次のフレームの予約 | 全体で 3 回・約 65 B |
-| `await UniTask.WhenAny(A(), B())`（値なし 2 つ） | — | **どれかが終わるまで、1 フレームごとに 2**（子の番号） | 同上 | 待っている間、1 フレームごとに 2 回・約 40 B（待っている `WhenAny` ごと） |
-| `UniTask<T>` を返す `async` を 1 回呼ぶ | 1（戻り値の置き場 `object[1]`） | 戻り値 1・`int` などの引数ごとに 1 | 子の待ちごと | `await Zero()` で約 87 B・2.3 回、`await Add(1, 2)` で約 104 B・4.0 回 |
-| `var (a, b) = await UniTask.WhenAll(Add(1, 2), Add(3, 4))`（`UniTask<int>` 2 つ） | 置き場 2・タプル 1 | `WhenAll` 本体 3・引数 4・戻り値 2・タプル 5 | 子の待ちごと | 約 17 回・約 429 B |
-| `var (i, r1, r2) = await UniTask.WhenAny(Add(1, 2), Add(3, 4))`（同上） | 置き場 2・タプル 1 | `WhenAny` 本体は 1 フレームごとに 2・引数 4・戻り値 2・タプル 7 | 子の待ちごと | 約 18 回・約 470 B（子が 1 フレームで終わるとき） |
+| `await UniTask.Yield()`, `NextFrame()`, `WaitUntil`, `WaitWhile` | — | — | The behaviour's shared "next-frame schedule" for each waited frame | No allocations while waiting (1000 `WaitUntil`s waiting, 0 allocs every frame) |
+| `await UniTask.DelayFrame(n)` | — | **1 per waited frame** (the countdown variable) | Same as above | 1 alloc, about 20 B per frame while waiting (per waiter) |
+| `await UniTask.Delay(milliseconds)`, `Delay(TimeSpan)` | — | — | 1 `SendCustomEventDelayedSeconds` per wait | 1 schedule, about 76 B. Resuming (running `__co_sec`) has no per-waiter allocations (even with 1000 waiting at once; see the note below) |
+| `await UniTask.WhenAll(A(), B())` (two without values) | — | 3 (2 at start, 1 at resume) | A next-frame schedule per child wait | 3 allocs in total, about 65 B |
+| `await UniTask.WhenAny(A(), B())` (two without values) | — | **2 per frame until one finishes** (child indexes) | Same as above | 2 allocs, about 40 B per frame while waiting (per waiting `WhenAny`) |
+| Calling an `async` that returns `UniTask<T>` once | 1 (the return-value slot `object[1]`) | 1 for the return value, 1 per argument such as `int` | Per child wait | About 87 B, 2.3 allocs for `await Zero()`; about 104 B, 4.0 allocs for `await Add(1, 2)` |
+| `var (a, b) = await UniTask.WhenAll(Add(1, 2), Add(3, 4))` (two `UniTask<int>`) | Slots 2, tuple 1 | `WhenAll` itself 3, arguments 4, return values 2, tuple 5 | Per child wait | About 17 allocs, about 429 B |
+| `var (i, r1, r2) = await UniTask.WhenAny(Add(1, 2), Add(3, 4))` (same) | Slots 2, tuple 1 | `WhenAny` itself 2 per frame, arguments 4, return values 2, tuple 7 | Per child wait | About 18 allocs, about 470 B (when the children finish in one frame) |
 
-- タプルを受ける形も、数えた命令の合計（`WhenAll` で約 17 回・`WhenAny` で約 18 回）と実測が一致します。タプルを受ける一時変数は、`yield` をまたいで持ち越さないので、`default(object[])` のまま初期化します（`new`・コンストラクタの結果と同じ `object[]` の箱のため、箱の入れ替わりがありません）。`yield` をまたいで持ち越す配列（戻り値の置き場など）は、再開のときにキャスト（`object` の箱）で戻すので、`null`（`object` の箱）で初期化します
-- 実行時の補助（どの操作でも共有）にも、確保の命令があります。同時に動く数が、それまでより増えたときだけ、`new object[]`・`new int[]` が実行されます（`__co_alloc`。状態の表）。待つものが増えたとき、待ち行列の `new int[]` が実行されます（次のフレームを待つもの・秒を待つもの）。次のフレームの予約は、ビヘイビアごとに 1 フレーム 1 回です
+- For the forms that receive tuples too, the total of counted instructions (about 17 for `WhenAll`, about 18 for `WhenAny`) matches the measurement. The temporaries that receive tuples are not carried across `yield`, so they are initialized as `default(object[])` (the same `object[]` box as the result of `new` and constructors, so no box swap). Arrays carried across `yield` (such as return-value slots) are restored with a cast (an `object` box) on resume, so they are initialized with `null` (an `object` box)
+- The runtime helpers (shared by all operations) also contain allocating instructions. Only when more run at the same time than ever before are `new object[]` and `new int[]` executed (`__co_alloc`, the state table). When the number of waiters grows, `new int[]` for the wait queues runs (things waiting for the next frame, and things waiting for seconds). The next-frame schedule is once per frame per behaviour
 
-## 読み方
+## How to read this
 
-- **数は、操作を 1 回実行したときに通る命令の数です。** ループの中の命令（「グループごと」）は、その数だけくり返します。エラーのときにだけ通る道は、数えていません。
-- **デリゲートの呼び出しは、補助メソッドの中の Send・Get・Set も入っています。** 補助メソッドは 1 つのプログラムに 1 回だけ入りますが、呼ぶたびに、その中の Send・Get・Set は実行されます。
-- **「—」は「しない」という意味です。** 普通のクラスのメソッド呼び出しやフィールドの読み書き、演算子、ジェネリクスは、`object[]` の要素の読み書きと、UdonSharp 自体のメソッド呼び出し（ジャンプ）があるだけで、Send・Get・Set も `new` もありません。
-- **UdonSharpBehaviour 同士の呼び出しとの違い：** インタフェース経由の呼び出しとデリゲートの呼び出しは、UdonSharpBehaviour が相手だと `SendCustomEvent`・`GetProgramVariable`・`SetProgramVariable` を使います。UdonSharp で、別の UdonSharpBehaviour のメソッドを `SendCustomEvent` で呼ぶのと同じ重さです（普通のクラスが相手なら、型の判定とメソッド呼び出しだけで済みます）。
-- `Tests/Editor/CostTests.cs` のテストは、書き換え後のコードにある命令の数（操作のたびには通らない、`+=`／`-=` の補助メソッドなどの分も含む）を固定しています。この表は、そこから操作のたびに通るものだけを数え直したものです（Redmine #169）。書き換えを変えて数が増減したときは、テストと、この表を一緒に直します。
+- **Numbers are the instructions executed when running the operation once.** Instructions in a loop ("per group") repeat that many times. Paths taken only on errors are not counted.
+- **For delegate calls, Send, Get and Set inside helper methods are included.** A helper method appears only once per program, but its Send, Get and Set run on every call.
+- **"—" means "does not".** Plain class method calls, field reads and writes, operators and generics only read and write `object[]` elements and use UdonSharp's own method calls (jumps), with no Send, Get, Set or `new`.
+- **Difference from calls between UdonSharpBehaviours:** calls through interfaces and delegate calls use `SendCustomEvent`, `GetProgramVariable` and `SetProgramVariable` when the target is an UdonSharpBehaviour. This costs the same as calling a method on another UdonSharpBehaviour with `SendCustomEvent` in UdonSharp (when the target is a plain class, a type check and a method call are enough).
+- The tests in `Tests/Editor/CostTests.cs` pin the number of instructions in the rewritten code (including code that does not run on every operation, such as the `+=`/`-=` helper methods). This table recounts only what runs on every operation (Redmine #169). When a rewrite change increases or decreases the numbers, update the tests and this table together.

@@ -1,14 +1,16 @@
 # UdonSharp Plus
 
-UdonSharp で書ける C# を増やす、エディタ専用のパッケージです（インタフェース、普通のクラス、ジェネリクス、List / Dictionary、LINQ、コルーチンなど）。UdonSharp のコンパイラに Harmony でパッチを当て、ソースを UdonSharp が扱える形に書き換えます。出力されるのは通常の Udon プログラムなので、VRChat のクライアント側には何も要りません。`ToUniTask()` などの宣言だけを置く小さな Runtime のアセンブリ（`UdonSharpPlus.Runtime`）も入っていますが、書き換えで別の処理に置き換わるので、Udon のプログラムには残りません。
+English | [日本語](README.ja.md)
 
-> **実験段階です。** 動作対象は VRChat Worlds SDK 3.10.x です。使うことによって生じたいかなる損害についても、作者は一切の責任を負いません（[免責事項](https://github.com/pandanakami/UdonSharpPlus/blob/main/README.ja.md#免責事項)）。
+An editor-only package that expands the C# you can write in UdonSharp (interfaces, plain classes, generics, List / Dictionary, LINQ, coroutines and more). It patches the UdonSharp compiler with Harmony and rewrites your source into a form UdonSharp can handle. The output is a regular Udon program, so nothing is needed on the VRChat client side. It also contains a small Runtime assembly (`UdonSharpPlus.Runtime`) that only holds declarations such as `ToUniTask()`; the rewrite replaces them with other code, so they do not remain in the Udon program.
 
-- 導入方法と概要：[リポジトリの README](https://github.com/pandanakami/UdonSharpPlus/blob/main/README.ja.md)（[English](https://github.com/pandanakami/UdonSharpPlus/blob/main/README.md)）
-- 詳しい説明：このフォルダの [Documentation~/README.md](Documentation~/README.md)
+> **This is experimental.** It targets VRChat Worlds SDK 3.10.x. The author accepts no responsibility for any damage caused by using it ([Disclaimer](https://github.com/pandanakami/UdonSharpPlus/blob/main/README.md#disclaimer)).
 
-## ライセンス
+- Installation and overview: [repository README](https://github.com/pandanakami/UdonSharpPlus/blob/main/README.md) ([日本語](https://github.com/pandanakami/UdonSharpPlus/blob/main/README.ja.md))
+- Detailed documentation: [Documentation~/README.md](Documentation~/README.md) in this folder
 
-[MIT License](LICENSE.md)（Copyright (c) 2026 pandanakami）
+## License
 
-このパッケージには、VRChat SDK・UdonSharp・Harmony・Roslyn・UniTask は含まれていません。これらは VRChat SDK に同梱されたものを参照しているだけで、それぞれのライセンスに従います（VRChat SDK：https://hello.vrchat.com/legal/sdk ）。
+[MIT License](LICENSE.md) (Copyright (c) 2026 pandanakami)
+
+This package does not include the VRChat SDK, UdonSharp, Harmony, Roslyn or UniTask. It only references the copies bundled with the VRChat SDK, and each is subject to its own license (VRChat SDK: https://hello.vrchat.com/legal/sdk ).
