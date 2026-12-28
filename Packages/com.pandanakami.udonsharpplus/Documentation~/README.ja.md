@@ -1,3 +1,10 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/logo-dark.svg">
+    <img alt="UdonSharp Plus" src="images/logo.svg" height="72">
+  </picture>
+</p>
+
 # UdonSharp Plus ドキュメント
 
 [English](README.md) | 日本語
