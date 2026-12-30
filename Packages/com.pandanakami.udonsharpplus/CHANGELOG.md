@@ -3,6 +3,22 @@
 Changes in each version of UdonSharp Plus. Each section is used as the body of the GitHub release.
 UdonSharp Plus の各バージョンの変更点です。各節は GitHub のリリースの本文になります。
 
+## [0.1.15]
+
+### English
+
+Fixes
+
+- A generic UdonSharpBehaviour no longer stops the U# compile. It can be used as a type name and through its static methods, as in UdonSharp.
+- Members imported with `using static` can now be used in static class methods.
+
+### 日本語
+
+直したもの
+
+- ジェネリックな UdonSharpBehaviour があっても、U# のコンパイルが止まらないようにしました。UdonSharp と同じく、型の名前と static メソッドで使えます。
+- static クラスのメソッドの中で、`using static` で取り込んだメンバーを使えるようにしました。
+
 ## [0.1.14]
 
 ### English
