@@ -31,12 +31,13 @@ int max = Util.Max(scores);   // 型引数の推論も使えます
 - 普通のクラス・static クラスのジェネリックメソッド（拡張メソッドを含む）、ジェネリッククラスの中のジェネリックメソッド
 - UdonSharpBehaviour のジェネリックメソッド（同じクラスと、継承したクラスの中から呼ぶもの）。別のクラスから見えるもの（`public`・`internal`・`protected internal`）は、別の UdonSharpBehaviour からは呼べないので、宣言に警告が出ます。`private` か `protected` にしてください
 - ジェネリックが別のジェネリックを呼ぶこと
+- ジェネリックな UdonSharpBehaviour を、型の名前と static メソッドで使うこと（`DataList<T>` を型付きの DataList として使うライブラリなど）。型引数ごとのコピー（`DataList__int` など）になります。UdonSharp と同じく、プログラムのアセットを作ってコンポーネントとして置くことはできません
 - 制約（`where T : IComparable<T>` など）。`a.CompareTo(b)` などは、具体的な型のメソッドの呼び出しになります。Udon で `CompareTo` が使えるのは数値型・`bool`・`string` で、`Equals`・`GetHashCode` はどの型でも使えます
 
 未対応の書き方（コンパイルエラーになります）：
 
 - 別の UdonSharpBehaviour のジェネリックメソッドを呼ぶこと（`other.Echo(1)`）。static クラスに移すか、型を決めたメソッドを用意してください
-- ジェネリックな UdonSharpBehaviour、ジェネリックなインタフェース
+- ジェネリックなインタフェース
 - ジェネリッククラスの `partial`（宣言を複数に分けること）。ジェネリックでないクラスの `partial` は使えます
 - 型が際限なく増える再帰（`Nest<T>` の中で `Nest<List<T>>` を呼ぶなど）
 - `EqualityComparer<T>.Default`・`Comparer<T>.Default`、型引数を省いた `typeof(Pool<>)`

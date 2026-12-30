@@ -1,0 +1,314 @@
+## Program: UdonSharpPlusTests.ClassGenericBehaviour.User
+### Uasm
+.data_start
+    __refl_typeid: %SystemInt64, null
+    __refl_typename: %SystemString, null
+    __intnl_returnJump_SystemUInt32_0: %SystemUInt32, null
+    _numbers: %VRCUdonUdonBehaviour, null
+    __const_SystemUInt32_0: %SystemUInt32, null
+    __gintnl_SystemUInt32_0: %SystemUInt32, null
+    __0__intnlparam: %VRCUdonUdonBehaviour, null
+    __gintnl_SystemUInt32_1: %SystemUInt32, null
+    __1__intnlparam: %VRCUdonUdonBehaviour, null
+    __2__intnlparam: %SystemInt32, null
+    __const_SystemInt32_0: %SystemInt32, null
+    __gintnl_SystemUInt32_2: %SystemUInt32, null
+    __3__intnlparam: %VRCUdonUdonBehaviour, null
+    __4__intnlparam: %SystemStringArray, null
+    __gintnl_SystemStringArray_0: %SystemStringArray, null
+    __const_SystemInt32_1: %SystemInt32, null
+    __const_SystemString_0: %SystemString, null
+    __const_SystemString_1: %SystemString, null
+    __gintnl_SystemUInt32_3: %SystemUInt32, null
+    __5__intnlparam: %SystemInt32, null
+    __6__intnlparam: %VRCUdonUdonBehaviour, null
+    __gintnl_SystemUInt32_4: %SystemUInt32, null
+    __7__intnlparam: %SystemInt32, null
+    __8__intnlparam: %VRCUdonUdonBehaviour, null
+    __gintnl_SystemUInt32_5: %SystemUInt32, null
+    __9__intnlparam: %VRCSDK3DataDataToken, null
+    __10__intnlparam: %SystemInt32, null
+    __gintnl_SystemUInt32_6: %SystemUInt32, null
+    __11__intnlparam: %VRCSDK3DataDataToken, null
+    __12__intnlparam: %SystemString, null
+    __const_SystemType_0: %SystemType, null
+    __lcl_names_VRCUdonUdonBehaviour_0: %VRCUdonUdonBehaviour, null
+    __intnl_SystemInt32_0: %SystemInt32, null
+    __intnl_SystemInt32_1: %SystemInt32, null
+    __intnl_VRCSDK3DataDataList_0: %VRCSDK3DataDataList, null
+    __intnl_VRCSDK3DataDataList_1: %VRCSDK3DataDataList, null
+    __lcl_list_VRCSDK3DataDataList_0: %VRCSDK3DataDataList, null
+    __intnl_SystemInt32_2: %SystemInt32, null
+    __intnl_SystemInt32_3: %SystemInt32, null
+    __intnl_SystemBoolean_0: %SystemBoolean, null
+    __lcl_item_SystemString_0: %SystemString, null
+    __intnl_VRCSDK3DataDataList_2: %VRCSDK3DataDataList, null
+    __intnl_VRCSDK3DataDataList_3: %VRCSDK3DataDataList, null
+    __intnl_SystemType_0: %SystemType, null
+    __intnl_SystemBoolean_1: %SystemBoolean, null
+    __intnl_SystemString_0: %SystemString, null
+    __intnl_SystemType_1: %SystemType, null
+    __intnl_SystemBoolean_2: %SystemBoolean, null
+    __intnl_SystemInt32_4: %SystemInt32, null
+.data_end
+.code_start
+    .export _start
+    _start:
+        PUSH, __const_SystemUInt32_0  ; 4294967295
+#
+# UdonSharpPlusTests.ClassGenericBehaviour.User.Start()
+#
+        PUSH, __gintnl_SystemUInt32_0  ; -> L0
+# Calling UdonSharpPlusTests.ClassGenericBehaviour.TypedList__int.New()
+        JUMP, <New()>
+    L0:
+        PUSH, __0__intnlparam
+        PUSH, _numbers
+        COPY
+        PUSH, __gintnl_SystemUInt32_1  ; -> L1
+        PUSH, _numbers
+        PUSH, __1__intnlparam
+        COPY
+        PUSH, __const_SystemInt32_0  ; 1
+        PUSH, __2__intnlparam
+        COPY
+# Calling UdonSharpPlusTests.ClassGenericBehaviour.User.__cls_UdonSharpPlusTests_ClassGenericBehaviour_TypedListExt__Add__int__UdonSharpPlusTests_ClassGenericBehaviour_TypedList__int__int(UdonSharpPlusTests.ClassGenericBehaviour.TypedList__int, int)
+        JUMP, <__cls_UdonSharpPlusTests_ClassGenericBehaviour_TypedListExt__Add__int__UdonSharpPlusTests_ClassGenericBehaviour_TypedList__int__int(UdonSharpPlusTests.ClassGenericBehaviour.TypedList__int, int)>
+    L1:
+        PUSH, __gintnl_SystemUInt32_2  ; -> L2
+        PUSH, __gintnl_SystemStringArray_0
+        PUSH, __const_SystemInt32_1  ; 0
+        PUSH, __const_SystemString_0  ; "a"
+        EXTERN, "SystemStringArray.__Set__SystemInt32_SystemString__SystemVoid"
+        PUSH, __gintnl_SystemStringArray_0
+        PUSH, __const_SystemInt32_0  ; 1
+        PUSH, __const_SystemString_1  ; "b"
+        EXTERN, "SystemStringArray.__Set__SystemInt32_SystemString__SystemVoid"
+        PUSH, __gintnl_SystemStringArray_0
+        PUSH, __4__intnlparam
+        COPY
+# Calling UdonSharpPlusTests.ClassGenericBehaviour.TypedList__string.New(params string[])
+        JUMP, <New(params string[])>
+    L2:
+        PUSH, __3__intnlparam
+        PUSH, __lcl_names_VRCUdonUdonBehaviour_0
+        COPY
+        PUSH, __gintnl_SystemUInt32_3  ; -> L3
+        PUSH, _numbers
+        PUSH, __6__intnlparam
+        COPY
+# Calling UdonSharpPlusTests.ClassGenericBehaviour.User.__cls_UdonSharpPlusTests_ClassGenericBehaviour_TypedListExt__Count__int__UdonSharpPlusTests_ClassGenericBehaviour_TypedList__int(UdonSharpPlusTests.ClassGenericBehaviour.TypedList__int)
+        JUMP, <__cls_UdonSharpPlusTests_ClassGenericBehaviour_TypedListExt__Count__int__UdonSharpPlusTests_ClassGenericBehaviour_TypedList__int(UdonSharpPlusTests.ClassGenericBehaviour.TypedList__int)>
+    L3:
+        PUSH, __gintnl_SystemUInt32_4  ; -> L4
+        PUSH, __lcl_names_VRCUdonUdonBehaviour_0
+        PUSH, __8__intnlparam
+        COPY
+# Cow dirty
+        PUSH, __5__intnlparam
+        PUSH, __intnl_SystemInt32_0
+        COPY
+# Calling UdonSharpPlusTests.ClassGenericBehaviour.User.__cls_UdonSharpPlusTests_ClassGenericBehaviour_TypedListExt__Count__string__UdonSharpPlusTests_ClassGenericBehaviour_TypedList__string(UdonSharpPlusTests.ClassGenericBehaviour.TypedList__string)
+        JUMP, <__cls_UdonSharpPlusTests_ClassGenericBehaviour_TypedListExt__Count__string__UdonSharpPlusTests_ClassGenericBehaviour_TypedList__string(UdonSharpPlusTests.ClassGenericBehaviour.TypedList__string)>
+    L4:
+        PUSH, __intnl_SystemInt32_0
+        PUSH, __7__intnlparam
+        PUSH, __intnl_SystemInt32_1
+        EXTERN, "SystemInt32.__op_Addition__SystemInt32_SystemInt32__SystemInt32"
+        PUSH, __intnl_SystemInt32_1
+        EXTERN, "UnityEngineDebug.__Log__SystemObject__SystemVoid"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+#
+# UdonSharpPlusTests.ClassGenericBehaviour.TypedList__int.New()
+#
+        PUSH, __intnl_VRCSDK3DataDataList_0
+        EXTERN, "VRCSDK3DataDataList.__ctor____VRCSDK3DataDataList"
+        PUSH, __intnl_VRCSDK3DataDataList_0
+        PUSH, __0__intnlparam
+        COPY
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+#
+# UdonSharpPlusTests.ClassGenericBehaviour.User.__cls_UdonSharpPlusTests_ClassGenericBehaviour_TypedListExt__Add__int__UdonSharpPlusTests_ClassGenericBehaviour_TypedList__int__int(UdonSharpPlusTests.ClassGenericBehaviour.TypedList__int, int)
+#
+        PUSH, __1__intnlparam
+        PUSH, __intnl_VRCSDK3DataDataList_1
+        COPY
+        PUSH, __gintnl_SystemUInt32_5  ; -> L0
+        PUSH, __2__intnlparam
+        PUSH, __10__intnlparam
+        COPY
+# Calling UdonSharpPlusTests.ClassGenericBehaviour.User.__cls_UdonSharpPlusTests_ClassGenericBehaviour_Tokens__Of__int__int(int)
+        JUMP, <__cls_UdonSharpPlusTests_ClassGenericBehaviour_Tokens__Of__int__int(int)>
+    L0:
+        PUSH, __intnl_VRCSDK3DataDataList_1
+        PUSH, __9__intnlparam
+        EXTERN, "VRCSDK3DataDataList.__Add__VRCSDK3DataDataToken__SystemVoid"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+#
+# UdonSharpPlusTests.ClassGenericBehaviour.TypedList__string.New(params string[])
+#
+        PUSH, __lcl_list_VRCSDK3DataDataList_0
+        EXTERN, "VRCSDK3DataDataList.__ctor____VRCSDK3DataDataList"
+        PUSH, __4__intnlparam
+        PUSH, __intnl_SystemInt32_2
+        EXTERN, "SystemArray.__get_Length__SystemInt32"
+        PUSH, __const_SystemInt32_1  ; 0
+        PUSH, __intnl_SystemInt32_3
+        COPY
+    L0:
+        PUSH, __intnl_SystemInt32_3
+        PUSH, __intnl_SystemInt32_2
+        PUSH, __intnl_SystemBoolean_0
+        EXTERN, "SystemInt32.__op_LessThan__SystemInt32_SystemInt32__SystemBoolean"
+        PUSH, __intnl_SystemBoolean_0
+        JUMP_IF_FALSE, L2
+        PUSH, __4__intnlparam
+        PUSH, __intnl_SystemInt32_3
+        PUSH, __lcl_item_SystemString_0
+        EXTERN, "SystemStringArray.__Get__SystemInt32__SystemString"
+        PUSH, __gintnl_SystemUInt32_6  ; -> L1
+        PUSH, __lcl_item_SystemString_0
+        PUSH, __12__intnlparam
+        COPY
+# Calling UdonSharpPlusTests.ClassGenericBehaviour.TypedList__string.__cls_UdonSharpPlusTests_ClassGenericBehaviour_Tokens__Of__string__string(string)
+        JUMP, <__cls_UdonSharpPlusTests_ClassGenericBehaviour_Tokens__Of__string__string(string)>
+    L1:
+        PUSH, __lcl_list_VRCSDK3DataDataList_0
+        PUSH, __11__intnlparam
+        EXTERN, "VRCSDK3DataDataList.__Add__VRCSDK3DataDataToken__SystemVoid"
+        PUSH, __intnl_SystemInt32_3
+        PUSH, __const_SystemInt32_0  ; 1
+        PUSH, __intnl_SystemInt32_3
+        EXTERN, "SystemInt32.__op_Addition__SystemInt32_SystemInt32__SystemInt32"
+        JUMP, L0
+    L2:
+        PUSH, __lcl_list_VRCSDK3DataDataList_0
+        PUSH, __3__intnlparam
+        COPY
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+#
+# UdonSharpPlusTests.ClassGenericBehaviour.User.__cls_UdonSharpPlusTests_ClassGenericBehaviour_TypedListExt__Count__int__UdonSharpPlusTests_ClassGenericBehaviour_TypedList__int(UdonSharpPlusTests.ClassGenericBehaviour.TypedList__int)
+#
+        PUSH, __6__intnlparam
+        PUSH, __intnl_VRCSDK3DataDataList_2
+        COPY
+        PUSH, __intnl_VRCSDK3DataDataList_2
+        PUSH, __5__intnlparam
+        EXTERN, "VRCSDK3DataDataList.__get_Count__SystemInt32"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+#
+# UdonSharpPlusTests.ClassGenericBehaviour.User.__cls_UdonSharpPlusTests_ClassGenericBehaviour_TypedListExt__Count__string__UdonSharpPlusTests_ClassGenericBehaviour_TypedList__string(UdonSharpPlusTests.ClassGenericBehaviour.TypedList__string)
+#
+        PUSH, __8__intnlparam
+        PUSH, __intnl_VRCSDK3DataDataList_3
+        COPY
+        PUSH, __intnl_VRCSDK3DataDataList_3
+        PUSH, __7__intnlparam
+        EXTERN, "VRCSDK3DataDataList.__get_Count__SystemInt32"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+#
+# UdonSharpPlusTests.ClassGenericBehaviour.User.__cls_UdonSharpPlusTests_ClassGenericBehaviour_Tokens__Of__int__int(int)
+#
+        PUSH, __10__intnlparam
+        PUSH, __intnl_SystemType_0
+        EXTERN, "SystemObject.__GetType__SystemType"
+        PUSH, __intnl_SystemType_0
+        PUSH, __const_SystemType_0  ; System.Int32
+        PUSH, __intnl_SystemBoolean_1
+        EXTERN, "SystemType.__op_Equality__SystemType_SystemType__SystemBoolean"
+        PUSH, __intnl_SystemBoolean_1
+        JUMP_IF_FALSE, L0
+        PUSH, __10__intnlparam
+        PUSH, __9__intnlparam
+        EXTERN, "VRCSDK3DataDataToken.__ctor__SystemInt32__VRCSDK3DataDataToken"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+    L0:
+        PUSH, __10__intnlparam
+        PUSH, __intnl_SystemString_0
+        COPY
+        PUSH, __intnl_SystemString_0
+        PUSH, __9__intnlparam
+        EXTERN, "VRCSDK3DataDataToken.__ctor__SystemString__VRCSDK3DataDataToken"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+#
+# UdonSharpPlusTests.ClassGenericBehaviour.TypedList__string.__cls_UdonSharpPlusTests_ClassGenericBehaviour_Tokens__Of__string__string(string)
+#
+        PUSH, __12__intnlparam
+        PUSH, __intnl_SystemType_1
+        EXTERN, "SystemObject.__GetType__SystemType"
+        PUSH, __intnl_SystemType_1
+        PUSH, __const_SystemType_0  ; System.Int32
+        PUSH, __intnl_SystemBoolean_2
+        EXTERN, "SystemType.__op_Equality__SystemType_SystemType__SystemBoolean"
+        PUSH, __intnl_SystemBoolean_2
+        JUMP_IF_FALSE, L0
+        PUSH, __12__intnlparam
+        PUSH, __intnl_SystemInt32_4
+        COPY
+        PUSH, __intnl_SystemInt32_4
+        PUSH, __11__intnlparam
+        EXTERN, "VRCSDK3DataDataToken.__ctor__SystemInt32__VRCSDK3DataDataToken"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+    L0:
+        PUSH, __12__intnlparam
+        PUSH, __11__intnlparam
+        EXTERN, "VRCSDK3DataDataToken.__ctor__SystemString__VRCSDK3DataDataToken"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+.code_end
+
+### HeapDefaults
+__const_SystemInt32_0 = 1
+__const_SystemInt32_1 = 0
+__const_SystemString_0 = "a"
+__const_SystemString_1 = "b"
+__const_SystemType_0 = System.Int32
+__const_SystemUInt32_0 = 4294967295
+__gintnl_SystemStringArray_0 = [null, null]
+__gintnl_SystemUInt32_0 = -> Start():L0
+__gintnl_SystemUInt32_1 = -> Start():L1
+__gintnl_SystemUInt32_2 = -> Start():L2
+__gintnl_SystemUInt32_3 = -> Start():L3
+__gintnl_SystemUInt32_4 = -> Start():L4
+__gintnl_SystemUInt32_5 = -> __cls_UdonSharpPlusTests_ClassGenericBehaviour_TypedListExt__Add__int__UdonSharpPlusTests_ClassGenericBehaviour_TypedList__int__int(UdonSharpPlusTests.ClassGenericBehaviour.TypedList__int, int):L0
+__gintnl_SystemUInt32_6 = -> New(params string[]):L1
+__refl_typeid = -6626256364176380947
+__refl_typename = "UdonSharpPlusTests.ClassGenericBehaviour.User"
+### NetworkEvents
+
+## Diagnostics
+## Logs

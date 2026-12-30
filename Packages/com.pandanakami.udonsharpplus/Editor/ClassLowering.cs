@@ -797,9 +797,31 @@ namespace UdonSharpPlus
                         return Parse(SlotRead(ThisName, index, slotType), node);
                     if (TryBodiedProperty(node, out ClassInfo pc, out IPropertySymbol p, out _))
                         return Parse($"{GetterName(pc, p)}({(p.IsStatic ? "" : ThisName)})", node);
+                    if (IsStaticImport(node, symbol))
+                        return Parse(symbol.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "." + node.Identifier.ValueText, node);
                 }
 
                 return base.VisitIdentifierName(node);
+            }
+
+            /// <summary>
+            /// 型を付けずに書いた、ほかの型の static メンバー（using static VRC.SDKBase.VRCPlayerApi; の GetCurrentLanguage() など）か。
+            /// コピー先のファイルには元のファイルの using static がないので、型を付ける（#324）。
+            /// 汎用クラス（コピーするクラス）のメンバーと、自分のクラス・外側のクラス・その基底のメンバーは除く
+            /// </summary>
+            private bool IsStaticImport(IdentifierNameSyntax node, ISymbol symbol)
+            {
+                if (symbol == null || !symbol.IsStatic || symbol.ContainingType == null || Target(symbol.ContainingType) != null)
+                    return false;
+                if (!(symbol is IMethodSymbol method && method.MethodKind == MethodKind.Ordinary
+                      || symbol is IFieldSymbol || symbol is IPropertySymbol || symbol is IEventSymbol))
+                    return false;
+                INamedTypeSymbol owner = symbol.ContainingType.OriginalDefinition;
+                for (INamedTypeSymbol t = _model.GetEnclosingSymbol(node.SpanStart)?.ContainingType; t != null; t = t.ContainingType)
+                    for (INamedTypeSymbol b = t; b != null; b = b.BaseType)
+                        if (SymbolEqualityComparer.Default.Equals(b.OriginalDefinition, owner))
+                            return false;
+                return true;
             }
 
             public override SyntaxNode VisitQualifiedName(QualifiedNameSyntax node)

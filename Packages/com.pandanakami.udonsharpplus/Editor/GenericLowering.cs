@@ -146,13 +146,14 @@ namespace UdonSharpPlus
                             case ClassDeclarationSyntax c when c.TypeParameterList != null:
                                 if (!(model.GetDeclaredSymbol(c) is INamedTypeSymbol type))
                                     break;
-                                if (InterfaceLowering.IsUdonSharpBehaviour(type))
-                                    Error(c.TypeParameterList, Loc.T($"'{type.Name}' : ジェネリックな UdonSharpBehaviour は未対応です", $"'{type.Name}' : Generic UdonSharpBehaviours are not supported"));
-                                else if (type.ContainingType != null)
+                                if (type.ContainingType != null)
                                     Error(c.TypeParameterList, Loc.T($"'{type.Name}' : 入れ子のクラスは未対応です。名前空間の直下に宣言してください", $"'{type.Name}' : Nested classes are not supported. Declare the class directly in a namespace"));
                                 else if (type.DeclaringSyntaxReferences.Length > 1)
                                     Error(c.TypeParameterList, Loc.T($"'{type.Name}' : ジェネリッククラスの partial は未対応です", $"'{type.Name}' : partial generic classes are not supported"));
-                                else if (ClassLowering.IsPlainClass(type))
+                                // ジェネリックな UdonSharpBehaviour も、型引数ごとのコピー（DataList__int : UdonSharpBehaviour など）にする（#324）。
+                                // UdonSharp はプログラムのアセットを持たないものとして飛ばすので、型の名前と static メソッドだけで使う書き方
+                                // （型付きの DataList として使う DataList<T> など）が通る。コピーの中では型引数が決まるので、static クラスのジェネリックメソッドも展開できる
+                                else if (ClassLowering.IsPlainClass(type) || InterfaceLowering.IsUdonSharpBehaviour(type))
                                     _classes[type] = c;
                                 break;
 

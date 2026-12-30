@@ -31,12 +31,13 @@ What you can write:
 - Generic methods of plain classes and static classes (including extension methods), and generic methods inside generic classes
 - Generic methods of an UdonSharpBehaviour (called from the same class or from classes derived from it). Ones visible from other classes (`public`, `internal`, `protected internal`) cannot be called from another UdonSharpBehaviour, so their declaration gets a warning. Make them `private` or `protected`
 - Generics that call other generics
+- Using a generic UdonSharpBehaviour as a type name and through its static methods (for example, libraries that use `DataList<T>` as a typed DataList). A copy is made for each set of type arguments (`DataList__int` and so on). As in UdonSharp, it cannot have a program asset or be placed as a component
 - Constraints (`where T : IComparable<T>` and so on). `a.CompareTo(b)` and the like become calls to the method of the concrete type. In Udon, `CompareTo` is available on numeric types, `bool` and `string`; `Equals` and `GetHashCode` work on any type
 
 What you cannot write (compile errors):
 
 - Calling a generic method of another UdonSharpBehaviour (`other.Echo(1)`). Move it to a static class, or provide a method with fixed types
-- Generic UdonSharpBehaviours and generic interfaces
+- Generic interfaces
 - `partial` generic classes (splitting the declaration into several parts). `partial` on non-generic classes is fine
 - Recursion that creates types without limit (calling `Nest<List<T>>` inside `Nest<T>` and so on)
 - `EqualityComparer<T>.Default`, `Comparer<T>.Default`, and `typeof(Pool<>)` without type arguments

@@ -16,11 +16,7 @@ namespace UdonSharpPlusTests.ClassGenericErrors
         private protected T EchoPrivateProtected<T>(T value) => value;
     }
 
-    // ジェネリックな UdonSharpBehaviour・インタフェースはエラー
-    public class Holder<T> : UdonSharpBehaviour
-    {
-    }
-
+    // ジェネリックなインタフェースはエラー（ジェネリックな UdonSharpBehaviour は使えるようにした。#324）
     public interface IBox<T>
     {
         T Get();

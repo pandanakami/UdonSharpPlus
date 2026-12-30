@@ -1,0 +1,125 @@
+## Program: UdonSharpPlusTests.ClassUsingStatic.User
+### Uasm
+.data_start
+    __refl_typeid: %SystemInt64, null
+    __refl_typename: %SystemString, null
+    __intnl_returnJump_SystemUInt32_0: %SystemUInt32, null
+    __const_SystemUInt32_0: %SystemUInt32, null
+    __gintnl_SystemUInt32_0: %SystemUInt32, null
+    __0__intnlparam: %SystemString, null
+    __gintnl_SystemUInt32_1: %SystemUInt32, null
+    __1__intnlparam: %SystemSingle, null
+    __2__intnlparam: %SystemSingle, null
+    __const_SystemSingle_0: %SystemSingle, null
+    __gintnl_SystemUInt32_2: %SystemUInt32, null
+    __3__intnlparam: %SystemString, null
+    __gintnl_SystemUInt32_3: %SystemUInt32, null
+    __const_SystemSingle_1: %SystemSingle, null
+    __intnl_SystemString_0: %SystemString, null
+    __intnl_SystemString_1: %SystemString, null
+    __intnl_SystemString_2: %SystemString, null
+    __intnl_SystemSingle_0: %SystemSingle, null
+    __intnl_SystemSingle_1: %SystemSingle, null
+.data_end
+.code_start
+    .export _start
+    _start:
+        PUSH, __const_SystemUInt32_0  ; 4294967295
+#
+# UdonSharpPlusTests.ClassUsingStatic.User.Start()
+#
+        PUSH, __gintnl_SystemUInt32_0  ; -> L0
+# Calling UdonSharpPlusTests.ClassUsingStatic.User.__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Twice()
+        JUMP, <__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Twice()>
+    L0:
+        PUSH, __gintnl_SystemUInt32_1  ; -> L1
+        PUSH, __const_SystemSingle_0  ; 4
+        PUSH, __2__intnlparam
+        COPY
+# Cow dirty
+        PUSH, __0__intnlparam
+        PUSH, __intnl_SystemString_0
+        COPY
+# Calling UdonSharpPlusTests.ClassUsingStatic.User.__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Wrap__float(float)
+        JUMP, <__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Wrap__float(float)>
+    L1:
+        PUSH, __intnl_SystemString_0
+        PUSH, __1__intnlparam
+        PUSH, __intnl_SystemString_1
+        EXTERN, "SystemString.__Concat__SystemObject_SystemObject__SystemString"
+        PUSH, __intnl_SystemString_1
+        EXTERN, "UnityEngineDebug.__Log__SystemObject__SystemVoid"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+#
+# UdonSharpPlusTests.ClassUsingStatic.User.__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Twice()
+#
+        PUSH, __gintnl_SystemUInt32_2  ; -> L0
+# Calling UdonSharpPlusTests.ClassUsingStatic.User.__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Current()
+        JUMP, <__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Current()>
+    L0:
+        PUSH, __gintnl_SystemUInt32_3  ; -> L1
+# Cow dirty
+        PUSH, __3__intnlparam
+        PUSH, __intnl_SystemString_2
+        COPY
+# Calling UdonSharpPlusTests.ClassUsingStatic.User.__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Current()
+        JUMP, <__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Current()>
+    L1:
+        PUSH, __intnl_SystemString_2
+        PUSH, __3__intnlparam
+        PUSH, __0__intnlparam
+        EXTERN, "SystemString.__op_Addition__SystemString_SystemString__SystemString"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+#
+# UdonSharpPlusTests.ClassUsingStatic.User.__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Wrap__float(float)
+#
+        PUSH, __2__intnlparam
+        PUSH, __const_SystemSingle_1  ; 3.141593
+        PUSH, __intnl_SystemSingle_0
+        EXTERN, "UnityEngineMathf.__Repeat__SystemSingle_SystemSingle__SystemSingle"
+        PUSH, __intnl_SystemSingle_1
+        EXTERN, "UnityEngineMathf.__get_Epsilon__SystemSingle"
+        PUSH, __intnl_SystemSingle_0
+        PUSH, __intnl_SystemSingle_1
+        PUSH, __1__intnlparam
+        EXTERN, "SystemSingle.__op_Addition__SystemSingle_SystemSingle__SystemSingle"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+#
+# UdonSharpPlusTests.ClassUsingStatic.User.__cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Current()
+#
+        PUSH, __3__intnlparam
+        EXTERN, "VRCSDKBaseVRCPlayerApi.__GetCurrentLanguage__SystemString"
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+        PUSH, __intnl_returnJump_SystemUInt32_0
+        COPY
+        JUMP_INDIRECT, __intnl_returnJump_SystemUInt32_0
+.code_end
+
+### HeapDefaults
+__const_SystemSingle_0 = 4
+__const_SystemSingle_1 = 3.141593
+__const_SystemUInt32_0 = 4294967295
+__gintnl_SystemUInt32_0 = -> Start():L0
+__gintnl_SystemUInt32_1 = -> Start():L1
+__gintnl_SystemUInt32_2 = -> __cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Twice():L0
+__gintnl_SystemUInt32_3 = -> __cls_UdonSharpPlusTests_ClassUsingStatic_Lang__Twice():L1
+__refl_typeid = -4030081511545840824
+__refl_typename = "UdonSharpPlusTests.ClassUsingStatic.User"
+### NetworkEvents
+
+## Diagnostics
+## Logs
